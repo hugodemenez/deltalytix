@@ -1927,8 +1927,9 @@ export async function testCustomTradovateToken(
 async function readFeePreferenceForConnectionId(
   userId: string,
   connectionId: string,
+  client: { connection: { findFirst: typeof prisma.connection.findFirst } } = prisma,
 ): Promise<TradovateIncludedFeeTypes | boolean | null> {
-  const stored = await prisma.connection.findFirst({
+  const stored = await client.connection.findFirst({
     where: { id: connectionId, userId, service: 'tradovate' },
     select: { includedFeeTypes: true },
   })
@@ -2196,11 +2197,12 @@ export async function getTradovateTrades(
       connectionId: connection?.id,
       backfillCommissions: true,
       backfillCommissionKeys: authoritativeCommissionKeys,
-      applyLatestFeePreference: async (trades) => {
+      applyLatestFeePreference: async (trades, client) => {
         if (!originConnectionId) return trades
         const latest = await readFeePreferenceForConnectionId(
           resolvedUserId,
           originConnectionId,
+          client ?? prisma,
         )
         if (latest == null) return trades
         includedFeeTypes = latest
@@ -2223,7 +2225,20 @@ export async function getTradovateTrades(
           parseTradovateFeeBreakdown(breakdown),
           appliedFeeTypes,
         ),
-      isBackfillStillValid: async () => {
+      readLatestIncludedFeeTypes: async (client) => {
+        if (!originConnectionId) return null
+        const latest = await readFeePreferenceForConnectionId(
+          resolvedUserId,
+          originConnectionId,
+          client ?? prisma,
+        )
+        if (latest != null) {
+          includedFeeTypes = latest
+          appliedFeeTypes = latest
+        }
+        return latest
+      },
+      isBackfillStillValid: async (client) => {
         // If this sync was tied to a connection, only rewrite history while
         // that same row still exists. A missing origin id means the row was
         // already gone at start — do not backfill.
@@ -2233,6 +2248,7 @@ export async function getTradovateTrades(
         const latest = await readFeePreferenceForConnectionId(
           resolvedUserId,
           originConnectionId,
+          client ?? prisma,
         )
         return latest != null && tradovateFeePreferencesEqual(latest, appliedFeeTypes)
       },

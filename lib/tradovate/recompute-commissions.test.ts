@@ -83,15 +83,16 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
     })
     expect(updateMany).toHaveBeenCalledTimes(1)
     const update = updateMany.mock.calls[0][0]
-    expect(update.where).toMatchObject({
-      AND: [
-        tradovateRecomputeTradeScope({
-          userId: USER,
-          accountIds: [ACCOUNT_ID],
-          accountNumbers: [ACCOUNT_NUMBER],
-        }),
-        { id: { in: ["t1"] }, commission: { not: 1.9 } },
-      ],
+    expect(update.where.AND[0]).toEqual(
+      tradovateRecomputeTradeScope({
+        userId: USER,
+        accountIds: [ACCOUNT_ID],
+        accountNumbers: [ACCOUNT_NUMBER],
+      }),
+    )
+    expect(update.where.AND[1]).toEqual({
+      id: { in: ["t1"] },
+      commission: { not: 1.9 },
     })
     expect(update.data).toEqual({ commission: 1.9 })
     expect(update.data).not.toHaveProperty("pnl")
@@ -266,6 +267,25 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
     expect(updateMany).toHaveBeenCalledTimes(1)
     expect(result.updated).toBe(1)
     expect(updateTag).toHaveBeenCalledWith(`trades-${USER}`)
+  })
+
+  it("requires the account to still belong to the connection at write time", async () => {
+    findManyTrades.mockResolvedValue([
+      { id: "t1", commission: 0.78, feeBreakdown: FULL_BREAKDOWN },
+    ])
+
+    await recomputeTradovateCommissionsFromBreakdown({
+      userId: USER,
+      connectionId: CONNECTION,
+    })
+
+    const update = updateMany.mock.calls[0][0]
+    expect(update.where.AND[2]).toEqual({
+      OR: [
+        { accountId: null, accountNumber: { in: [ACCOUNT_NUMBER] } },
+        { account: { is: { connectionId: CONNECTION, userId: USER } } },
+      ],
+    })
   })
 })
 

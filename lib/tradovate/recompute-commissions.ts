@@ -182,11 +182,29 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
             })
             .map((row) => row.id)
           if (stillNeeded.length === 0) return 0
+          // The account ownership check is evaluated atomically in this
+          // UPDATE so a relink after the live-account read cannot let the
+          // previous connection overwrite the new owner's commission.
           const result = await tx.trade.updateMany({
             where: {
               AND: [
                 liveScope,
                 { id: { in: stillNeeded }, commission: { not: commission } },
+                {
+                  OR: [
+                    {
+                      accountId: null,
+                      accountNumber: {
+                        in: liveAccounts.map((account) => account.number),
+                      },
+                    },
+                    {
+                      account: {
+                        is: { connectionId, userId },
+                      },
+                    },
+                  ],
+                },
               ],
             },
             data: { commission },

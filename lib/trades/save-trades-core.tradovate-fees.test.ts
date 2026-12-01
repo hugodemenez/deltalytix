@@ -27,6 +27,7 @@ vi.mock("@/server/connections", () => ({
 }))
 
 import { Prisma, type Trade } from "@/prisma/generated/prisma/client"
+import { ALL_INCLUDED_FEE_TYPES } from "@/app/[locale]/dashboard/components/import/tradovate/sync/fee-types"
 import { tradovateFillPairKey, TRADOVATE_TRADE_TAG } from "@/lib/tradovate/identity"
 import { saveTradesCore } from "./save-trades-core"
 
@@ -65,10 +66,30 @@ function mickaTrade(commission: number): Trade {
   } as Trade
 }
 
-function mockExisting(storedCommission: number) {
-  findMany.mockImplementation(async (args: { select?: { commission?: boolean } }) => {
+function filterByIdIn<T extends { id: string }>(
+  args: { where?: { id?: { in?: string[] } } } | undefined,
+  rows: T[],
+): T[] {
+  const ids = args?.where?.id?.in
+  return ids ? rows.filter((row) => ids.includes(row.id)) : rows
+}
+
+function mockExisting(
+  storedCommission: number,
+  feeBreakdown?: Record<string, number> | null,
+) {
+  findMany.mockImplementation(async (args: {
+    select?: { commission?: boolean }
+    where?: { id?: { in?: string[] } }
+  }) => {
     if (args?.select?.commission) {
-      return [{ id: STORED_ID, commission: storedCommission }]
+      return filterByIdIn(args, [
+        {
+          id: STORED_ID,
+          commission: storedCommission,
+          ...(feeBreakdown !== undefined ? { feeBreakdown } : {}),
+        },
+      ])
     }
     return [
       {
@@ -81,6 +102,19 @@ function mockExisting(storedCommission: number) {
   })
 }
 
+function lockedClient() {
+  return {
+    $queryRaw: vi.fn().mockResolvedValue([{ id: "conn-1" }]),
+    $executeRaw: (...args: unknown[]) => executeRaw(...args),
+    connection: { findFirst: vi.fn() },
+    trade: {
+      createMany: (...args: unknown[]) => createMany(...args),
+      findMany: (...args: unknown[]) => findMany(...args),
+      updateMany: (...args: unknown[]) => updateMany(...args),
+    },
+  }
+}
+
 describe("saveTradesCore Tradovate commission backfill", () => {
   beforeEach(() => {
     updateTag.mockReset()
@@ -90,7 +124,10 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     updateMany.mockReset().mockImplementation(async (args: unknown) => {
       return { count: 1, args }
     })
-    transaction.mockReset().mockImplementation(async (ops: unknown[]) => {
+    transaction.mockReset().mockImplementation(async (ops: unknown) => {
+      if (typeof ops === "function") {
+        return (ops as (tx: unknown) => unknown)(lockedClient())
+      }
       return Promise.all(ops as Promise<unknown>[])
     })
     executeRaw.mockReset().mockResolvedValue(1)
@@ -113,7 +150,11 @@ describe("saveTradesCore Tradovate commission backfill", () => {
       where: { id: string; userId: string }
       data: Record<string, unknown>
     }
-    expect(update.where).toEqual({ id: { in: [STORED_ID] }, userId: "u1" })
+    expect(update.where).toEqual({
+      id: { in: [STORED_ID] },
+      userId: "u1",
+      commission: { not: 1.9 },
+    })
     expect(update.data).toEqual({ commission: 1.9 })
     expect(update.data).not.toHaveProperty("pnl")
     expect(update.data).not.toHaveProperty("id")
@@ -201,12 +242,15 @@ describe("saveTradesCore Tradovate commission backfill", () => {
       entryId: "705803900021",
       closeId: "705803900022",
     } as Trade
-    findMany.mockImplementation(async (args: { select?: { commission?: boolean } }) => {
+    findMany.mockImplementation(async (args: {
+      select?: { commission?: boolean }
+      where?: { id?: { in?: string[] } }
+    }) => {
       if (args?.select?.commission) {
-        return [
+        return filterByIdIn(args, [
           { id: "stored-1", commission: 0.78 },
           { id: "stored-2", commission: 0.78 },
-        ]
+        ])
       }
       return [
         {
@@ -247,12 +291,15 @@ describe("saveTradesCore Tradovate commission backfill", () => {
       entryId: "705803900021",
       closeId: "705803900022",
     } as Trade
-    findMany.mockImplementation(async (args: { select?: { commission?: boolean } }) => {
+    findMany.mockImplementation(async (args: {
+      select?: { commission?: boolean }
+      where?: { id?: { in?: string[] } }
+    }) => {
       if (args?.select?.commission) {
-        return [
+        return filterByIdIn(args, [
           { id: "stored-1", commission: 0.78 },
           { id: "stored-2", commission: 0.78 },
-        ]
+        ])
       }
       return [
         {
@@ -302,12 +349,15 @@ describe("saveTradesCore Tradovate commission backfill", () => {
       entryId: "705803900021",
       closeId: "705803900022",
     } as Trade
-    findMany.mockImplementation(async (args: { select?: { commission?: boolean } }) => {
+    findMany.mockImplementation(async (args: {
+      select?: { commission?: boolean }
+      where?: { id?: { in?: string[] } }
+    }) => {
       if (args?.select?.commission) {
-        return [
+        return filterByIdIn(args, [
           { id: "stored-1", commission: 0.78 },
           { id: "stored-2", commission: 0.78 },
-        ]
+        ])
       }
       return [
         {
@@ -456,5 +506,63 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     const update = updateMany.mock.calls[0][0] as { data: Record<string, unknown> }
     expect(update.data).toEqual({ commission: 1.9 })
     expect(executeRaw).toHaveBeenCalled()
+  })
+
+  it("writes the latest selected total after a mid-sync fee change completes the breakdown", async () => {
+    mockExisting(0.78, { commission: 0.78 })
+    const incoming = mickaTrade(0.78)
+    incoming.feeBreakdown = {
+      exchangeFee: 0.56,
+      clearingFee: 0.5,
+      nfaFee: 0.06,
+      brokerageFee: 0,
+      orderRoutingFee: 0,
+    }
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      readLatestIncludedFeeTypes: async () => ALL_INCLUDED_FEE_TYPES,
+    })
+
+    expect(result.error).toBe(false)
+    expect(executeRaw).toHaveBeenCalled()
+    expect(updateMany).toHaveBeenCalledTimes(1)
+    const update = updateMany.mock.calls[0][0] as { data: Record<string, unknown> }
+    expect(update.data).toEqual({ commission: 1.9 })
+  })
+
+  it("re-applies the latest fee preference under the connection lock before insert", async () => {
+    findMany.mockResolvedValue([])
+    createMany.mockResolvedValue({ count: 1 })
+    const incoming = mickaTrade(0.78)
+    incoming.feeBreakdown = {
+      commission: 0.78,
+      exchangeFee: 0.56,
+      clearingFee: 0.5,
+      nfaFee: 0.06,
+      brokerageFee: 0,
+      orderRoutingFee: 0,
+    }
+    let applyCalls = 0
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      applyLatestFeePreference: async (trades) => {
+        applyCalls += 1
+        if (applyCalls === 1) return trades
+        return trades.map((trade) => ({ ...trade, commission: 1.9 }))
+      },
+    })
+
+    expect(result.error).toBe(false)
+    expect(applyCalls).toBe(2)
+    expect(transaction).toHaveBeenCalled()
+    const inserted = createMany.mock.calls[0][0] as {
+      data: Array<{ commission: number }>
+    }
+    expect(inserted.data[0].commission).toBe(1.9)
   })
 })

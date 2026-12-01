@@ -13,7 +13,9 @@ import { normalizeTradeDate } from '@/lib/trades/normalize-trade-date'
 import {
   saveTradesCore,
   type TradeSaveResult as TradeResponse,
+  type TradovateFeeDbClient,
 } from '@/lib/trades/save-trades-core'
+import type { TradovateIncludedFeeTypes } from '@/app/[locale]/dashboard/components/import/tradovate/sync/fee-types'
 import { trustedUserId, type TrustedActor } from '@/lib/api/server-actor'
 import { encryptJournalField, withDecryptedTradeComment } from '@/lib/journal-field-crypto'
 import {
@@ -44,9 +46,15 @@ export async function saveTradesAction(
     connectionId?: string | null
     backfillCommissions?: boolean
     backfillCommissionKeys?: ReadonlySet<string>
-    isBackfillStillValid?: () => Promise<boolean>
-    applyLatestFeePreference?: (trades: Trade[]) => Promise<Trade[]>
+    isBackfillStillValid?: (client?: TradovateFeeDbClient) => Promise<boolean>
+    applyLatestFeePreference?: (
+      trades: Trade[],
+      client?: TradovateFeeDbClient,
+    ) => Promise<Trade[]>
     resolveCommissionFromBreakdown?: (breakdown: unknown) => number | null
+    readLatestIncludedFeeTypes?: (
+      client?: TradovateFeeDbClient,
+    ) => Promise<TradovateIncludedFeeTypes | boolean | null>
   }
 ): Promise<TradeResponse> {
   console.log('[saveTrades] Saving trades:', data.length)
@@ -65,6 +73,7 @@ export async function saveTradesAction(
     isBackfillStillValid: allowBackfill ? options?.isBackfillStillValid : undefined,
     applyLatestFeePreference: allowBackfill ? options?.applyLatestFeePreference : undefined,
     resolveCommissionFromBreakdown: allowBackfill ? options?.resolveCommissionFromBreakdown : undefined,
+    readLatestIncludedFeeTypes: allowBackfill ? options?.readLatestIncludedFeeTypes : undefined,
   })
 }
 

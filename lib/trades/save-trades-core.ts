@@ -31,11 +31,13 @@ import {
 } from "@/lib/trades/create-many-trades"
 import { encryptJournalField } from "@/lib/journal-field-crypto"
 import {
+  commissionFromFeeBreakdown,
   mergeTradovateFeeBreakdowns,
   parseTradovateFeeBreakdown,
   serializeTradovateFeeBreakdown,
   tradovateFeeBreakdownsEqual,
   type TradovateFeeBreakdown,
+  type TradovateIncludedFeeTypes,
 } from "@/app/[locale]/dashboard/components/import/tradovate/sync/fee-types"
 
 
@@ -64,6 +66,35 @@ async function invalidateTradeCaches(userId: string): Promise<void> {
     revalidateTag(`trades-${userId}`, { expire: 0 })
     revalidateTag(`user-data-${userId}`, { expire: 0 })
   }
+}
+
+
+export type TradovateFeeDbClient = {
+  connection: {
+    findFirst: typeof prisma.connection.findFirst
+  }
+  $queryRaw: typeof prisma.$queryRaw
+  $executeRaw: typeof prisma.$executeRaw
+  trade: {
+    findMany: typeof prisma.trade.findMany
+    updateMany: typeof prisma.trade.updateMany
+    createMany: typeof prisma.trade.createMany
+  }
+}
+
+async function lockTradovateConnection(
+  client: { $queryRaw: typeof prisma.$queryRaw },
+  userId: string,
+  connectionId: string,
+): Promise<void> {
+  await client.$queryRaw`
+    SELECT id
+    FROM "Synchronization"
+    WHERE id = ${connectionId}
+      AND "userId" = ${userId}
+      AND service = 'tradovate'
+    FOR UPDATE
+  `
 }
 
 class CommissionBackfillPartialError extends Error {
@@ -150,9 +181,12 @@ async function backfillTradovateCommissions(
   userId: string,
   trades: Trade[],
   allowedFillPairKeys?: ReadonlySet<string>,
-  isBackfillStillValid?: () => Promise<boolean>,
+  isBackfillStillValid?: (client?: TradovateFeeDbClient) => Promise<boolean>,
   resolveCommissionFromBreakdown?: (breakdown: unknown) => number | null,
   connectionId?: string | null,
+  readLatestIncludedFeeTypes?: (
+    client?: TradovateFeeDbClient,
+  ) => Promise<TradovateIncludedFeeTypes | boolean | null>,
 ): Promise<number> {
   const tagged = trades.filter(
     (trade) => trade.tags?.includes(TRADOVATE_TRADE_TAG) && Boolean(trade.id),
@@ -244,57 +278,116 @@ async function backfillTradovateCommissions(
     }
   }
 
+  const resolveFromMerged = (
+    stored: unknown,
+    incoming: TradovateFeeBreakdown | null,
+    types: TradovateIncludedFeeTypes | boolean | null,
+  ): number | null => {
+    const merged = mergeTradovateFeeBreakdowns(
+      parseTradovateFeeBreakdown(stored),
+      incoming,
+    )
+    if (types != null) return commissionFromFeeBreakdown(merged, types)
+    return resolveCommissionFromBreakdown
+      ? resolveCommissionFromBreakdown(merged)
+      : null
+  }
+
+  const writeChunk = async (
+    client: TradovateFeeDbClient,
+    group: {
+      commission: number
+      commissionChanged: boolean
+      feeBreakdown: TradovateFeeBreakdown | null
+    },
+    chunk: string[],
+  ): Promise<number | null> => {
+    let latest: TradovateIncludedFeeTypes | boolean | null = null
+    if (connectionId) {
+      await lockTradovateConnection(client, userId, connectionId)
+      latest = readLatestIncludedFeeTypes
+        ? await readLatestIncludedFeeTypes(client)
+        : null
+      if (readLatestIncludedFeeTypes && latest == null) {
+        return null
+      }
+      if (
+        !readLatestIncludedFeeTypes &&
+        isBackfillStillValid &&
+        !(await isBackfillStillValid(client))
+      ) {
+        return null
+      }
+    } else if (readLatestIncludedFeeTypes) {
+      latest = await readLatestIncludedFeeTypes(client)
+    }
+
+    let count = 0
+    if (group.feeBreakdown) {
+      const idList = Prisma.join(chunk.map((id) => Prisma.sql`${id}`))
+      const incomingBreakdown = JSON.stringify(group.feeBreakdown)
+      const merged = await client.$executeRaw`
+        UPDATE "Trade"
+        SET "feeBreakdown" = COALESCE("feeBreakdown", '{}'::jsonb)
+          || ${incomingBreakdown}::jsonb
+        WHERE id IN (${idList})
+          AND "userId" = ${userId}
+      `
+      count += Number(merged)
+    }
+
+    const shouldResolve =
+      Boolean(readLatestIncludedFeeTypes) ||
+      Boolean(resolveCommissionFromBreakdown) ||
+      group.commissionChanged
+    if (shouldResolve) {
+      const rows = await client.trade.findMany({
+        where: { id: { in: chunk }, userId },
+        select: { id: true, commission: true, feeBreakdown: true },
+      })
+      const idsByCommission = new Map<number, string[]>()
+      for (const row of rows) {
+        const next =
+          resolveFromMerged(row.feeBreakdown, group.feeBreakdown, latest) ??
+          (group.commissionChanged ? group.commission : null)
+        if (next == null || next === row.commission) continue
+        const ids = idsByCommission.get(next)
+        if (ids) ids.push(row.id)
+        else idsByCommission.set(next, [row.id])
+      }
+      for (const [commission, ids] of idsByCommission) {
+        const result = await client.trade.updateMany({
+          where: { id: { in: ids }, userId, commission: { not: commission } },
+          data: { commission },
+        })
+        count += result.count
+      }
+    }
+    return count
+  }
+
   const chunkSize = 100
   let updated = 0
   try {
     for (const group of groups.values()) {
       for (let offset = 0; offset < group.ids.length; offset += chunkSize) {
-        if (isBackfillStillValid && !(await isBackfillStillValid())) {
-          return updated
-        }
         const chunk = group.ids.slice(offset, offset + chunkSize)
-        if (group.feeBreakdown) {
-          const idList = Prisma.join(chunk.map((id) => Prisma.sql`${id}`))
-          const incomingBreakdown = JSON.stringify(group.feeBreakdown)
-          const merged = await prisma.$executeRaw`
-            UPDATE "Trade"
-            SET "feeBreakdown" = COALESCE("feeBreakdown", '{}'::jsonb)
-              || ${incomingBreakdown}::jsonb
-            WHERE id IN (${idList})
-              AND "userId" = ${userId}
-          `
-          updated += Number(merged)
-        }
-        if (group.commissionChanged) {
-          if (connectionId) {
-            const wrote = await prisma.$transaction(async (tx) => {
-              await tx.$queryRaw`
-                SELECT id
-                FROM "Synchronization"
-                WHERE id = ${connectionId}
-                  AND "userId" = ${userId}
-                  AND service = 'tradovate'
-                FOR UPDATE
-              `
+        const wrote = connectionId
+          ? await prisma.$transaction(async (tx) =>
+              writeChunk(tx as unknown as TradovateFeeDbClient, group, chunk),
+            )
+          : await (async () => {
               if (isBackfillStillValid && !(await isBackfillStillValid())) {
                 return null
               }
-              const result = await tx.trade.updateMany({
-                where: { id: { in: chunk }, userId },
-                data: { commission: group.commission },
-              })
-              return result.count
-            })
-            if (wrote == null) return updated
-            updated += wrote
-          } else {
-            const result = await prisma.trade.updateMany({
-              where: { id: { in: chunk }, userId },
-              data: { commission: group.commission },
-            })
-            updated += result.count
-          }
-        }
+              return writeChunk(
+                prisma as unknown as TradovateFeeDbClient,
+                group,
+                chunk,
+              )
+            })()
+        if (wrote == null) return updated
+        updated += wrote
       }
     }
   } catch (error) {
@@ -305,6 +398,7 @@ async function backfillTradovateCommissions(
   )
   return updated
 }
+
 
 async function assignExistingTradovateIds(
   userId: string,
@@ -486,16 +580,24 @@ export async function saveTradesCore(
     backfillCommissions?: boolean
     backfillCommissionKeys?: ReadonlySet<string>
     /** Return false to skip commission writes if the preference changed mid-save. */
-    isBackfillStillValid?: () => Promise<boolean>
+    isBackfillStillValid?: (client?: TradovateFeeDbClient) => Promise<boolean>
     /**
      * Re-apply the latest fee preference to in-memory Tradovate trades
      * immediately before insert, using each trade's stored fee breakdown.
+     * When a client is passed, it is the locked transaction client.
      */
-    applyLatestFeePreference?: (trades: Trade[]) => Promise<Trade[]>
+    applyLatestFeePreference?: (
+      trades: Trade[],
+      client?: TradovateFeeDbClient,
+    ) => Promise<Trade[]>
     /** Latest selected total from a (possibly merged) breakdown, or null if incomplete. */
     resolveCommissionFromBreakdown?: (
       breakdown: unknown,
     ) => number | null
+    /** Current included fee types for this connection, read through the given client. */
+    readLatestIncludedFeeTypes?: (
+      client?: TradovateFeeDbClient,
+    ) => Promise<TradovateIncludedFeeTypes | boolean | null>
   },
 ): Promise<TradeSaveResult> {
   const { userId } = options
@@ -589,30 +691,54 @@ export async function saveTradesCore(
     // A later chunk can fail after earlier chunks are committed. That count
     // has to come back so the cache is dropped and the UI shows the rows.
     const allowFeeBreakdown = Boolean(options.backfillCommissions)
-    const insert = {
-      data: userAssignedTrades.map((trade) => ({
+    const toInsertData = (trades: Trade[]) =>
+      trades.map((trade) => ({
         ...trade,
         comment: encryptJournalField(trade.comment),
         // CSV/API imports must not persist a client-supplied breakdown.
         feeBreakdown: allowFeeBreakdown
           ? parseTradovateFeeBreakdown(trade.feeBreakdown) ?? Prisma.DbNull
           : Prisma.DbNull,
-      })),
-      skipDuplicates: true as const,
+      }))
+    const tradesById = new Map(
+      userAssignedTrades.map((trade) => [trade.id, trade]),
+    )
+    const insertChunk = async (trades: Trade[]) => {
+      if (options.connectionId && options.applyLatestFeePreference) {
+        return prisma.$transaction(async (tx) => {
+          await lockTradovateConnection(tx, userId, options.connectionId!)
+          const latestTrades = await options.applyLatestFeePreference!(
+            trades,
+            tx as unknown as TradovateFeeDbClient,
+          )
+          for (const trade of latestTrades) tradesById.set(trade.id, trade)
+          return tx.trade.createMany({
+            data: toInsertData(latestTrades),
+            skipDuplicates: true,
+          })
+        })
+      }
+      return prisma.trade.createMany({
+        data: toInsertData(trades),
+        skipDuplicates: true,
+      })
     }
     const result =
-      insert.data.length <= TRADE_CREATE_MANY_CHUNK_SIZE
-        ? await prisma.trade.createMany(insert)
+      userAssignedTrades.length <= TRADE_CREATE_MANY_CHUNK_SIZE
+        ? await insertChunk(userAssignedTrades)
         : await createManyTradesInChunks(async (chunk) => {
             try {
-              const chunkResult = await prisma.trade.createMany(chunk)
+              const chunkResult = await insertChunk(chunk.data as Trade[])
               committed += chunkResult.count
               return chunkResult
             } catch (error) {
               throw new TradeInsertPartialError(committed, error)
             }
-          }, insert)
+          }, { data: userAssignedTrades, skipDuplicates: true })
     committed = result.count
+    userAssignedTrades = userAssignedTrades.map(
+      (trade) => tradesById.get(trade.id) ?? trade,
+    )
 
     let commissionsUpdated = await backfillRithmicProtocolCommissions(
       userId,
@@ -626,6 +752,7 @@ export async function saveTradesCore(
         options.isBackfillStillValid,
         options.resolveCommissionFromBreakdown,
         options.connectionId,
+        options.readLatestIncludedFeeTypes,
       )
     }
 
