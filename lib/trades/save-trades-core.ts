@@ -151,6 +151,8 @@ async function backfillTradovateCommissions(
   trades: Trade[],
   allowedFillPairKeys?: ReadonlySet<string>,
   isBackfillStillValid?: () => Promise<boolean>,
+  resolveCommissionFromBreakdown?: (breakdown: unknown) => number | null,
+  connectionId?: string | null,
 ): Promise<number> {
   const tagged = trades.filter(
     (trade) => trade.tags?.includes(TRADOVATE_TRADE_TAG) && Boolean(trade.id),
@@ -179,15 +181,25 @@ async function backfillTradovateCommissions(
       allowedFillPairKeys == null ||
       (key != null && allowedFillPairKeys.has(key))
 
-    const nextCommission = canWriteCommission
-      ? trade.commission
-      : current.commission
     const incomingBreakdown = parseTradovateFeeBreakdown(trade.feeBreakdown)
     const existingBreakdown = parseTradovateFeeBreakdown(current.feeBreakdown)
     const nextBreakdown = mergeTradovateFeeBreakdowns(
       existingBreakdown,
       incomingBreakdown,
     )
+    const resolvedCommission = resolveCommissionFromBreakdown
+      ? resolveCommissionFromBreakdown(nextBreakdown)
+      : null
+    // Never write a commission from an incomplete incoming fetch once a
+    // stored breakdown already produces a selected total (e.g. after a
+    // fee-settings recompute). Prefer the merged breakdown when it covers
+    // the current selection.
+    const nextCommission =
+      resolvedCommission != null
+        ? resolvedCommission
+        : canWriteCommission
+          ? trade.commission
+          : current.commission
 
     const commissionChanged = nextCommission !== current.commission
     const breakdownChanged = !tradovateFeeBreakdownsEqual(
@@ -254,11 +266,34 @@ async function backfillTradovateCommissions(
           updated += Number(merged)
         }
         if (group.commissionChanged) {
-          const result = await prisma.trade.updateMany({
-            where: { id: { in: chunk }, userId },
-            data: { commission: group.commission },
-          })
-          updated += result.count
+          if (connectionId) {
+            const wrote = await prisma.$transaction(async (tx) => {
+              await tx.$queryRaw`
+                SELECT id
+                FROM "Synchronization"
+                WHERE id = ${connectionId}
+                  AND "userId" = ${userId}
+                  AND service = 'tradovate'
+                FOR UPDATE
+              `
+              if (isBackfillStillValid && !(await isBackfillStillValid())) {
+                return null
+              }
+              const result = await tx.trade.updateMany({
+                where: { id: { in: chunk }, userId },
+                data: { commission: group.commission },
+              })
+              return result.count
+            })
+            if (wrote == null) return updated
+            updated += wrote
+          } else {
+            const result = await prisma.trade.updateMany({
+              where: { id: { in: chunk }, userId },
+              data: { commission: group.commission },
+            })
+            updated += result.count
+          }
         }
       }
     }
@@ -457,6 +492,10 @@ export async function saveTradesCore(
      * immediately before insert, using each trade's stored fee breakdown.
      */
     applyLatestFeePreference?: (trades: Trade[]) => Promise<Trade[]>
+    /** Latest selected total from a (possibly merged) breakdown, or null if incomplete. */
+    resolveCommissionFromBreakdown?: (
+      breakdown: unknown,
+    ) => number | null
   },
 ): Promise<TradeSaveResult> {
   const { userId } = options
@@ -585,6 +624,8 @@ export async function saveTradesCore(
         userAssignedTrades,
         options.backfillCommissionKeys,
         options.isBackfillStillValid,
+        options.resolveCommissionFromBreakdown,
+        options.connectionId,
       )
     }
 

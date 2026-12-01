@@ -415,4 +415,46 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     }
     expect(inserted.data[0].feeBreakdown).toBe(Prisma.DbNull)
   })
+
+  it("writes commission from a merged breakdown even when the incoming fetch is partial", async () => {
+    findMany.mockImplementation(async (args: { select?: { commission?: boolean } }) => {
+      if (args?.select?.commission) {
+        return [
+          {
+            id: STORED_ID,
+            commission: 0.78,
+            feeBreakdown: { commission: 0.78 },
+          },
+        ]
+      }
+      return [
+        {
+          id: STORED_ID,
+          accountNumber: ACCOUNT,
+          entryId: ENTRY_ID,
+          closeId: CLOSE_ID,
+        },
+      ]
+    })
+    const incoming = mickaTrade(0.78)
+    incoming.feeBreakdown = {
+      exchangeFee: 0.56,
+      clearingFee: 0.5,
+      nfaFee: 0.06,
+      brokerageFee: 0,
+      orderRoutingFee: 0,
+    }
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      backfillCommissions: true,
+      resolveCommissionFromBreakdown: () => 1.9,
+    })
+
+    expect(result.error).toBe(false)
+    expect(updateMany).toHaveBeenCalledTimes(1)
+    const update = updateMany.mock.calls[0][0] as { data: Record<string, unknown> }
+    expect(update.data).toEqual({ commission: 1.9 })
+    expect(executeRaw).toHaveBeenCalled()
+  })
 })

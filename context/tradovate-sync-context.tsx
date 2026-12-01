@@ -101,12 +101,10 @@ export function TradovateSyncContextProvider({ children }: { children: ReactNode
       }
       await loadAccounts()
       const updatedCommissions = Number(data.updatedCommissions ?? 0)
-      if (updatedCommissions > 0) {
-        try {
-          await refreshTradesOnly()
-        } catch (error) {
-          console.warn('Failed to refresh trades after fee recompute:', error)
-        }
+      try {
+        await refreshTradesOnly()
+      } catch (error) {
+        console.warn('Failed to refresh trades after fee recompute:', error)
       }
       return {
         success: true,

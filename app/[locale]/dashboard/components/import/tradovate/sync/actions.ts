@@ -2210,9 +2210,19 @@ export async function getTradovateTrades(
             parseTradovateFeeBreakdown(trade.feeBreakdown),
             latest,
           )
-          return nextCommission == null ? trade : { ...trade, commission: nextCommission }
+          if (nextCommission == null) {
+            const key = tradovateFillPairKey(trade)
+            if (key) authoritativeCommissionKeys.delete(key)
+            return trade
+          }
+          return { ...trade, commission: nextCommission }
         })
       },
+      resolveCommissionFromBreakdown: (breakdown) =>
+        commissionFromFeeBreakdown(
+          parseTradovateFeeBreakdown(breakdown),
+          appliedFeeTypes,
+        ),
       isBackfillStillValid: async () => {
         // If this sync was tied to a connection, only rewrite history while
         // that same row still exists. A missing origin id means the row was

@@ -46,6 +46,7 @@ export async function saveTradesAction(
     backfillCommissionKeys?: ReadonlySet<string>
     isBackfillStillValid?: () => Promise<boolean>
     applyLatestFeePreference?: (trades: Trade[]) => Promise<Trade[]>
+    resolveCommissionFromBreakdown?: (breakdown: unknown) => number | null
   }
 ): Promise<TradeResponse> {
   console.log('[saveTrades] Saving trades:', data.length)
@@ -63,6 +64,7 @@ export async function saveTradesAction(
     backfillCommissionKeys: allowBackfill ? options?.backfillCommissionKeys : undefined,
     isBackfillStillValid: allowBackfill ? options?.isBackfillStillValid : undefined,
     applyLatestFeePreference: allowBackfill ? options?.applyLatestFeePreference : undefined,
+    resolveCommissionFromBreakdown: allowBackfill ? options?.resolveCommissionFromBreakdown : undefined,
   })
 }
 

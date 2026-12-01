@@ -60,7 +60,8 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
       return fn({
         $queryRaw: queryRaw,
         connection: { findFirst: findFirstConnection },
-        trade: { updateMany },
+        account: { findMany: findManyAccounts },
+        trade: { updateMany, findMany: findManyTrades },
       })
     })
   })

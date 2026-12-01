@@ -159,11 +159,34 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
           ) {
             return null
           }
+          const liveAccounts = await tx.account.findMany({
+            where: { userId, connectionId },
+            select: { id: true, number: true },
+          })
+          const liveScope = tradovateRecomputeTradeScope({
+            userId,
+            accountIds: liveAccounts.map((account) => account.id),
+            accountNumbers: liveAccounts.map((account) => account.number),
+          })
+          const liveRows = await tx.trade.findMany({
+            where: { AND: [liveScope, { id: { in: chunk } }] },
+            select: { id: true, commission: true, feeBreakdown: true },
+          })
+          const stillNeeded = liveRows
+            .filter((row) => {
+              const next = commissionFromFeeBreakdown(
+                parseTradovateFeeBreakdown(row.feeBreakdown),
+                latest,
+              )
+              return next === commission && next !== row.commission
+            })
+            .map((row) => row.id)
+          if (stillNeeded.length === 0) return 0
           const result = await tx.trade.updateMany({
             where: {
               AND: [
-                tradeScope,
-                { id: { in: chunk }, commission: { not: commission } },
+                liveScope,
+                { id: { in: stillNeeded }, commission: { not: commission } },
               ],
             },
             data: { commission },
