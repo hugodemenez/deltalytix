@@ -5,8 +5,11 @@ import {
   TRADOVATE_FEE_EXAMPLE,
   TRADOVATE_FEE_EXAMPLE_FILL,
   TRADOVATE_FEE_TYPE_KEYS,
+  buildTradovateFeeBreakdown,
+  commissionFromFeeBreakdown,
   fillFeeCoversIncludedTypes,
   getTotalFeeFromFillFee,
+  mergeTradovateFeeBreakdowns,
   includedFeeTypesForDialog,
   includedFeeTypesForExampleChoice,
   isTradovateFeePreferenceUnset,
@@ -181,3 +184,92 @@ describe('includedFeeTypesForDialog', () => {
   })
 })
 
+
+describe('buildTradovateFeeBreakdown', () => {
+  it('sums both legs and scales by fill-pair quantity', () => {
+    const breakdown = buildTradovateFeeBreakdown({
+      buy: { commission: 0.78, exchangeFee: 0.5, clearingFee: 0.6, nfaFee: 0.02 },
+      buyFillQty: 2,
+      sell: { commission: 0.78, exchangeFee: 0.5, clearingFee: 0.6, nfaFee: 0.02 },
+      sellFillQty: 2,
+      pairQty: 1,
+    })
+    expect(breakdown).toEqual({
+      commission: 0.78,
+      exchangeFee: 0.5,
+      clearingFee: 0.6,
+      nfaFee: 0.02,
+    })
+  })
+
+  it('keeps only fee lines present on both fills', () => {
+    expect(
+      buildTradovateFeeBreakdown({
+        buy: { commission: 0.39, exchangeFee: 0.25 },
+        buyFillQty: 1,
+        sell: { commission: 0.39 },
+        sellFillQty: 1,
+        pairQty: 1,
+      })
+    ).toEqual({ commission: 0.78 })
+  })
+
+  it('returns null when neither fill has fee amounts', () => {
+    expect(
+      buildTradovateFeeBreakdown({
+        buy: null,
+        buyFillQty: 1,
+        sell: {},
+        sellFillQty: 1,
+        pairQty: 1,
+      })
+    ).toBeNull()
+  })
+})
+
+describe('commissionFromFeeBreakdown', () => {
+  const full = {
+    commission: 0.78,
+    exchangeFee: 0.56,
+    clearingFee: 0.5,
+    nfaFee: 0.06,
+    brokerageFee: 0,
+    orderRoutingFee: 0,
+  }
+
+  it('sums all selected lines for all-fees', () => {
+    expect(commissionFromFeeBreakdown(full, ALL_INCLUDED_FEE_TYPES)).toBe(1.9)
+  })
+
+  it('returns commission only when that is the selection', () => {
+    expect(commissionFromFeeBreakdown(full, DEFAULT_INCLUDED_FEE_TYPES)).toBe(
+      0.78
+    )
+  })
+
+  it('returns null when a selected line is missing, instead of treating it as 0', () => {
+    expect(
+      commissionFromFeeBreakdown(
+        { commission: 0.78, exchangeFee: 0.56 },
+        ALL_INCLUDED_FEE_TYPES
+      )
+    ).toBeNull()
+  })
+})
+
+describe('mergeTradovateFeeBreakdowns', () => {
+  it('never drops stored keys when the incoming fetch is partial', () => {
+    expect(
+      mergeTradovateFeeBreakdowns(
+        { commission: 0.78, exchangeFee: 0.56, clearingFee: 0.5 },
+        { commission: 0.78 }
+      )
+    ).toEqual({ commission: 0.78, exchangeFee: 0.56, clearingFee: 0.5 })
+  })
+
+  it('keeps the stored breakdown when the incoming sync has none', () => {
+    expect(
+      mergeTradovateFeeBreakdowns({ commission: 0.78 }, null)
+    ).toEqual({ commission: 0.78 })
+  })
+})

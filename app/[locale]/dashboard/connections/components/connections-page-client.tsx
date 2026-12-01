@@ -69,6 +69,10 @@ import {
   shouldShowTradovateFeeSettings,
   type TradovateFeeExampleChoice,
 } from '@/app/[locale]/dashboard/components/import/tradovate/sync/fee-types'
+import {
+  notifyTradovateFeeConfigResult,
+  type TradovateFeeUpdateResult,
+} from '@/app/[locale]/dashboard/components/import/tradovate/sync/notify-fee-update'
 
 // One shape for every status, so a row does not reflow when a connection breaks.
 const statusActionClassName =
@@ -482,10 +486,10 @@ function ConnectionRow({
         toast.error(
           result.error || t('tradovateSync.multiAccount.feeConfigUpdateError')
         )
-        return false
+        return null
       }
       onChanged()
-      return true
+      return result
     },
     [connection.accountId, onChanged, t, updateIncludedFeeTypesForAccount]
   )
@@ -573,7 +577,7 @@ function ConnectionRow({
       )
       setFeeExampleOpen(false)
       if (persisted) {
-        toast.success(t('tradovateSync.multiAccount.feeConfigUpdated'))
+        notifyTradovateFeeConfigResult(t, persisted)
         // Always resync after a fee choice, including the "Set fees" link
         // that previously opened the picker with shouldSync=false.
         await handleSync()
@@ -593,8 +597,11 @@ function ConnectionRow({
     // Fallback: keep commission-only and do not ask again, then resync
     // so existing fill-pair commissions match the persisted selection.
     const persisted = await persistTradovateFees({ ...DEFAULT_INCLUDED_FEE_TYPES })
-    if (persisted) await handleSync()
-  }, [handleSync, persistTradovateFees])
+    if (persisted) {
+      notifyTradovateFeeConfigResult(t, persisted)
+      await handleSync()
+    }
+  }, [handleSync, persistTradovateFees, t])
 
   const handleFeeConfigSave = useCallback(
     async (includedFeeTypes: Record<string, boolean>) => {
@@ -602,7 +609,7 @@ function ConnectionRow({
       try {
         const persisted = await persistTradovateFees(includedFeeTypes)
         if (persisted) {
-          toast.success(t('tradovateSync.multiAccount.feeConfigUpdated'))
+          notifyTradovateFeeConfigResult(t, persisted)
           setFeeConfigOpen(false)
           // Re-sync so existing fill-pair commissions pick up the new selection.
           await handleSync()
@@ -1410,6 +1417,8 @@ export function ConnectionsPageClient({
     async (includedFeeTypes: Record<string, boolean>) => {
       let failed = 0
       let succeeded = 0
+      let keptCurrentFees = 0
+      let recomputeError: string | undefined
       for (const connection of unsetTradovateConnections) {
         try {
           const result = await updateTradovateFees(
@@ -1417,7 +1426,11 @@ export function ConnectionsPageClient({
             includedFeeTypes
           )
           if (!result.success) failed += 1
-          else succeeded += 1
+          else {
+            succeeded += 1
+            keptCurrentFees += result.keptCurrentFees ?? 0
+            if (result.recomputeError) recomputeError = result.recomputeError
+          }
         } catch {
           failed += 1
         }
@@ -1427,9 +1440,14 @@ export function ConnectionsPageClient({
       if (succeeded > 0) await load({ quiet: true })
       if (failed > 0) {
         toast.error(t('tradovateSync.multiAccount.feeConfigUpdateError'))
-        return false
+        return null
       }
-      return true
+      const summary: TradovateFeeUpdateResult = {
+        success: true,
+        keptCurrentFees,
+        recomputeError,
+      }
+      return summary
     },
     [load, t, unsetTradovateConnections, updateTradovateFees]
   )
@@ -1532,7 +1550,7 @@ export function ConnectionsPageClient({
       )
       setSyncAllFeeExampleOpen(false)
       if (!persisted) return
-      toast.success(t('tradovateSync.multiAccount.feeConfigUpdated'))
+      notifyTradovateFeeConfigResult(t, persisted)
       await load({ quiet: true })
       await runSyncAll()
     },
@@ -1549,9 +1567,10 @@ export function ConnectionsPageClient({
       ...DEFAULT_INCLUDED_FEE_TYPES,
     })
     if (!persisted) return
+    notifyTradovateFeeConfigResult(t, persisted)
     await load({ quiet: true })
     await runSyncAll()
-  }, [load, persistFeesForUnsetTradovate, runSyncAll])
+  }, [load, persistFeesForUnsetTradovate, runSyncAll, t])
 
   // Publish the action so the page chrome can render "Sync all" alongside the
   // other header actions (this list streams in behind its own Suspense boundary).

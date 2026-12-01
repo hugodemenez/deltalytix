@@ -24,7 +24,7 @@ vi.mock("@/server/connections", () => ({
   upsertAccountsForNumbers: vi.fn(async () => new Map()),
 }))
 
-import type { Trade } from "@/prisma/generated/prisma/client"
+import { Prisma, type Trade } from "@/prisma/generated/prisma/client"
 import { tradovateFillPairKey, TRADOVATE_TRADE_TAG } from "@/lib/tradovate/identity"
 import { saveTradesCore } from "./save-trades-core"
 
@@ -51,6 +51,7 @@ function mickaTrade(commission: number): Trade {
     userId: "",
     side: "Long",
     commission,
+    feeBreakdown: null,
     createdAt: new Date(),
     comment: null,
     tags: [TRADOVATE_TRADE_TAG],
@@ -334,5 +335,91 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     expect(updateMany).toHaveBeenCalledTimes(1)
     expect(result.error).toBe(false)
     expect(result.numberOfTradesAdded).toBe(0)
+  })
+
+  it("persists a fee breakdown on an existing row even when commission is already correct", async () => {
+    mockExisting(0.78)
+    const incoming = mickaTrade(0.78)
+    incoming.feeBreakdown = {
+      commission: 0.78,
+      exchangeFee: 0.56,
+      clearingFee: 0.5,
+      nfaFee: 0.06,
+    }
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      backfillCommissions: true,
+    })
+
+    expect(result.error).toBe(false)
+    expect(updateMany).toHaveBeenCalledTimes(1)
+    const update = updateMany.mock.calls[0][0] as {
+      data: Record<string, unknown>
+    }
+    expect(update.data.commission).toBe(0.78)
+    expect(update.data.feeBreakdown).toEqual({
+      commission: 0.78,
+      exchangeFee: 0.56,
+      clearingFee: 0.5,
+      nfaFee: 0.06,
+    })
+    expect(update.data).not.toHaveProperty("pnl")
+  })
+
+  it("does not drop stored breakdown keys when the incoming sync is partial", async () => {
+    findMany.mockImplementation(async (args: { select?: { commission?: boolean } }) => {
+      if (args?.select?.commission) {
+        return [
+          {
+            id: STORED_ID,
+            commission: 0.78,
+            feeBreakdown: {
+              commission: 0.78,
+              exchangeFee: 0.56,
+              clearingFee: 0.5,
+              nfaFee: 0.06,
+            },
+          },
+        ]
+      }
+      return [
+        {
+          id: STORED_ID,
+          accountNumber: ACCOUNT,
+          entryId: ENTRY_ID,
+          closeId: CLOSE_ID,
+        },
+      ]
+    })
+    const incoming = mickaTrade(0.78)
+    incoming.feeBreakdown = { commission: 0.78 }
+
+    await saveTradesCore([incoming], {
+      userId: "u1",
+      backfillCommissions: true,
+    })
+
+    expect(updateMany).not.toHaveBeenCalled()
+  })
+
+  it("strips feeBreakdown on CSV/API imports and does not backfill existing rows", async () => {
+    mockExisting(0.78)
+    const incoming = mickaTrade(1.9)
+    incoming.feeBreakdown = {
+      commission: 0.78,
+      exchangeFee: 0.56,
+    }
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+    })
+
+    expect(updateMany).not.toHaveBeenCalled()
+    expect(result.error).toBe("DUPLICATE_TRADES")
+    const inserted = createMany.mock.calls[0][0] as {
+      data: Array<{ feeBreakdown: unknown }>
+    }
+    expect(inserted.data[0].feeBreakdown).toBe(Prisma.DbNull)
   })
 })

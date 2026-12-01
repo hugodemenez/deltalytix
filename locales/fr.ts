@@ -2570,6 +2570,12 @@ export default {
       feeConfigTitle: "Config des commissions pour {accountId}",
       feeConfigUpdated: "Config des commissions mise à jour",
       feeConfigUpdateError: "Échec de la mise à jour de la config",
+      olderTradeKeepsCurrentFees:
+        "1 trade plus ancien conserve ses frais actuels",
+      olderTradesKeepCurrentFees:
+        "{count} trades plus anciens conservent leurs frais actuels",
+      feeRecomputeError:
+        "Les réglages de frais ont été enregistrés, mais les commissions historiques n'ont pas pu être recalculées",
       feeTypes: {
         commission: "Commission",
         exchangeFee: "Bourse",

@@ -22,7 +22,7 @@ interface TradovateSyncContextType {
   
   // Per-account fee config (stored in DB)
   getIncludedFeeTypesForAccount: (accountId: string) => Record<string, boolean>
-  updateIncludedFeeTypesForAccount: (accountId: string, includedFeeTypes: Record<string, boolean>) => Promise<{ success: boolean; error?: string }>
+  updateIncludedFeeTypesForAccount: (accountId: string, includedFeeTypes: Record<string, boolean>) => Promise<import('@/app/[locale]/dashboard/components/import/tradovate/sync/notify-fee-update').TradovateFeeUpdateResult>
   
   // Auto-sync functionality
   syncInterval: number
@@ -100,7 +100,13 @@ export function TradovateSyncContextProvider({ children }: { children: ReactNode
         return { success: false, error: data.message || 'Failed to update' }
       }
       await loadAccounts()
-      return { success: true }
+      return {
+        success: true,
+        updatedCommissions: Number(data.updatedCommissions ?? 0),
+        alreadyCorrect: Number(data.alreadyCorrect ?? 0),
+        keptCurrentFees: Number(data.keptCurrentFees ?? 0),
+        recomputeError: data.recomputeError,
+      }
     },
     [loadAccounts]
   )

@@ -212,16 +212,22 @@ interface Fill {
   commission: number
   /** True when a broker fee record was found for this fill (amount may still be 0). */
   hasFeeRecord: boolean
+  /** Authoritative fee lines present on the broker record; omitted keys are absent. */
+  feeAmounts: TradovateFillFeeAmounts | null
 }
 
 import {
   DEFAULT_INCLUDED_FEE_TYPES,
+  buildTradovateFeeBreakdown,
   fillFeeCoversIncludedTypes,
   getTotalFeeFromFillFee,
+  pickPresentFeeAmounts,
   resolveTradovateIncludedFeeTypes,
   tradovateFeePreferencesEqual,
+  type TradovateFillFeeAmounts,
   type TradovateIncludedFeeTypes,
 } from './fee-types'
+import { recomputeTradovateCommissionsFromBreakdown } from '@/lib/tradovate/recompute-commissions'
 
 
 interface TradovateTradesResult {
@@ -1485,6 +1491,14 @@ async function buildTradesFromFillPairs(
         userId: userId
       }
 
+      const feeBreakdown = buildTradovateFeeBreakdown({
+        buy: buyFillData.feeAmounts,
+        buyFillQty,
+        sell: sellFillData.feeAmounts,
+        sellFillQty,
+        pairQty: fillPair.qty,
+      })
+
       const trade = createTradeWithDefaults({
         id: generateDeterministicTradeId(tradeData),
         accountNumber: accountLabel,
@@ -1501,6 +1515,7 @@ async function buildTradesFromFillPairs(
         userId: userId,
         side: side,
         commission: totalCommission,
+        feeBreakdown,
         tags: [TRADOVATE_TRADE_TAG],
       })
 
@@ -1678,7 +1693,14 @@ export async function getTradovateToken(accountId: string = 'default') {
 export async function updateTradovateIncludedFeeTypes(
   accountId: string,
   includedFeeTypes: Record<string, boolean>
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{
+  success: boolean
+  error?: string
+  updatedCommissions?: number
+  alreadyCorrect?: number
+  keptCurrentFees?: number
+  recomputeError?: string
+}> {
   try {
     const supabase = await createClient()
     const { data: { user }, error: authError } = await supabase.auth.getUser()
@@ -1687,7 +1709,7 @@ export async function updateTradovateIncludedFeeTypes(
       return { success: false, error: 'User not authenticated' }
     }
 
-    await prisma.connection.update({
+    const connection = await prisma.connection.update({
       where: {
         userId_service_externalId: {
           userId: user.id,
@@ -1695,11 +1717,32 @@ export async function updateTradovateIncludedFeeTypes(
           externalId: accountId
         }
       },
-      data: { includedFeeTypes: resolveTradovateIncludedFeeTypes(includedFeeTypes) }
+      data: { includedFeeTypes: resolveTradovateIncludedFeeTypes(includedFeeTypes) },
+      select: { id: true },
     })
     await invalidateConnectionsPageCache(user.id)
 
-    return { success: true }
+    try {
+      const recompute = await recomputeTradovateCommissionsFromBreakdown({
+        userId: user.id,
+        connectionId: connection.id,
+      })
+      return {
+        success: true,
+        updatedCommissions: recompute.updated,
+        alreadyCorrect: recompute.alreadyCorrect,
+        keptCurrentFees: recompute.keptCurrentFees,
+      }
+    } catch (error) {
+      console.error('Failed to recompute Tradovate commissions from breakdown:', error)
+      return {
+        success: true,
+        recomputeError: 'Fee settings were saved, but historical commissions could not be recomputed',
+        updatedCommissions: 0,
+        alreadyCorrect: 0,
+        keptCurrentFees: 0,
+      }
+    }
   } catch (error) {
     console.error('Failed to update Tradovate fee config:', error)
     return { success: false, error: 'Failed to update fee config' }
@@ -2052,7 +2095,7 @@ export async function getTradovateTrades(
     // Map fills by ID. Fee amounts are applied later, immediately before
     // trades are built, after the remaining broker fetches.
     allFills.forEach(fill => {
-      fillsById.set(fill.id, { details: fill, commission: 0, hasFeeRecord: false })
+      fillsById.set(fill.id, { details: fill, commission: 0, hasFeeRecord: false, feeAmounts: null })
       uniqueContractIds.add(fill.contractId)
       uniqueOrderIds.add(fill.orderId)
     })
@@ -2117,6 +2160,7 @@ export async function getTradovateTrades(
       if (fill) {
         fill.commission = getTotalFeeFromFillFee(fee, includedFeeTypes)
         fill.hasFeeRecord = fillFeeCoversIncludedTypes(fee, includedFeeTypes)
+        fill.feeAmounts = pickPresentFeeAmounts(fee)
       }
     }
 

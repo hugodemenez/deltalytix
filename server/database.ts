@@ -274,7 +274,7 @@ export async function updateTradesAction(tradesIds: string[], update: Partial<Tr
         for (const row of existing) {
           const written = await prismaBase.trade.updateMany({
             where: { id: row.id, userId, comment: row.comment },
-            data: normalUpdate,
+            data: normalUpdate as Prisma.TradeUpdateManyMutationInput,
           })
           matched += written.count
         }
@@ -287,7 +287,7 @@ export async function updateTradesAction(tradesIds: string[], update: Partial<Tr
       } else {
         result = await prisma.trade.updateMany({
           where: { id: { in: tradesIds }, userId },
-          data: normalUpdate
+          data: normalUpdate as Prisma.TradeUpdateManyMutationInput
         })
       }
     }

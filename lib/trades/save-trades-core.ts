@@ -1,4 +1,4 @@
-import type { Trade } from "@/prisma/generated/prisma/client"
+import { Prisma, type Trade } from "@/prisma/generated/prisma/client"
 import { prisma } from "@/lib/prisma"
 import { formatTimestamp } from "@/lib/date-utils"
 import { capturePostHogEvent } from "@/lib/posthog-server"
@@ -30,6 +30,14 @@ import {
   TRADE_CREATE_MANY_CHUNK_SIZE,
 } from "@/lib/trades/create-many-trades"
 import { encryptJournalField } from "@/lib/journal-field-crypto"
+import {
+  mergeTradovateFeeBreakdowns,
+  parseTradovateFeeBreakdown,
+  serializeTradovateFeeBreakdown,
+  tradovateFeeBreakdownsEqual,
+  type TradovateFeeBreakdown,
+} from "@/app/[locale]/dashboard/components/import/tradovate/sync/fee-types"
+
 
 export type TradeError =
   | "DUPLICATE_TRADES"
@@ -144,13 +152,110 @@ async function backfillTradovateCommissions(
   allowedFillPairKeys?: ReadonlySet<string>,
   isBackfillStillValid?: () => Promise<boolean>,
 ): Promise<number> {
-  return backfillExistingTradeCommissions(
-    userId,
-    trades,
-    TRADOVATE_TRADE_TAG,
-    allowedFillPairKeys,
-    isBackfillStillValid,
+  const tagged = trades.filter(
+    (trade) => trade.tags?.includes(TRADOVATE_TRADE_TAG) && Boolean(trade.id),
   )
+  if (tagged.length === 0) return 0
+
+  const existing = await prisma.trade.findMany({
+    where: { userId, id: { in: tagged.map((trade) => trade.id) } },
+    select: { id: true, commission: true, feeBreakdown: true },
+  })
+  const currentById = new Map(existing.map((row) => [row.id, row]))
+
+  type CommissionBreakdownUpdate = {
+    id: string
+    commission: number
+    feeBreakdown: TradovateFeeBreakdown | null
+  }
+  const updates: CommissionBreakdownUpdate[] = []
+  for (const trade of tagged) {
+    const current = currentById.get(trade.id)
+    if (!current) continue
+
+    const key = tradovateFillPairKey(trade)
+    const canWriteCommission =
+      allowedFillPairKeys == null ||
+      (key != null && allowedFillPairKeys.has(key))
+
+    const nextCommission = canWriteCommission
+      ? trade.commission
+      : current.commission
+    const incomingBreakdown = parseTradovateFeeBreakdown(trade.feeBreakdown)
+    const existingBreakdown = parseTradovateFeeBreakdown(current.feeBreakdown)
+    const nextBreakdown = mergeTradovateFeeBreakdowns(
+      existingBreakdown,
+      incomingBreakdown,
+    )
+
+    const commissionChanged = nextCommission !== current.commission
+    const breakdownChanged = !tradovateFeeBreakdownsEqual(
+      existingBreakdown,
+      nextBreakdown,
+    )
+    if (!commissionChanged && !breakdownChanged) continue
+
+    updates.push({
+      id: trade.id,
+      commission: nextCommission,
+      feeBreakdown: nextBreakdown,
+    })
+  }
+  if (updates.length === 0) return 0
+
+  const groups = new Map<
+    string,
+    {
+      commission: number
+      feeBreakdown: TradovateFeeBreakdown | null
+      ids: string[]
+    }
+  >()
+  for (const update of updates) {
+    const groupKey = `${update.commission}|${
+      update.feeBreakdown
+        ? serializeTradovateFeeBreakdown(update.feeBreakdown)
+        : ""
+    }`
+    const group = groups.get(groupKey)
+    if (group) group.ids.push(update.id)
+    else {
+      groups.set(groupKey, {
+        commission: update.commission,
+        feeBreakdown: update.feeBreakdown,
+        ids: [update.id],
+      })
+    }
+  }
+
+  const chunkSize = 100
+  let updated = 0
+  try {
+    for (const group of groups.values()) {
+      for (let offset = 0; offset < group.ids.length; offset += chunkSize) {
+        if (isBackfillStillValid && !(await isBackfillStillValid())) {
+          return updated
+        }
+        const chunk = group.ids.slice(offset, offset + chunkSize)
+        const data: {
+          commission: number
+          feeBreakdown?: TradovateFeeBreakdown
+        } = { commission: group.commission }
+        if (group.feeBreakdown) data.feeBreakdown = group.feeBreakdown
+        const result = await prisma.trade.updateMany({
+          where: { id: { in: chunk }, userId },
+          data,
+        })
+        updated += result.count
+      }
+    }
+  } catch (error) {
+    throw new CommissionBackfillPartialError(updated, error)
+  }
+  console.log(
+    `[saveTrades] Updated commission/fee breakdown on ${updated} existing ${TRADOVATE_TRADE_TAG} trade(s)`,
+  )
+  return updated
 }
 
 async function assignExistingTradovateIds(
@@ -421,10 +526,15 @@ export async function saveTradesCore(
     // fail the whole import on timeout and hold row locks for the duration.
     // A later chunk can fail after earlier chunks are committed. That count
     // has to come back so the cache is dropped and the UI shows the rows.
+    const allowFeeBreakdown = Boolean(options.backfillCommissions)
     const insert = {
       data: userAssignedTrades.map((trade) => ({
         ...trade,
         comment: encryptJournalField(trade.comment),
+        // CSV/API imports must not persist a client-supplied breakdown.
+        feeBreakdown: allowFeeBreakdown
+          ? parseTradovateFeeBreakdown(trade.feeBreakdown) ?? Prisma.DbNull
+          : Prisma.DbNull,
       })),
       skipDuplicates: true as const,
     }
@@ -575,6 +685,7 @@ export function normalizeTradeInput(
     userId,
     side: input.side != null ? String(input.side) : "",
     commission: Number(input.commission ?? 0),
+    feeBreakdown: null,
     createdAt: new Date(),
     comment: input.comment != null ? String(input.comment) : null,
     tags: Array.isArray(input.tags)

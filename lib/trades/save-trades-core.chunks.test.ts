@@ -45,6 +45,7 @@ function trade(index: number): Trade {
     userId: "",
     side: "long",
     commission: 0,
+    feeBreakdown: null,
     createdAt: new Date(),
     comment: null,
     tags: [],
