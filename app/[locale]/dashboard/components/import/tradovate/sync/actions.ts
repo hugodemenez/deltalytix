@@ -2065,6 +2065,16 @@ export async function getTradovateTrades(
           select: { id: true },
         })
       : null
+    if (originConnectionId && !connectionForAccounts) {
+      logger.error(
+        "Tradovate connection disappeared before save; skipping trade writes to avoid attaching them to another connection",
+      )
+      return {
+        error: "Tradovate connection is no longer available",
+        processedTrades: [],
+        ordersCount: fillPairs.length * 2,
+      }
+    }
     if (connectionForAccounts && accounts.length > 0) {
       await upsertAccountsForNumbers(
         resolvedUserId,
@@ -2193,6 +2203,7 @@ export async function getTradovateTrades(
     // Save trades to database
     logger.info(`Attempting to save ${processedTrades.length} fill pair trades to database`)
     let appliedFeeTypes = includedFeeTypes
+    const plannedFeeTypes = appliedFeeTypes
     const saveResult = await saveTradesAction(processedTrades, {
       ...serverActor(resolvedUserId),
       connectionId: connection?.id,
@@ -2200,7 +2211,7 @@ export async function getTradovateTrades(
       backfillCommissionKeys: authoritativeCommissionKeys,
       applyLatestFeePreference: async (trades, client) => {
         if (!originConnectionId) return trades
-        const previous = appliedFeeTypes
+        const previous = plannedFeeTypes
         const latest = await readFeePreferenceForConnectionId(
           resolvedUserId,
           originConnectionId,

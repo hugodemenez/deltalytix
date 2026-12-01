@@ -297,6 +297,9 @@ describe('commissionFromFeeBreakdown', () => {
     }
     expect(commissionFromFeeBreakdown(full, none)).toBe(0)
     expect(commissionFromFeeBreakdown(null, none)).toBeNull()
+    expect(
+      commissionFromFeeBreakdown({ exchangeFee: 9 }, none),
+    ).toBeNull()
   })
 })
 

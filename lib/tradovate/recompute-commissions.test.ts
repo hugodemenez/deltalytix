@@ -337,6 +337,7 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
     })
     findManyTrades.mockResolvedValue([
       { id: "legacy", commission: 9, feeBreakdown: null },
+      { id: "partial", commission: 9, feeBreakdown: { exchangeFee: 9 } },
       { id: "with-breakdown", commission: 1.9, feeBreakdown: FULL_BREAKDOWN },
     ])
 
@@ -348,11 +349,12 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
     expect(result).toEqual({
       updated: 1,
       alreadyCorrect: 0,
-      keptCurrentFees: 1,
+      keptCurrentFees: 2,
     })
     expect(rawSql(executeRaw.mock.calls[0]).values).toContain(0)
     expect(rawSql(executeRaw.mock.calls[0]).values).toContain("with-breakdown")
     expect(rawSql(executeRaw.mock.calls[0]).values).not.toContain("legacy")
+    expect(rawSql(executeRaw.mock.calls[0]).values).not.toContain("partial")
   })
 })
 

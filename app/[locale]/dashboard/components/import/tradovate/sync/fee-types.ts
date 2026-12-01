@@ -330,15 +330,19 @@ export function tradovateFeeSelectionIsEmpty(
 /**
  * Sum of the currently selected fee lines. Returns null when the stored
  * breakdown is missing any enabled line, so callers keep the current commission.
- * An empty selection totals 0 only when a breakdown is present; a missing
- * breakdown stays null so historical rows without one are not zeroed.
+ * An empty selection totals 0 only when every known fee line is stored, so
+ * a later settings change can restore the total. A missing or partial
+ * breakdown stays null so historical commissions are not erased.
  */
 export function commissionFromFeeBreakdown(
   breakdown: TradovateFeeBreakdown | null | undefined,
   includedFeeTypes: TradovateIncludedFeeTypes | boolean,
 ): number | null {
   if (tradovateFeeSelectionIsEmpty(includedFeeTypes)) {
-    return breakdown ? 0 : null
+    return breakdown &&
+      fillFeeCoversIncludedTypes(breakdown, ALL_INCLUDED_FEE_TYPES)
+      ? 0
+      : null
   }
   if (!breakdown) return null
   if (!fillFeeCoversIncludedTypes(breakdown, includedFeeTypes)) return null

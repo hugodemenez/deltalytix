@@ -29,16 +29,23 @@ export async function upsertAccountsForNumbers(
           userId,
         },
       },
-      update: connectionId
-        ? { connectionId }
-        : {},
+      // Never overwrite a connectionId already set on another connection.
+      // An in-flight sync must not undo a relink that already committed.
+      // First-time attach (connectionId still null) is applied below.
+      update: {},
       create: {
         number,
         userId,
         ...(connectionId ? { connectionId } : {}),
       },
-      select: { id: true, number: true },
+      select: { id: true, number: true, connectionId: true },
     })
+    if (connectionId && account.connectionId == null) {
+      await prisma.account.update({
+        where: { id: account.id },
+        data: { connectionId },
+      })
+    }
     accountIdByNumber.set(account.number, account.id)
   }
 
