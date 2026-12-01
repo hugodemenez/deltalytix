@@ -89,12 +89,15 @@ async function readFeePreference(
  * trades stored before breakdowns existed, or missing a selected fee line)
  * keep their current commission and are counted in `keptCurrentFees`.
  *
- * Scoped to `userId` + the connection's accounts. Idempotent. Does not call
+ * Scoped to `userId` + the connection's accounts, or to `accountNumbers`
+ * when that list is provided (still intersected with current ownership).
+ * Idempotent. Does not call
  * Tradovate and never writes pnl, ids, or trade count.
  */
 export async function recomputeTradovateCommissionsFromBreakdown(params: {
   userId: string
   connectionId: string
+  accountNumbers?: readonly string[]
 }): Promise<TradovateCommissionRecomputeResult> {
   const { userId, connectionId } = params
 
@@ -102,7 +105,13 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
   if (includedFeeTypes == null) return { ...EMPTY_RECOMPUTE }
 
   const accounts = await prisma.account.findMany({
-    where: { userId, connectionId },
+    where: {
+      userId,
+      connectionId,
+      ...(params.accountNumbers && params.accountNumbers.length > 0
+        ? { number: { in: [...params.accountNumbers] } }
+        : {}),
+    },
     select: { id: true, number: true },
   })
   if (accounts.length === 0) return { ...EMPTY_RECOMPUTE }
@@ -223,3 +232,93 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
 
   return { updated, alreadyCorrect, keptCurrentFees }
 }
+
+export async function loadAccountConnectionIds(
+  userId: string,
+  accountNumbers: string[],
+): Promise<Map<string, string | null>> {
+  if (accountNumbers.length === 0) return new Map()
+  const rows = await prisma.account.findMany({
+    where: { userId, number: { in: accountNumbers } },
+    select: { number: true, connectionId: true },
+  })
+  return new Map(rows.map((row) => [row.number, row.connectionId]))
+}
+
+async function revertMovedAccountLinks(params: {
+  userId: string
+  connectionId: string
+  moved: readonly string[]
+  before: ReadonlyMap<string, string | null>
+}): Promise<void> {
+  const previousIds = [
+    ...new Set(
+      params.moved
+        .map((number) => params.before.get(number))
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ]
+  const existing = previousIds.length
+    ? await prisma.connection.findMany({
+        where: { id: { in: previousIds } },
+        select: { id: true },
+      })
+    : []
+  const existingIds = new Set(existing.map((row) => row.id))
+  for (const number of params.moved) {
+    const previous = params.before.get(number) ?? null
+    const restoreTo =
+      previous && existingIds.has(previous) ? previous : null
+    await prisma.account.updateMany({
+      where: {
+        userId: params.userId,
+        number,
+        connectionId: params.connectionId,
+      },
+      data: { connectionId: restoreTo },
+    })
+  }
+}
+
+/**
+ * Recompute commissions only for accounts that actually moved or were
+ * newly attached to this connection. If the recompute fails after the
+ * attach already committed, revert those links so a retry can try again.
+ */
+export async function recomputeCommissionsIfAccountsMovedToConnection(params: {
+  userId: string
+  accountNumbers: string[]
+  connectionId: string
+  before: ReadonlyMap<string, string | null>
+}): Promise<void> {
+  if (params.accountNumbers.length === 0) return
+  const attached = await prisma.account.findMany({
+    where: {
+      userId: params.userId,
+      connectionId: params.connectionId,
+      number: { in: params.accountNumbers },
+    },
+    select: { number: true },
+  })
+  const moved = attached.filter(
+    (row) => params.before.get(row.number) !== params.connectionId,
+  )
+  if (moved.length === 0) return
+  const movedNumbers = moved.map((row) => row.number)
+  try {
+    await recomputeTradovateCommissionsFromBreakdown({
+      userId: params.userId,
+      connectionId: params.connectionId,
+      accountNumbers: movedNumbers,
+    })
+  } catch (error) {
+    await revertMovedAccountLinks({
+      userId: params.userId,
+      connectionId: params.connectionId,
+      moved: movedNumbers,
+      before: params.before,
+    })
+    throw error
+  }
+}
+

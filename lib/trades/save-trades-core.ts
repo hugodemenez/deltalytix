@@ -29,6 +29,10 @@ import {
   tradovateTradeOwnedByConnectionSql,
   updateTradovateCommissionsIfOwned,
 } from "@/lib/tradovate/update-owned-commissions"
+import {
+  loadAccountConnectionIds,
+  recomputeCommissionsIfAccountsMovedToConnection,
+} from "@/lib/tradovate/recompute-commissions"
 import { normalizeTradeDates } from "@/lib/trades/normalize-trade-date"
 import {
   createManyTradesInChunks,
@@ -211,6 +215,7 @@ async function backfillTradovateCommissions(
     id: string
     commission: number
     commissionChanged: boolean
+    applyResolvedCommission: boolean
     feeBreakdown: TradovateFeeBreakdown | null
   }
   const updates: CommissionBreakdownUpdate[] = []
@@ -229,13 +234,14 @@ async function backfillTradovateCommissions(
       existingBreakdown,
       incomingBreakdown,
     )
-    const resolvedCommission = resolveCommissionFromBreakdown
-      ? resolveCommissionFromBreakdown(nextBreakdown)
-      : null
-    // Never write a commission from an incomplete incoming fetch once a
-    // stored breakdown already produces a selected total (e.g. after a
-    // fee-settings recompute). Prefer the merged breakdown when it covers
-    // the current selection.
+    // Only apply a stored-breakdown total when this fill pair came back
+    // with usable fee records. Otherwise a routine sync would overwrite a
+    // manual commission (or a preserved historical total) even though the
+    // incoming fetch was incomplete.
+    const resolvedCommission =
+      canWriteCommission && resolveCommissionFromBreakdown
+        ? resolveCommissionFromBreakdown(nextBreakdown)
+        : null
     const nextCommission =
       resolvedCommission != null
         ? resolvedCommission
@@ -254,6 +260,7 @@ async function backfillTradovateCommissions(
       id: trade.id,
       commission: nextCommission,
       commissionChanged,
+      applyResolvedCommission: canWriteCommission,
       feeBreakdown: incomingBreakdown,
     })
   }
@@ -264,12 +271,15 @@ async function backfillTradovateCommissions(
     {
       commission: number
       commissionChanged: boolean
+      applyResolvedCommission: boolean
       feeBreakdown: TradovateFeeBreakdown | null
       ids: string[]
     }
   >()
   for (const update of updates) {
     const groupKey = `${update.commissionChanged ? update.commission : "keep"}|${
+      update.applyResolvedCommission ? "apply" : "keepFee"
+    }|${
       update.feeBreakdown
         ? serializeTradovateFeeBreakdown(update.feeBreakdown)
         : ""
@@ -280,6 +290,7 @@ async function backfillTradovateCommissions(
       groups.set(groupKey, {
         commission: update.commission,
         commissionChanged: update.commissionChanged,
+        applyResolvedCommission: update.applyResolvedCommission,
         feeBreakdown: update.feeBreakdown,
         ids: [update.id],
       })
@@ -306,6 +317,7 @@ async function backfillTradovateCommissions(
     group: {
       commission: number
       commissionChanged: boolean
+      applyResolvedCommission: boolean
       feeBreakdown: TradovateFeeBreakdown | null
     },
     chunk: string[],
@@ -355,9 +367,10 @@ async function backfillTradovateCommissions(
     }
 
     const shouldResolve =
-      Boolean(readLatestIncludedFeeTypes) ||
-      Boolean(resolveCommissionFromBreakdown) ||
-      group.commissionChanged
+      group.applyResolvedCommission &&
+      (Boolean(readLatestIncludedFeeTypes) ||
+        Boolean(resolveCommissionFromBreakdown) ||
+        group.commissionChanged)
     if (shouldResolve) {
       const rows = await client.trade.findMany({
         where: { id: { in: chunk }, userId },
@@ -692,12 +705,26 @@ export async function saveTradesCore(
       .filter((n): n is string => Boolean(n))
 
     const { upsertAccountsForNumbers } = await import("@/server/connections")
+    const previousAccountConnections =
+      options.connectionId &&
+      options.backfillCommissions &&
+      accountNumbers.length > 0
+        ? await loadAccountConnectionIds(userId, accountNumbers)
+        : null
     const accountIdByNumber = await upsertAccountsForNumbers(
       userId,
       accountNumbers,
       options.connectionId,
       { reassignConnection: options.reassignAccountConnection },
     )
+    if (options.connectionId && previousAccountConnections) {
+      await recomputeCommissionsIfAccountsMovedToConnection({
+        userId,
+        accountNumbers,
+        connectionId: options.connectionId,
+        before: previousAccountConnections,
+      })
+    }
 
     const preparedTrades = data.map((trade, index) => {
       const accountId =

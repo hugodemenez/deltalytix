@@ -230,7 +230,11 @@ import {
   type TradovateFillFeeAmounts,
   type TradovateIncludedFeeTypes,
 } from './fee-types'
-import { recomputeTradovateCommissionsFromBreakdown } from '@/lib/tradovate/recompute-commissions'
+import {
+  loadAccountConnectionIds,
+  recomputeCommissionsIfAccountsMovedToConnection,
+  recomputeTradovateCommissionsFromBreakdown,
+} from '@/lib/tradovate/recompute-commissions'
 
 
 interface TradovateTradesResult {
@@ -1284,42 +1288,6 @@ async function getTradovateAccountsFromBothEnvironments(
  * Attach Tradovate trading accounts to the Connection so they leave the
  * "standalone / imported without broker sync" bucket even when no trades save.
  */
-
-async function loadAccountConnectionIds(
-  userId: string,
-  accountNumbers: string[],
-): Promise<Map<string, string | null>> {
-  if (accountNumbers.length === 0) return new Map()
-  const rows = await prisma.account.findMany({
-    where: { userId, number: { in: accountNumbers } },
-    select: { number: true, connectionId: true },
-  })
-  return new Map(rows.map((row) => [row.number, row.connectionId]))
-}
-
-async function recomputeCommissionsIfAccountsMovedToConnection(params: {
-  userId: string
-  accountNumbers: string[]
-  connectionId: string
-  before: ReadonlyMap<string, string | null>
-}): Promise<void> {
-  const attached = await prisma.account.findMany({
-    where: {
-      userId: params.userId,
-      connectionId: params.connectionId,
-      number: { in: params.accountNumbers },
-    },
-    select: { number: true },
-  })
-  const moved = attached.some(
-    (row) => params.before.get(row.number) !== params.connectionId,
-  )
-  if (!moved) return
-  await recomputeTradovateCommissionsFromBreakdown({
-    userId: params.userId,
-    connectionId: params.connectionId,
-  })
-}
 
 async function linkTradovateAccountsToConnection(params: {
   userId: string

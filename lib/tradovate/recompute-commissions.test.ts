@@ -224,6 +224,37 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
     )
   })
 
+  it("limits the recompute to the requested account numbers on the connection", async () => {
+    findManyAccounts.mockResolvedValue([
+      { id: ACCOUNT_ID, number: ACCOUNT_NUMBER },
+    ])
+    findManyTrades.mockResolvedValue([
+      { id: "t1", commission: 0.78, feeBreakdown: FULL_BREAKDOWN },
+    ])
+
+    await recomputeTradovateCommissionsFromBreakdown({
+      userId: USER,
+      connectionId: CONNECTION,
+      accountNumbers: [ACCOUNT_NUMBER],
+    })
+
+    expect(findManyAccounts).toHaveBeenCalledWith({
+      where: {
+        userId: USER,
+        connectionId: CONNECTION,
+        number: { in: [ACCOUNT_NUMBER] },
+      },
+      select: { id: true, number: true },
+    })
+    expect(findManyTrades.mock.calls[0][0].where).toEqual(
+      tradovateRecomputeTradeScope({
+        userId: USER,
+        accountIds: [ACCOUNT_ID],
+        accountNumbers: [ACCOUNT_NUMBER],
+      }),
+    )
+  })
+
   it("does not use accountNumber when a trade already has another accountId", () => {
     const scope = tradovateRecomputeTradeScope({
       userId: USER,

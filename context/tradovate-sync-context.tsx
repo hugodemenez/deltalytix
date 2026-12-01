@@ -143,9 +143,12 @@ export function TradovateSyncContextProvider({ children }: { children: ReactNode
 
         const payload = await response.json()
 
-        // Handle duplicate trades (already imported)
+        // Handle duplicate trades (already imported). A first-attach
+        // recompute may still have changed historical commissions.
         if (payload?.message === "DUPLICATE_TRADES") {
           const message = t('tradovateSync.multiAccount.alreadyImportedTrades')
+          await loadAccounts()
+          await refreshTradesOnly({ force: false })
           return message
         }
         

@@ -15,6 +15,16 @@ vi.mock("@/lib/prisma", () => ({
       findMany: (...args: unknown[]) => findMany(...args),
       updateMany: (...args: unknown[]) => updateMany(...args),
     },
+    account: {
+      findMany: async () => [
+        { number: "FFFUNDED709486", connectionId: "conn-1" },
+      ],
+      updateMany: async () => ({ count: 0 }),
+    },
+    connection: {
+      findMany: async () => [],
+      findFirst: async () => null,
+    },
     $transaction: (...args: unknown[]) => transaction(...args),
     $executeRaw: (...args: unknown[]) => executeRaw(...args),
   },
@@ -255,6 +265,21 @@ describe("saveTradesCore Tradovate commission backfill", () => {
       userId: "u1",
       backfillCommissions: true,
       backfillCommissionKeys: new Set(),
+    })
+
+    expect(updateMany).not.toHaveBeenCalled()
+    expect(result.error).toBe("DUPLICATE_TRADES")
+  })
+
+  it("does not overwrite a manual commission from a stored breakdown when incoming fees are missing", async () => {
+    mockExisting(2.5, { commission: 0.78, exchangeFee: 0.56, clearingFee: 0.5, nfaFee: 0.06, brokerageFee: 0, orderRoutingFee: 0 })
+    const incoming = mickaTrade(0)
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      backfillCommissions: true,
+      backfillCommissionKeys: new Set(),
+      resolveCommissionFromBreakdown: () => 1.9,
     })
 
     expect(updateMany).not.toHaveBeenCalled()

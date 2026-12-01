@@ -1132,6 +1132,9 @@ export function ConnectionsPageClient({
   const locale = useCurrentLocale()
   const searchParams = useSearchParams()
   const { refreshTradesOnly } = useData()
+  const refreshTradesOnlyRef = useRef(refreshTradesOnly)
+  refreshTradesOnlyRef.current = refreshTradesOnly
+  const pendingTradeRefresh = useRef(false)
   const tradovateStore = useTradovateSyncStore()
   const { register, setSyncAll } = useConnectionsRefresh()
   // Seeded from cached RSC (`CachedConnectionsPage`) — warm cache skips the
@@ -1231,6 +1234,17 @@ export function ConnectionsPageClient({
     })
   }, [load, register])
 
+  useEffect(() => {
+    if (!pendingTradeRefresh.current) return
+    let cancelled = false
+    void refreshTradesOnly({ force: true }).then((ok) => {
+      if (!cancelled && ok) pendingTradeRefresh.current = false
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [refreshTradesOnly])
+
   // Process Tradovate OAuth callback in-place (no /import bounce).
   useEffect(() => {
     const code = searchParams.get('code')
@@ -1317,16 +1331,24 @@ export function ConnectionsPageClient({
 
         toast.success(t('connections.oauth.tradovate.success'))
         captureConnectionCreated('tradovate')
-        const next = await fetchConnectionsPageData()
-        // Single paint: drop skeleton and show the real row in the same slot.
-        setData(next)
-        writeConnectionsPageCache(next)
-        setOauthPending(null)
-        await Promise.allSettled([
+        pendingTradeRefresh.current = true
+        const pageData = fetchConnectionsPageData().then((next) => {
+          // Single paint: drop skeleton and show the real row in the same slot.
+          setData(next)
+          writeConnectionsPageCache(next)
+          setOauthPending(null)
+        })
+        const results = await Promise.allSettled([
+          pageData,
           loadTradovate(),
           loadDxFeed(),
-          refreshTradesOnly({ force: false }),
+          refreshTradesOnlyRef.current({ force: true }).then((ok) => {
+            if (ok) pendingTradeRefresh.current = false
+          }),
         ])
+        if (results[0].status === 'rejected') {
+          console.error(results[0].reason)
+        }
       } catch (error) {
         console.error(error)
         toast.error(
@@ -1365,7 +1387,10 @@ export function ConnectionsPageClient({
     if (result === 'success') {
       toast.success(t('connections.oauth.tradovate.success'))
       captureConnectionCreated('tradovate', { legacy_oauth_bridge: true })
-      void refreshTradesOnly({ force: false })
+      pendingTradeRefresh.current = true
+      void refreshTradesOnlyRef.current({ force: true }).then((ok) => {
+        if (ok) pendingTradeRefresh.current = false
+      })
     } else if (result === 'error') {
       toast.error(
         registered
