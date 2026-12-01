@@ -17,8 +17,9 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
  * and when the tab is shown again, so the offer can appear or leave
  * without a redeploy.
  */
-export function useBlackFridayDisplay(): BlackFridayDisplay | undefined {
-  const [display, setDisplay] = useState<BlackFridayDisplay | undefined>(
+export function useBlackFridayDisplay(): BlackFridayDisplay | null | undefined {
+  // undefined = not yet evaluated on the client; null = evaluated, no offer.
+  const [display, setDisplay] = useState<BlackFridayDisplay | null | undefined>(
     undefined,
   );
 
@@ -28,7 +29,7 @@ export function useBlackFridayDisplay(): BlackFridayDisplay | undefined {
     const apply = () => {
       window.clearTimeout(timer);
       const now = new Date();
-      setDisplay(getBlackFridayDisplay(now));
+      setDisplay(getBlackFridayDisplay(now) ?? null);
       const next = nextBlackFridayBoundary(now);
       if (!next) return;
       const delay = Math.min(

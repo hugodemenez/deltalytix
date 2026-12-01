@@ -40,11 +40,10 @@ export function BlackFridayBanner() {
   const t = useI18n();
   const ref = useRef<HTMLAnchorElement>(null);
   const onStripPath = isBlackFridayStripPath(pathname);
-  // Before the client hook resolves, still emit markup on strip paths so the
-  // boot script can reveal it before first paint. After the hook runs, honor
-  // the live plans window.
+  // undefined: hook has not run yet — emit markup on strip paths so the boot
+  // script can reveal it before first paint. null: hook ran, window is off.
   const visible =
-    onStripPath && (display === undefined || display.phase === "plans");
+    onStripPath && (display === undefined || display?.phase === "plans");
 
   // Depend on visibility only. The navbar re-renders on scroll; an effect
   // with no dependency list would drop --promo-banner-height after each
@@ -58,6 +57,7 @@ export function BlackFridayBanner() {
       root.removeAttribute("data-bf-strip");
       return;
     }
+    root.setAttribute("data-bf-strip", "1");
     const sync = () =>
       root.style.setProperty(PROMO_BANNER_HEIGHT_VAR, `${el.offsetHeight}px`);
     sync();
