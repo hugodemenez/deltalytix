@@ -5,9 +5,13 @@ import {
   TRADOVATE_FEE_EXAMPLE,
   TRADOVATE_FEE_EXAMPLE_FILL,
   TRADOVATE_FEE_TYPE_KEYS,
+  fillFeeCoversIncludedTypes,
   getTotalFeeFromFillFee,
+  includedFeeTypesForDialog,
   includedFeeTypesForExampleChoice,
   isTradovateFeePreferenceUnset,
+  resolveTradovateIncludedFeeTypes,
+  tradovateFeePreferencesEqual,
   shouldPromptTradovateFeeExample,
   shouldShowTradovateFeeSettings,
   tradovateConnectionRowControls,
@@ -106,3 +110,74 @@ describe('tradovate connection fee settings control', () => {
     expect(shouldPromptTradovateFeeExample('dxfeed', null)).toBe(false)
   })
 })
+
+describe('resolveTradovateIncludedFeeTypes', () => {
+  it('normalizes an unset {} preference to commission-only', () => {
+    expect(resolveTradovateIncludedFeeTypes({})).toEqual(DEFAULT_INCLUDED_FEE_TYPES)
+    expect(
+      getTotalFeeFromFillFee(TRADOVATE_FEE_EXAMPLE_FILL, {})
+    ).toBeCloseTo(2.34, 2)
+  })
+
+  it('still writes zero when every fee type is explicitly disabled', () => {
+    const allDisabled = Object.fromEntries(
+      TRADOVATE_FEE_TYPE_KEYS.map((key) => [key, false])
+    ) as typeof DEFAULT_INCLUDED_FEE_TYPES
+    expect(isTradovateFeePreferenceUnset(allDisabled)).toBe(false)
+    expect(resolveTradovateIncludedFeeTypes(allDisabled)).toEqual(allDisabled)
+    expect(getTotalFeeFromFillFee(TRADOVATE_FEE_EXAMPLE_FILL, allDisabled)).toBe(0)
+  })
+
+  it('treats boolean true as every fee line', () => {
+    expect(tradovateFeePreferencesEqual(true, ALL_INCLUDED_FEE_TYPES)).toBe(true)
+    expect(
+      getTotalFeeFromFillFee(TRADOVATE_FEE_EXAMPLE_FILL, true)
+    ).toBeCloseTo(5.7, 2)
+  })
+})
+
+describe('fillFeeCoversIncludedTypes', () => {
+  it('rejects a fee row that omits a selected field', () => {
+    expect(
+      fillFeeCoversIncludedTypes(
+        { commission: 0.39 },
+        DEFAULT_INCLUDED_FEE_TYPES,
+      )
+    ).toBe(true)
+    expect(
+      fillFeeCoversIncludedTypes(
+        { exchangeFee: 0.25 },
+        DEFAULT_INCLUDED_FEE_TYPES,
+      )
+    ).toBe(false)
+  })
+
+  it('treats an explicit zero as authoritative', () => {
+    expect(
+      fillFeeCoversIncludedTypes({ commission: 0 }, DEFAULT_INCLUDED_FEE_TYPES)
+    ).toBe(true)
+    const allDisabled = Object.fromEntries(
+      TRADOVATE_FEE_TYPE_KEYS.map((key) => [key, false])
+    ) as typeof DEFAULT_INCLUDED_FEE_TYPES
+    expect(fillFeeCoversIncludedTypes({}, allDisabled)).toBe(true)
+  })
+})
+
+describe('includedFeeTypesForDialog', () => {
+  it('does not turn on commission when only another fee line is stored', () => {
+    const dialog = includedFeeTypesForDialog({ exchangeFee: true })
+    expect(dialog.exchangeFee).toBe(true)
+    expect(dialog.commission).toBe(false)
+    expect(
+      getTotalFeeFromFillFee(
+        { commission: 0.39, exchangeFee: 0.25 },
+        dialog,
+      )
+    ).toBeCloseTo(0.25, 2)
+  })
+
+  it('uses commission-only for an unset preference', () => {
+    expect(includedFeeTypesForDialog({})).toEqual(DEFAULT_INCLUDED_FEE_TYPES)
+  })
+})
+

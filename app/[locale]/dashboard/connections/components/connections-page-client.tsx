@@ -63,6 +63,7 @@ import { TradovateFeeConfigDialog } from './tradovate-fee-config-dialog'
 import { TradovateFeeExamplePicker } from './tradovate-fee-example-picker'
 import {
   DEFAULT_INCLUDED_FEE_TYPES,
+  includedFeeTypesForDialog,
   includedFeeTypesForExampleChoice,
   shouldPromptTradovateFeeExample,
   shouldShowTradovateFeeSettings,
@@ -384,7 +385,6 @@ function ConnectionRow({
   const {
     accounts: tradovateAccounts,
     performSyncForAccount: syncTradovate,
-    getIncludedFeeTypesForAccount,
     updateIncludedFeeTypesForAccount,
   } = useTradovateSyncContext()
   const [feeConfigOpen, setFeeConfigOpen] = useState(false)
@@ -410,6 +410,7 @@ function ConnectionRow({
     connection.service,
     rawIncludedFeeTypes
   )
+  const dialogFeeTypes = includedFeeTypesForDialog(rawIncludedFeeTypes)
   const { performSyncForAccount: syncDxFeed } = useDxFeedSyncContext()
   const { performSyncForAccount: syncIbkr } = useIbkrSyncContext()
   const {
@@ -566,7 +567,6 @@ function ConnectionRow({
 
   const handleFeeExampleChoose = useCallback(
     async (choice: TradovateFeeExampleChoice) => {
-      const shouldSync = feeExampleShouldSyncRef.current
       feeExampleShouldSyncRef.current = false
       const persisted = await persistTradovateFees(
         includedFeeTypesForExampleChoice(choice)
@@ -574,7 +574,9 @@ function ConnectionRow({
       setFeeExampleOpen(false)
       if (persisted) {
         toast.success(t('tradovateSync.multiAccount.feeConfigUpdated'))
-        if (shouldSync) await handleSync()
+        // Always resync after a fee choice, including the "Set fees" link
+        // that previously opened the picker with shouldSync=false.
+        await handleSync()
       }
     },
     [handleSync, persistTradovateFees, t]
@@ -586,12 +588,12 @@ function ConnectionRow({
       setFeeExampleOpen(true)
       return
     }
-    const shouldSync = feeExampleShouldSyncRef.current
     feeExampleShouldSyncRef.current = false
     setFeeExampleOpen(false)
-    // Fallback: keep commission-only and do not ask again.
-    await persistTradovateFees({ ...DEFAULT_INCLUDED_FEE_TYPES })
-    if (shouldSync) await handleSync()
+    // Fallback: keep commission-only and do not ask again, then resync
+    // so existing fill-pair commissions match the persisted selection.
+    const persisted = await persistTradovateFees({ ...DEFAULT_INCLUDED_FEE_TYPES })
+    if (persisted) await handleSync()
   }, [handleSync, persistTradovateFees])
 
   const handleFeeConfigSave = useCallback(
@@ -602,12 +604,14 @@ function ConnectionRow({
         if (persisted) {
           toast.success(t('tradovateSync.multiAccount.feeConfigUpdated'))
           setFeeConfigOpen(false)
+          // Re-sync so existing fill-pair commissions pick up the new selection.
+          await handleSync()
         }
       } finally {
         setSavingFees(false)
       }
     },
-    [persistTradovateFees, t]
+    [handleSync, persistTradovateFees, t]
   )
 
   const handleReconnect = useCallback(async () => {
@@ -754,7 +758,7 @@ function ConnectionRow({
                 type="button"
                 data-testid="tradovate-fee-example-open"
                 className="text-black/55 underline-offset-2 transition-colors duration-150 hover:text-black hover:underline dark:text-white/55 dark:hover:text-white"
-                onClick={() => openFeeExamplePicker(false)}
+                onClick={() => openFeeExamplePicker(true)}
               >
                 {t('tradovateSync.multiAccount.feeExample.setFees')}
               </button>
@@ -877,7 +881,7 @@ function ConnectionRow({
           <TradovateFeeConfigDialog
             open={feeConfigOpen}
             accountLabel={connection.displayName}
-            initialFeeTypes={getIncludedFeeTypesForAccount(connection.accountId)}
+            initialFeeTypes={dialogFeeTypes}
             saving={savingFees}
             onOpenChange={setFeeConfigOpen}
             onSave={handleFeeConfigSave}
@@ -1405,20 +1409,29 @@ export function ConnectionsPageClient({
   const persistFeesForUnsetTradovate = useCallback(
     async (includedFeeTypes: Record<string, boolean>) => {
       let failed = 0
+      let succeeded = 0
       for (const connection of unsetTradovateConnections) {
-        const result = await updateTradovateFees(
-          connection.accountId,
-          includedFeeTypes
-        )
-        if (!result.success) failed += 1
+        try {
+          const result = await updateTradovateFees(
+            connection.accountId,
+            includedFeeTypes
+          )
+          if (!result.success) failed += 1
+          else succeeded += 1
+        } catch {
+          failed += 1
+        }
       }
+      // Refresh even after a partial save so the next picker no longer
+      // treats successfully configured accounts as unset.
+      if (succeeded > 0) await load({ quiet: true })
       if (failed > 0) {
         toast.error(t('tradovateSync.multiAccount.feeConfigUpdateError'))
         return false
       }
       return true
     },
-    [t, unsetTradovateConnections, updateTradovateFees]
+    [load, t, unsetTradovateConnections, updateTradovateFees]
   )
 
   const weekdaySyncableConnections = useMemo(
@@ -1532,7 +1545,10 @@ export function ConnectionsPageClient({
       return
     }
     setSyncAllFeeExampleOpen(false)
-    await persistFeesForUnsetTradovate({ ...DEFAULT_INCLUDED_FEE_TYPES })
+    const persisted = await persistFeesForUnsetTradovate({
+      ...DEFAULT_INCLUDED_FEE_TYPES,
+    })
+    if (!persisted) return
     await load({ quiet: true })
     await runSyncAll()
   }, [load, persistFeesForUnsetTradovate, runSyncAll])

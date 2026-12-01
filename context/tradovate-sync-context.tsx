@@ -116,24 +116,12 @@ export function TradovateSyncContextProvider({ children }: { children: ReactNode
 
   // Perform sync for a specific account
   const performSyncForAccount = useCallback(async (accountId: string) => {
-    const account = accounts.find(acc => acc.accountId === accountId)
-    if (!account) {
-      const errorMsg = `Account ${accountId} not found`
-      return { success: false, message: errorMsg }
-    }
-
-    if (!account.token) {
-      const errorMsg = `Token for account ${accountId} is expired`
-      return { success: false, message: errorMsg }
-    }
-
+    // The sync endpoint looks up the account and validates its token, so a
+    // fee-settings save can start even if the client account list has not
+    // loaded yet.
     try {
       const runSync = async () => {
         console.log('Starting sync for account:', accountId)
-        if (!account.token) {
-          const errorMsg = `Token for account ${accountId} is expired`
-          return errorMsg
-        }
 
         const response = await fetch("/api/tradovate/sync", {
           method: "POST",
@@ -202,7 +190,7 @@ export function TradovateSyncContextProvider({ children }: { children: ReactNode
       console.error('Sync error:', error)
       return { success: false, message: errorMsg }
     }
-  }, [accounts, t, refreshTradesOnly, loadAccounts])
+  }, [t, refreshTradesOnly, loadAccounts])
 
   // Perform sync for all accounts
   const performSyncForAllAccounts = useCallback(async () => {

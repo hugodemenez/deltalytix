@@ -81,6 +81,7 @@ async function syncConnection(connection: {
           (connection.includedFeeTypes as Record<string, boolean> | null) ??
           undefined,
         environment: connection.environment === 'live' ? 'live' : 'demo',
+        connectionId: connection.id,
         connectionExternalId: connection.externalId,
         apiHosts: parseTradovateApiHosts(connection.apiHosts),
       })

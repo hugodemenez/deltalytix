@@ -31,6 +31,7 @@ export async function POST(request: NextRequest) {
     const syncResult = await getTradovateTrades(tokenResult.accessToken, {
       includedFeeTypes: tokenResult.includedFeeTypes,
       environment: tokenResult.environment,
+      connectionId: tokenResult.connectionId,
       connectionExternalId: accountId,
       apiHosts: tokenResult.apiHosts,
     });
