@@ -226,6 +226,7 @@ import {
   pickPresentFeeAmounts,
   resolveTradovateIncludedFeeTypes,
   tradovateFeePreferencesEqual,
+  tradovateFeeSelectionIsEmpty,
   type TradovateFillFeeAmounts,
   type TradovateIncludedFeeTypes,
 } from './fee-types'
@@ -2199,6 +2200,7 @@ export async function getTradovateTrades(
       backfillCommissionKeys: authoritativeCommissionKeys,
       applyLatestFeePreference: async (trades, client) => {
         if (!originConnectionId) return trades
+        const previous = appliedFeeTypes
         const latest = await readFeePreferenceForConnectionId(
           resolvedUserId,
           originConnectionId,
@@ -2212,12 +2214,22 @@ export async function getTradovateTrades(
             parseTradovateFeeBreakdown(trade.feeBreakdown),
             latest,
           )
-          if (nextCommission == null) {
-            const key = tradovateFillPairKey(trade)
-            if (key) authoritativeCommissionKeys.delete(key)
-            return trade
+          if (nextCommission != null) {
+            return { ...trade, commission: nextCommission }
           }
-          return { ...trade, commission: nextCommission }
+          const key = tradovateFillPairKey(trade)
+          if (key) authoritativeCommissionKeys.delete(key)
+          // A new row must not keep a total planned under a previous
+          // selection (including all-disabled → 0, or a switch to types
+          // the current fetch does not cover). Existing rows are left
+          // alone later: backfill will not overwrite an unresolved total.
+          if (
+            tradovateFeeSelectionIsEmpty(latest) ||
+            !tradovateFeePreferencesEqual(latest, previous)
+          ) {
+            return { ...trade, commission: 0 }
+          }
+          return trade
         })
       },
       resolveCommissionFromBreakdown: (breakdown) =>

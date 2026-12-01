@@ -323,6 +323,37 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
     expect(update.values).toContain(CONNECTION)
     expect(update.values).toContain("t1")
   })
+
+  it("keeps historical commissions on trades without a breakdown when all fees are disabled", async () => {
+    findFirstConnection.mockResolvedValue({
+      includedFeeTypes: {
+        commission: false,
+        exchangeFee: false,
+        clearingFee: false,
+        nfaFee: false,
+        brokerageFee: false,
+        orderRoutingFee: false,
+      },
+    })
+    findManyTrades.mockResolvedValue([
+      { id: "legacy", commission: 9, feeBreakdown: null },
+      { id: "with-breakdown", commission: 1.9, feeBreakdown: FULL_BREAKDOWN },
+    ])
+
+    const result = await recomputeTradovateCommissionsFromBreakdown({
+      userId: USER,
+      connectionId: CONNECTION,
+    })
+
+    expect(result).toEqual({
+      updated: 1,
+      alreadyCorrect: 0,
+      keptCurrentFees: 1,
+    })
+    expect(rawSql(executeRaw.mock.calls[0]).values).toContain(0)
+    expect(rawSql(executeRaw.mock.calls[0]).values).toContain("with-breakdown")
+    expect(rawSql(executeRaw.mock.calls[0]).values).not.toContain("legacy")
+  })
 })
 
 describe("updateTradovateCommissionsIfOwned", () => {

@@ -314,14 +314,9 @@ export function tradovateFeeBreakdownsEqual(
   })
 }
 
-/**
- * Sum of the currently selected fee lines. Returns null when the stored
- * breakdown is missing any enabled line, so callers keep the current commission.
- */
-export function commissionFromFeeBreakdown(
-  breakdown: TradovateFeeBreakdown | null | undefined,
+export function tradovateFeeSelectionIsEmpty(
   includedFeeTypes: TradovateIncludedFeeTypes | boolean,
-): number | null {
+): boolean {
   const resolved = resolveTradovateIncludedFeeTypes(includedFeeTypes)
   const types =
     resolved === true
@@ -329,10 +324,22 @@ export function commissionFromFeeBreakdown(
       : resolved === false
         ? DEFAULT_INCLUDED_FEE_TYPES
         : resolved
-  const anySelected = TRADOVATE_FEE_TYPE_KEYS.some((key) => types[key])
-  // An empty selection is vacuously covered and totals 0, even when no
-  // breakdown was stored (e.g. a one-leg fee record).
-  if (!anySelected) return 0
+  return !TRADOVATE_FEE_TYPE_KEYS.some((key) => types[key])
+}
+
+/**
+ * Sum of the currently selected fee lines. Returns null when the stored
+ * breakdown is missing any enabled line, so callers keep the current commission.
+ * An empty selection totals 0 only when a breakdown is present; a missing
+ * breakdown stays null so historical rows without one are not zeroed.
+ */
+export function commissionFromFeeBreakdown(
+  breakdown: TradovateFeeBreakdown | null | undefined,
+  includedFeeTypes: TradovateIncludedFeeTypes | boolean,
+): number | null {
+  if (tradovateFeeSelectionIsEmpty(includedFeeTypes)) {
+    return breakdown ? 0 : null
+  }
   if (!breakdown) return null
   if (!fillFeeCoversIncludedTypes(breakdown, includedFeeTypes)) return null
   return Number(getTotalFeeFromFillFee(breakdown, includedFeeTypes).toFixed(2))

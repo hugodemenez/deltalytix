@@ -85,6 +85,9 @@ export type TradovateFeeDbClient = {
     updateMany: typeof prisma.trade.updateMany
     createMany: typeof prisma.trade.createMany
   }
+  account: {
+    findMany: typeof prisma.account.findMany
+  }
 }
 
 async function lockTradovateConnection(
@@ -750,13 +753,28 @@ export async function saveTradesCore(
       if (options.connectionId && options.applyLatestFeePreference) {
         return prisma.$transaction(async (tx) => {
           await lockTradovateConnection(tx, userId, options.connectionId!)
+          await lockTradovateConnectionAccounts(tx, userId, options.connectionId!)
           const latestTrades = await options.applyLatestFeePreference!(
             trades,
             tx as unknown as TradovateFeeDbClient,
           )
-          for (const trade of latestTrades) tradesById.set(trade.id, trade)
+          const liveAccounts = await tx.account.findMany({
+            where: { userId, connectionId: options.connectionId },
+            select: { id: true, number: true },
+          })
+          const ownedIds = new Set(liveAccounts.map((account) => account.id))
+          const ownedNumbers = new Set(
+            liveAccounts.map((account) => account.number),
+          )
+          const insertable = latestTrades.filter((trade) =>
+            trade.accountId
+              ? ownedIds.has(trade.accountId)
+              : Boolean(trade.accountNumber) &&
+                ownedNumbers.has(trade.accountNumber),
+          )
+          for (const trade of insertable) tradesById.set(trade.id, trade)
           return tx.trade.createMany({
-            data: toInsertData(latestTrades),
+            data: toInsertData(insertable),
             skipDuplicates: true,
           })
         })

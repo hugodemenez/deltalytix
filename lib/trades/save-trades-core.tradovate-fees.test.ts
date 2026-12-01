@@ -155,6 +155,9 @@ function lockedClient() {
       findMany: (...args: unknown[]) => findMany(...args),
       updateMany: (...args: unknown[]) => updateMany(...args),
     },
+    account: {
+      findMany: vi.fn().mockResolvedValue([{ id: "acct-1", number: ACCOUNT }]),
+    },
   }
 }
 
@@ -661,7 +664,7 @@ describe("saveTradesCore Tradovate commission backfill", () => {
             parseTradovateFeeBreakdown(trade.feeBreakdown),
             none,
           )
-          return next == null ? trade : { ...trade, commission: next }
+          return { ...trade, commission: next ?? 0 }
         }),
     })
 
@@ -670,5 +673,74 @@ describe("saveTradesCore Tradovate commission backfill", () => {
       data: Array<{ commission: number }>
     }
     expect(inserted.data[0].commission).toBe(0)
+  })
+
+  it("does not insert a stale total when the latest nonempty selection is uncovered", async () => {
+    findMany.mockResolvedValue([])
+    createMany.mockResolvedValue({ count: 1 })
+    const incoming = mickaTrade(9)
+    incoming.feeBreakdown = { exchangeFee: 9 }
+    const brokerageOnly = {
+      commission: false,
+      exchangeFee: false,
+      clearingFee: false,
+      nfaFee: false,
+      brokerageFee: true,
+      orderRoutingFee: false,
+    }
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      applyLatestFeePreference: async (trades) =>
+        trades.map((trade) => {
+          const next = commissionFromFeeBreakdown(
+            parseTradovateFeeBreakdown(trade.feeBreakdown),
+            brokerageOnly,
+          )
+          return { ...trade, commission: next ?? 0 }
+        }),
+    })
+
+    expect(result.error).toBe(false)
+    const inserted = createMany.mock.calls[0][0] as {
+      data: Array<{ commission: number }>
+    }
+    expect(inserted.data[0].commission).toBe(0)
+  })
+
+  it("does not insert a trade after its account is relinked to another connection", async () => {
+    findMany.mockResolvedValue([])
+    createMany.mockResolvedValue({ count: 0 })
+    transaction.mockImplementation(async (ops: unknown) => {
+      if (typeof ops === "function") {
+        const tx = lockedClient()
+        tx.account.findMany = vi.fn().mockResolvedValue([])
+        return (ops as (client: typeof tx) => unknown)(tx)
+      }
+      return Promise.all(ops as Promise<unknown>[])
+    })
+    const incoming = mickaTrade(0.78)
+    incoming.accountId = "acct-1"
+    incoming.feeBreakdown = {
+      commission: 0.78,
+      exchangeFee: 0.56,
+      clearingFee: 0.5,
+      nfaFee: 0.06,
+      brokerageFee: 0,
+      orderRoutingFee: 0,
+    }
+    await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      applyLatestFeePreference: async (trades) => trades,
+    })
+
+    expect(createMany).toHaveBeenCalled()
+    const inserted = createMany.mock.calls[0][0] as {
+      data: Array<unknown>
+    }
+    expect(inserted.data).toEqual([])
   })
 })

@@ -286,7 +286,7 @@ describe('commissionFromFeeBreakdown', () => {
     ).toBeNull()
   })
 
-  it('returns 0 when no fee types are selected, even without a breakdown', () => {
+  it('returns 0 when no fee types are selected and a breakdown is present', () => {
     const none = {
       commission: false,
       exchangeFee: false,
@@ -295,8 +295,8 @@ describe('commissionFromFeeBreakdown', () => {
       brokerageFee: false,
       orderRoutingFee: false,
     }
-    expect(commissionFromFeeBreakdown(null, none)).toBe(0)
     expect(commissionFromFeeBreakdown(full, none)).toBe(0)
+    expect(commissionFromFeeBreakdown(null, none)).toBeNull()
   })
 })
 
