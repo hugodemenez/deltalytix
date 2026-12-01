@@ -627,13 +627,12 @@ describe("saveTradesCore Tradovate commission backfill", () => {
       backfillCommissions: true,
       applyLatestFeePreference: async (trades) => {
         applyCalls += 1
-        if (applyCalls === 1) return trades
         return trades.map((trade) => ({ ...trade, commission: 1.9 }))
       },
     })
 
     expect(result.error).toBe(false)
-    expect(applyCalls).toBe(2)
+    expect(applyCalls).toBe(1)
     expect(transaction).toHaveBeenCalled()
     const inserted = createMany.mock.calls[0][0] as {
       data: Array<{ commission: number }>

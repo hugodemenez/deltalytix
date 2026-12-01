@@ -41,8 +41,10 @@ export async function upsertAccountsForNumbers(
       select: { id: true, number: true, connectionId: true },
     })
     if (connectionId && account.connectionId == null) {
-      await prisma.account.update({
-        where: { id: account.id },
+      // Only attach if the row is still unowned. A relink that commits
+      // between the upsert read and this write must not be overwritten.
+      await prisma.account.updateMany({
+        where: { id: account.id, connectionId: null },
         data: { connectionId },
       })
     }

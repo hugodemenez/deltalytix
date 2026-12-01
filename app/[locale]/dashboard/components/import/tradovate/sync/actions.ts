@@ -2006,6 +2006,16 @@ export async function getTradovateTrades(
         select: { id: true, apiHosts: true },
       })
       originConnectionId = stored?.id ?? null
+      if (!originConnectionId) {
+        logger.error(
+          "Tradovate connection was missing at the start of sync; skipping trade writes",
+        )
+        return {
+          error: "Tradovate connection is no longer available",
+          processedTrades: [],
+          ordersCount: 0,
+        }
+      }
       if (!apiHosts) apiHosts = parseTradovateApiHosts(stored?.apiHosts)
     } else if (connectionExternalId) {
       const stored = await prisma.connection.findUnique({

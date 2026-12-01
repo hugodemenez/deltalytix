@@ -724,7 +724,11 @@ export async function saveTradesCore(
       userId,
       tradovateAssignedTrades,
     )
-    if (options.applyLatestFeePreference) {
+    // When a connection-scoped insert will re-apply the latest preference
+    // under the account lock, skip this unlocked pass. An intermediate
+    // preference change here would mutate commissions that a later locked
+    // chunk could keep after the preference reverts to the planned types.
+    if (options.applyLatestFeePreference && !options.connectionId) {
       userAssignedTrades = await options.applyLatestFeePreference(
         userAssignedTrades,
       )
