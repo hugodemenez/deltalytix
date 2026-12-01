@@ -1878,31 +1878,6 @@ export async function testCustomTradovateToken(
   }
 }
 
-async function readLatestIncludedFeeTypes(
-  userId: string,
-  connectionExternalId: string | null | undefined,
-  fallback: TradovateIncludedFeeTypes | boolean,
-  options?: { requireConnection?: boolean },
-): Promise<TradovateIncludedFeeTypes | boolean | null> {
-  if (!connectionExternalId) {
-    return options?.requireConnection ? null : fallback
-  }
-  const stored = await prisma.connection.findUnique({
-    where: {
-      userId_service_externalId: {
-        userId,
-        service: 'tradovate',
-        externalId: connectionExternalId,
-      },
-    },
-    select: { includedFeeTypes: true },
-  })
-  if (!stored) {
-    return options?.requireConnection ? null : fallback
-  }
-  return resolveTradovateIncludedFeeTypes(stored.includedFeeTypes, fallback)
-}
-
 async function readFeePreferenceForConnectionId(
   userId: string,
   connectionId: string,
@@ -2127,15 +2102,15 @@ export async function getTradovateTrades(
     const tickDetails = await getTickDetails()
     logger.info(`Fetched ${tickDetails.length} tick details`)
 
-    // Re-read the preference immediately before applying fees and saving,
-    // so a Connexions save that finished while contract/order fetches were
-    // still in flight is not overwritten by a stale cron/click snapshot.
-    includedFeeTypes =
-      (await readLatestIncludedFeeTypes(
+    // Re-read the preference from the originating row only. A replacement
+    // connection under the same external ID must not change this sync's fees.
+    if (originConnectionId) {
+      const latest = await readFeePreferenceForConnectionId(
         resolvedUserId,
-        connectionExternalId,
-        includedFeeTypes,
-      )) ?? includedFeeTypes
+        originConnectionId,
+      )
+      if (latest != null) includedFeeTypes = latest
+    }
     for (const fee of allFees) {
       const fill = fillsById.get(fee.id)
       if (fill) {
@@ -2178,7 +2153,9 @@ export async function getTradovateTrades(
         // If this sync was tied to a connection, only rewrite history while
         // that same row still exists. A missing origin id means the row was
         // already gone at start — do not backfill.
-        if (!originConnectionId) return !connectionExternalId
+        if (!originConnectionId) {
+          return !connectionExternalId && !options?.connectionId
+        }
         const latest = await readFeePreferenceForConnectionId(
           resolvedUserId,
           originConnectionId,
