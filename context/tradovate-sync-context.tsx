@@ -100,15 +100,23 @@ export function TradovateSyncContextProvider({ children }: { children: ReactNode
         return { success: false, error: data.message || 'Failed to update' }
       }
       await loadAccounts()
+      const updatedCommissions = Number(data.updatedCommissions ?? 0)
+      if (updatedCommissions > 0) {
+        try {
+          await refreshTradesOnly()
+        } catch (error) {
+          console.warn('Failed to refresh trades after fee recompute:', error)
+        }
+      }
       return {
         success: true,
-        updatedCommissions: Number(data.updatedCommissions ?? 0),
+        updatedCommissions,
         alreadyCorrect: Number(data.alreadyCorrect ?? 0),
         keptCurrentFees: Number(data.keptCurrentFees ?? 0),
         recomputeError: data.recomputeError,
       }
     },
-    [loadAccounts]
+    [loadAccounts, refreshTradesOnly]
   )
 
   const deleteAccount = useCallback(async (accountId: string) => {

@@ -219,8 +219,10 @@ interface Fill {
 import {
   DEFAULT_INCLUDED_FEE_TYPES,
   buildTradovateFeeBreakdown,
+  commissionFromFeeBreakdown,
   fillFeeCoversIncludedTypes,
   getTotalFeeFromFillFee,
+  parseTradovateFeeBreakdown,
   pickPresentFeeAmounts,
   resolveTradovateIncludedFeeTypes,
   tradovateFeePreferencesEqual,
@@ -2188,12 +2190,29 @@ export async function getTradovateTrades(
 
     // Save trades to database
     logger.info(`Attempting to save ${processedTrades.length} fill pair trades to database`)
-    const appliedFeeTypes = includedFeeTypes
+    let appliedFeeTypes = includedFeeTypes
     const saveResult = await saveTradesAction(processedTrades, {
       ...serverActor(resolvedUserId),
       connectionId: connection?.id,
       backfillCommissions: true,
       backfillCommissionKeys: authoritativeCommissionKeys,
+      applyLatestFeePreference: async (trades) => {
+        if (!originConnectionId) return trades
+        const latest = await readFeePreferenceForConnectionId(
+          resolvedUserId,
+          originConnectionId,
+        )
+        if (latest == null) return trades
+        includedFeeTypes = latest
+        appliedFeeTypes = latest
+        return trades.map((trade) => {
+          const nextCommission = commissionFromFeeBreakdown(
+            parseTradovateFeeBreakdown(trade.feeBreakdown),
+            latest,
+          )
+          return nextCommission == null ? trade : { ...trade, commission: nextCommission }
+        })
+      },
       isBackfillStillValid: async () => {
         // If this sync was tied to a connection, only rewrite history while
         // that same row still exists. A missing origin id means the row was

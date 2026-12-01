@@ -240,7 +240,9 @@ export function sumTradovateFeeBreakdown(
     const sellValue = sell[key]
     if (buyValue == null || sellValue == null) continue
     if (!Number.isFinite(buyValue) || !Number.isFinite(sellValue)) continue
-    out[key] = Number((buyValue + sellValue).toFixed(2))
+    // Keep full precision so the selected total can be rounded once,
+    // matching sync (which rounds only the final commission).
+    out[key] = buyValue + sellValue
   }
   return out
 }

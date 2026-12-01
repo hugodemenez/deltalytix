@@ -214,6 +214,36 @@ describe('buildTradovateFeeBreakdown', () => {
     ).toEqual({ commission: 0.78 })
   })
 
+  it('rounds the selected total once, matching sync, even with unequal fill quantities', () => {
+    const buy = { commission: 0.39, exchangeFee: 0.25, clearingFee: 0.2, nfaFee: 0.02 }
+    const sell = { commission: 0.39, exchangeFee: 0.25, clearingFee: 0.2, nfaFee: 0.02 }
+    const buyFillQty = 3
+    const sellFillQty = 2
+    const pairQty = 1
+    const types = {
+      commission: true,
+      exchangeFee: true,
+      clearingFee: true,
+      nfaFee: true,
+      brokerageFee: false,
+      orderRoutingFee: false,
+    }
+    const breakdown = buildTradovateFeeBreakdown({
+      buy,
+      buyFillQty,
+      sell,
+      sellFillQty,
+      pairQty,
+    })
+    const syncTotal = Number(
+      (
+        (getTotalFeeFromFillFee(buy, types) / buyFillQty) * pairQty +
+        (getTotalFeeFromFillFee(sell, types) / sellFillQty) * pairQty
+      ).toFixed(2)
+    )
+    expect(commissionFromFeeBreakdown(breakdown, types)).toBe(syncTotal)
+  })
+
   it('returns null when neither fill has fee amounts', () => {
     expect(
       buildTradovateFeeBreakdown({

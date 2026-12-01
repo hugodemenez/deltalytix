@@ -5,6 +5,7 @@ const findFirst = vi.fn()
 const findMany = vi.fn()
 const updateMany = vi.fn()
 const transaction = vi.fn()
+const executeRaw = vi.fn()
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -15,6 +16,7 @@ vi.mock("@/lib/prisma", () => ({
       updateMany: (...args: unknown[]) => updateMany(...args),
     },
     $transaction: (...args: unknown[]) => transaction(...args),
+    $executeRaw: (...args: unknown[]) => executeRaw(...args),
   },
 }))
 const { updateTag } = vi.hoisted(() => ({ updateTag: vi.fn() }))
@@ -91,6 +93,7 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     transaction.mockReset().mockImplementation(async (ops: unknown[]) => {
       return Promise.all(ops as Promise<unknown>[])
     })
+    executeRaw.mockReset().mockResolvedValue(1)
   })
 
   it("updates a 1-lot MNQ round-turn from commission-only 0.78 to all-in 1.90", async () => {
@@ -353,18 +356,8 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     })
 
     expect(result.error).toBe(false)
-    expect(updateMany).toHaveBeenCalledTimes(1)
-    const update = updateMany.mock.calls[0][0] as {
-      data: Record<string, unknown>
-    }
-    expect(update.data.commission).toBe(0.78)
-    expect(update.data.feeBreakdown).toEqual({
-      commission: 0.78,
-      exchangeFee: 0.56,
-      clearingFee: 0.5,
-      nfaFee: 0.06,
-    })
-    expect(update.data).not.toHaveProperty("pnl")
+    expect(updateMany).not.toHaveBeenCalled()
+    expect(executeRaw).toHaveBeenCalledTimes(1)
   })
 
   it("does not drop stored breakdown keys when the incoming sync is partial", async () => {

@@ -166,6 +166,7 @@ async function backfillTradovateCommissions(
   type CommissionBreakdownUpdate = {
     id: string
     commission: number
+    commissionChanged: boolean
     feeBreakdown: TradovateFeeBreakdown | null
   }
   const updates: CommissionBreakdownUpdate[] = []
@@ -198,7 +199,8 @@ async function backfillTradovateCommissions(
     updates.push({
       id: trade.id,
       commission: nextCommission,
-      feeBreakdown: nextBreakdown,
+      commissionChanged,
+      feeBreakdown: incomingBreakdown,
     })
   }
   if (updates.length === 0) return 0
@@ -207,12 +209,13 @@ async function backfillTradovateCommissions(
     string,
     {
       commission: number
+      commissionChanged: boolean
       feeBreakdown: TradovateFeeBreakdown | null
       ids: string[]
     }
   >()
   for (const update of updates) {
-    const groupKey = `${update.commission}|${
+    const groupKey = `${update.commissionChanged ? update.commission : "keep"}|${
       update.feeBreakdown
         ? serializeTradovateFeeBreakdown(update.feeBreakdown)
         : ""
@@ -222,6 +225,7 @@ async function backfillTradovateCommissions(
     else {
       groups.set(groupKey, {
         commission: update.commission,
+        commissionChanged: update.commissionChanged,
         feeBreakdown: update.feeBreakdown,
         ids: [update.id],
       })
@@ -237,16 +241,25 @@ async function backfillTradovateCommissions(
           return updated
         }
         const chunk = group.ids.slice(offset, offset + chunkSize)
-        const data: {
-          commission: number
-          feeBreakdown?: TradovateFeeBreakdown
-        } = { commission: group.commission }
-        if (group.feeBreakdown) data.feeBreakdown = group.feeBreakdown
-        const result = await prisma.trade.updateMany({
-          where: { id: { in: chunk }, userId },
-          data,
-        })
-        updated += result.count
+        if (group.feeBreakdown) {
+          const idList = Prisma.join(chunk.map((id) => Prisma.sql`${id}`))
+          const incomingBreakdown = JSON.stringify(group.feeBreakdown)
+          const merged = await prisma.$executeRaw`
+            UPDATE "Trade"
+            SET "feeBreakdown" = COALESCE("feeBreakdown", '{}'::jsonb)
+              || ${incomingBreakdown}::jsonb
+            WHERE id IN (${idList})
+              AND "userId" = ${userId}
+          `
+          updated += Number(merged)
+        }
+        if (group.commissionChanged) {
+          const result = await prisma.trade.updateMany({
+            where: { id: { in: chunk }, userId },
+            data: { commission: group.commission },
+          })
+          updated += result.count
+        }
       }
     }
   } catch (error) {
@@ -439,6 +452,11 @@ export async function saveTradesCore(
     backfillCommissionKeys?: ReadonlySet<string>
     /** Return false to skip commission writes if the preference changed mid-save. */
     isBackfillStillValid?: () => Promise<boolean>
+    /**
+     * Re-apply the latest fee preference to in-memory Tradovate trades
+     * immediately before insert, using each trade's stored fee breakdown.
+     */
+    applyLatestFeePreference?: (trades: Trade[]) => Promise<Trade[]>
   },
 ): Promise<TradeSaveResult> {
   const { userId } = options
@@ -515,10 +533,15 @@ export async function saveTradesCore(
       userId,
       preparedTrades,
     )
-    const userAssignedTrades = await assignExistingRithmicProtocolIds(
+    let userAssignedTrades = await assignExistingRithmicProtocolIds(
       userId,
       tradovateAssignedTrades,
     )
+    if (options.applyLatestFeePreference) {
+      userAssignedTrades = await options.applyLatestFeePreference(
+        userAssignedTrades,
+      )
+    }
 
     // Ids are deterministic and skipDuplicates is ON CONFLICT DO NOTHING, so
     // each chunk is safe to retry. A single statement needs no interactive

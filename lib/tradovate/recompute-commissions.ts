@@ -1,3 +1,4 @@
+import { Prisma } from "@/prisma/generated/prisma/client"
 import { prisma } from "@/lib/prisma"
 import { revalidateTag, updateTag } from "next/cache"
 import { TRADOVATE_TRADE_TAG } from "@/lib/tradovate/identity"
@@ -23,6 +24,38 @@ const EMPTY_RECOMPUTE: TradovateCommissionRecomputeResult = {
   keptCurrentFees: 0,
 }
 
+export function tradovateRecomputeTradeScope(params: {
+  userId: string
+  accountIds: string[]
+  accountNumbers: string[]
+}): Prisma.TradeWhereInput {
+  const { userId, accountIds, accountNumbers } = params
+  const accountClauses: Prisma.TradeWhereInput[] = []
+  if (accountIds.length > 0) {
+    accountClauses.push({ accountId: { in: accountIds } })
+  }
+  if (accountNumbers.length > 0) {
+    accountClauses.push({
+      accountId: null,
+      accountNumber: { in: accountNumbers },
+    })
+  }
+  return {
+    userId,
+    AND: [
+      {
+        OR: [
+          { feeBreakdown: { not: Prisma.DbNull } },
+          { tags: { has: TRADOVATE_TRADE_TAG } },
+        ],
+      },
+      accountClauses.length === 1
+        ? accountClauses[0]
+        : { OR: accountClauses },
+    ],
+  }
+}
+
 async function invalidateTradeCaches(userId: string): Promise<void> {
   try {
     updateTag(`trades-${userId}`)
@@ -36,8 +69,9 @@ async function invalidateTradeCaches(userId: string): Promise<void> {
 async function readFeePreference(
   userId: string,
   connectionId: string,
+  client: Pick<typeof prisma, "connection"> = prisma,
 ): Promise<TradovateIncludedFeeTypes | boolean | null> {
-  const row = await prisma.connection.findFirst({
+  const row = await client.connection.findFirst({
     where: { id: connectionId, userId, service: "tradovate" },
     select: { includedFeeTypes: true },
   })
@@ -71,16 +105,14 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
 
   const accountIds = accounts.map((account) => account.id)
   const accountNumbers = accounts.map((account) => account.number)
+  const tradeScope = tradovateRecomputeTradeScope({
+    userId,
+    accountIds,
+    accountNumbers,
+  })
 
   const trades = await prisma.trade.findMany({
-    where: {
-      userId,
-      tags: { has: TRADOVATE_TRADE_TAG },
-      OR: [
-        { accountId: { in: accountIds } },
-        { accountNumber: { in: accountNumbers } },
-      ],
-    },
+    where: tradeScope,
     select: { id: true, commission: true, feeBreakdown: true },
   })
 
@@ -110,21 +142,39 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
   try {
     for (const [commission, ids] of idsByCommission) {
       for (let offset = 0; offset < ids.length; offset += UPDATE_CHUNK_SIZE) {
-        const latest = await readFeePreference(userId, connectionId)
-        if (
-          latest == null ||
-          !tradovateFeePreferencesEqual(latest, includedFeeTypes)
-        ) {
+        const chunk = ids.slice(offset, offset + UPDATE_CHUNK_SIZE)
+        const wrote = await prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`
+            SELECT id
+            FROM "Synchronization"
+            WHERE id = ${connectionId}
+              AND "userId" = ${userId}
+              AND service = 'tradovate'
+            FOR UPDATE
+          `
+          const latest = await readFeePreference(userId, connectionId, tx)
+          if (
+            latest == null ||
+            !tradovateFeePreferencesEqual(latest, includedFeeTypes)
+          ) {
+            return null
+          }
+          const result = await tx.trade.updateMany({
+            where: {
+              AND: [
+                tradeScope,
+                { id: { in: chunk }, commission: { not: commission } },
+              ],
+            },
+            data: { commission },
+          })
+          return result.count
+        })
+        if (wrote == null) {
           if (updated > 0) await invalidateTradeCaches(userId)
           return { updated, alreadyCorrect, keptCurrentFees }
         }
-
-        const chunk = ids.slice(offset, offset + UPDATE_CHUNK_SIZE)
-        const result = await prisma.trade.updateMany({
-          where: { id: { in: chunk }, userId, commission: { not: commission } },
-          data: { commission },
-        })
-        updated += result.count
+        updated += wrote
       }
     }
   } catch (error) {

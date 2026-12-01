@@ -45,6 +45,7 @@ export async function saveTradesAction(
     backfillCommissions?: boolean
     backfillCommissionKeys?: ReadonlySet<string>
     isBackfillStillValid?: () => Promise<boolean>
+    applyLatestFeePreference?: (trades: Trade[]) => Promise<Trade[]>
   }
 ): Promise<TradeResponse> {
   console.log('[saveTrades] Saving trades:', data.length)
@@ -61,6 +62,7 @@ export async function saveTradesAction(
     backfillCommissions: allowBackfill ? options?.backfillCommissions : undefined,
     backfillCommissionKeys: allowBackfill ? options?.backfillCommissionKeys : undefined,
     isBackfillStillValid: allowBackfill ? options?.isBackfillStillValid : undefined,
+    applyLatestFeePreference: allowBackfill ? options?.applyLatestFeePreference : undefined,
   })
 }
 
@@ -244,6 +246,9 @@ export async function updateTradesAction(tradesIds: string[], update: Partial<Tr
     delete normalUpdate.instrumentTrim
     delete normalUpdate.instrumentPrefix
     delete normalUpdate.instrumentSuffix
+    // Broker-authored fee lines are never client-editable. A later fee
+    // settings save would otherwise treat them as authoritative.
+    delete (normalUpdate as Partial<Trade>).feeBreakdown
 
     for (const field of ['entryDate', 'closeDate'] as const) {
       if (normalUpdate[field] === undefined) continue

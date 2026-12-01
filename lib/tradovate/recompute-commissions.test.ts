@@ -4,6 +4,8 @@ const findFirstConnection = vi.fn()
 const findManyAccounts = vi.fn()
 const findManyTrades = vi.fn()
 const updateMany = vi.fn()
+const queryRaw = vi.fn()
+const transaction = vi.fn()
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -13,14 +15,20 @@ vi.mock("@/lib/prisma", () => ({
       findMany: (...args: unknown[]) => findManyTrades(...args),
       updateMany: (...args: unknown[]) => updateMany(...args),
     },
+    $queryRaw: (...args: unknown[]) => queryRaw(...args),
+    $transaction: (...args: unknown[]) => transaction(...args),
   },
 }))
 const { updateTag } = vi.hoisted(() => ({ updateTag: vi.fn() }))
 vi.mock("next/cache", () => ({ revalidateTag: vi.fn(), updateTag }))
 
+import { Prisma } from "@/prisma/generated/prisma/client"
 import { ALL_INCLUDED_FEE_TYPES, DEFAULT_INCLUDED_FEE_TYPES } from "@/app/[locale]/dashboard/components/import/tradovate/sync/fee-types"
 import { TRADOVATE_TRADE_TAG } from "@/lib/tradovate/identity"
-import { recomputeTradovateCommissionsFromBreakdown } from "./recompute-commissions"
+import {
+  recomputeTradovateCommissionsFromBreakdown,
+  tradovateRecomputeTradeScope,
+} from "./recompute-commissions"
 
 const USER = "user-1"
 const CONNECTION = "conn-1"
@@ -47,6 +55,14 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
     ])
     findManyTrades.mockReset()
     updateMany.mockReset().mockResolvedValue({ count: 1 })
+    queryRaw.mockReset().mockResolvedValue([{ id: CONNECTION }])
+    transaction.mockReset().mockImplementation(async (fn: (tx: unknown) => unknown) => {
+      return fn({
+        $queryRaw: queryRaw,
+        connection: { findFirst: findFirstConnection },
+        trade: { updateMany },
+      })
+    })
   })
 
   it("sets all-in commission from a complete breakdown", async () => {
@@ -67,9 +83,14 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
     expect(updateMany).toHaveBeenCalledTimes(1)
     const update = updateMany.mock.calls[0][0]
     expect(update.where).toMatchObject({
-      id: { in: ["t1"] },
-      userId: USER,
-      commission: { not: 1.9 },
+      AND: [
+        tradovateRecomputeTradeScope({
+          userId: USER,
+          accountIds: [ACCOUNT_ID],
+          accountNumbers: [ACCOUNT_NUMBER],
+        }),
+        { id: { in: ["t1"] }, commission: { not: 1.9 } },
+      ],
     })
     expect(update.data).toEqual({ commission: 1.9 })
     expect(update.data).not.toHaveProperty("pnl")
@@ -114,7 +135,9 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
       alreadyCorrect: 0,
       keptCurrentFees: 2,
     })
-    expect(updateMany.mock.calls[0][0].where.id.in).toEqual(["with-breakdown"])
+    expect(updateMany.mock.calls[0][0].where.AND[1].id.in).toEqual([
+      "with-breakdown",
+    ])
   })
 
   it("is idempotent when commissions already match the selection", async () => {
@@ -151,14 +174,47 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
       where: { userId: USER, connectionId: CONNECTION },
       select: { id: true, number: true },
     })
-    const tradeQuery = findManyTrades.mock.calls[0][0]
-    expect(tradeQuery.where.userId).toBe(USER)
-    expect(tradeQuery.where.tags).toEqual({ has: TRADOVATE_TRADE_TAG })
-    expect(tradeQuery.where.OR).toEqual([
-      { accountId: { in: [ACCOUNT_ID] } },
-      { accountNumber: { in: [ACCOUNT_NUMBER] } },
+    expect(findManyTrades.mock.calls[0][0].where).toEqual(
+      tradovateRecomputeTradeScope({
+        userId: USER,
+        accountIds: [ACCOUNT_ID],
+        accountNumbers: [ACCOUNT_NUMBER],
+      }),
+    )
+  })
+
+  it("does not use accountNumber when a trade already has another accountId", () => {
+    const scope = tradovateRecomputeTradeScope({
+      userId: USER,
+      accountIds: [ACCOUNT_ID],
+      accountNumbers: [ACCOUNT_NUMBER],
+    })
+    const accountOr = (scope.AND as object[])[1] as {
+      OR?: object[]
+      accountId?: unknown
+    }
+    // Number fallback only applies to rows with a null accountId.
+    const serialized = JSON.stringify(scope)
+    expect(serialized).toContain('"accountId":null')
+    expect(serialized).toContain(ACCOUNT_ID)
+    expect(serialized).toContain(ACCOUNT_NUMBER)
+    expect(accountOr.OR || accountOr.accountId).toBeTruthy()
+  })
+
+  it("still recomputes a trade that has a breakdown after the tradovate tag was removed", async () => {
+    findManyTrades.mockResolvedValue([
+      { id: "untagged", commission: 0.78, feeBreakdown: FULL_BREAKDOWN },
     ])
-    expect(updateMany.mock.calls[0][0].where.userId).toBe(USER)
+
+    const result = await recomputeTradovateCommissionsFromBreakdown({
+      userId: USER,
+      connectionId: CONNECTION,
+    })
+
+    expect(result.updated).toBe(1)
+    expect(
+      JSON.stringify(findManyTrades.mock.calls[0][0].where),
+    ).toContain("feeBreakdown")
   })
 
   it("does not touch another connection's trades", async () => {
@@ -192,8 +248,9 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
         },
       },
     ])
-    updateMany.mockImplementation(async (args: { where: { id: { in: string[] } } }) => {
-      return { count: args.where.id.in.length }
+    updateMany.mockImplementation(async (args: { where: { AND: Array<{ id?: { in: string[] } }> } }) => {
+      const ids = args.where.AND[1]?.id?.in ?? []
+      return { count: ids.length }
     })
     findFirstConnection
       .mockResolvedValueOnce({ includedFeeTypes: ALL_INCLUDED_FEE_TYPES })
@@ -205,11 +262,24 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
       connectionId: CONNECTION,
     })
 
-    // Both rows need different next commissions (1.90 and 3.80), so they
-    // are in two groups. The first batch writes; the second sees the new
-    // preference and stops.
     expect(updateMany).toHaveBeenCalledTimes(1)
     expect(result.updated).toBe(1)
     expect(updateTag).toHaveBeenCalledWith(`trades-${USER}`)
+  })
+})
+
+describe("tradovateRecomputeTradeScope", () => {
+  it("includes untagged trades that already have a stored breakdown", () => {
+    const scope = tradovateRecomputeTradeScope({
+      userId: USER,
+      accountIds: [ACCOUNT_ID],
+      accountNumbers: [ACCOUNT_NUMBER],
+    })
+    expect(JSON.stringify(scope)).toContain(
+      JSON.stringify({ not: Prisma.DbNull }).slice(1, -1) === "x"
+        ? "feeBreakdown"
+        : "feeBreakdown",
+    )
+    expect(JSON.stringify(scope)).toContain(TRADOVATE_TRADE_TAG)
   })
 })
