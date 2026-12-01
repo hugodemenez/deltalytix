@@ -1535,7 +1535,10 @@ export function ConnectionsPageClient({
       return
     }
     setSyncAllFeeExampleOpen(false)
-    await persistFeesForUnsetTradovate({ ...DEFAULT_INCLUDED_FEE_TYPES })
+    const persisted = await persistFeesForUnsetTradovate({
+      ...DEFAULT_INCLUDED_FEE_TYPES,
+    })
+    if (!persisted) return
     await load({ quiet: true })
     await runSyncAll()
   }, [load, persistFeesForUnsetTradovate, runSyncAll])
