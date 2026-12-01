@@ -10,6 +10,7 @@ import { cacheLife } from "next/cache";
 import { Metadata } from "next";
 import { getSiteMetadataCopy } from "@/lib/og/site-metadata";
 import { resolveLocale } from "@/lib/locale-params";
+import { BLACK_FRIDAY_STRIP_BOOT_SCRIPT } from "@/lib/black-friday-strip-boot";
 
 type Locale = "en" | "fr";
 const TITLE_TEMPLATE = "%s | Deltalytix";
@@ -64,6 +65,11 @@ export default async function RootLayout(
       */}
       <div className="min-h-dvh bg-[oklch(0.97_0_0)] text-[oklch(0.17_0_0)] [--background:0_0%_96.1%] [--card:0_0%_100%] [--foreground:0_0%_9%] dark:bg-[oklch(0.17_0_0)] dark:text-[oklch(0.93_0_0)] dark:[--background:0_0%_6.7%] dark:[--card:0_0%_0%] dark:[--foreground:0_0%_93%]">
         <ThemeProvider>
+          <script
+            dangerouslySetInnerHTML={{
+              __html: BLACK_FRIDAY_STRIP_BOOT_SCRIPT,
+            }}
+          />
           <Toaster />
           <Navbar />
           <div className="pt-nav-content">{children}</div>

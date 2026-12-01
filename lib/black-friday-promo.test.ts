@@ -7,6 +7,7 @@ import {
   blackFridayPromoEnvKey,
   blackFridayPromoPhase,
   formatBlackFridayUntil,
+  formatBlackFridayStripUntil,
   getBlackFridayDisplay,
   nextBlackFridayBoundary,
   resolveBlackFridayPromoCode,
@@ -687,6 +688,11 @@ describe("getBlackFridayDisplay", () => {
     expect(formatBlackFridayUntil(lifetimeEndsAt, "en")).toBe("Nov 30");
     expect(formatBlackFridayUntil(plansEndsAt, "fr")).toBe("14/12");
     expect(formatBlackFridayUntil(plansEndsAt, "en")).toBe("Dec 14");
+  });
+
+  it("formats the copy-strip end date as Dec 14 / 14 déc.", () => {
+    expect(formatBlackFridayStripUntil(plansEndsAt, "en")).toBe("Dec 14");
+    expect(formatBlackFridayStripUntil(plansEndsAt, "fr")).toBe("14 déc.");
   });
 
   it("keeps sale prices below the catalog list for every currency", () => {
