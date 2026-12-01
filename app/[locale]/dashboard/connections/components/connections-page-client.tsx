@@ -566,7 +566,6 @@ function ConnectionRow({
 
   const handleFeeExampleChoose = useCallback(
     async (choice: TradovateFeeExampleChoice) => {
-      const shouldSync = feeExampleShouldSyncRef.current
       feeExampleShouldSyncRef.current = false
       const persisted = await persistTradovateFees(
         includedFeeTypesForExampleChoice(choice)
@@ -574,7 +573,9 @@ function ConnectionRow({
       setFeeExampleOpen(false)
       if (persisted) {
         toast.success(t('tradovateSync.multiAccount.feeConfigUpdated'))
-        if (shouldSync) await handleSync()
+        // Always resync after a fee choice, including the "Set fees" link
+        // that previously opened the picker with shouldSync=false.
+        await handleSync()
       }
     },
     [handleSync, persistTradovateFees, t]
@@ -586,12 +587,12 @@ function ConnectionRow({
       setFeeExampleOpen(true)
       return
     }
-    const shouldSync = feeExampleShouldSyncRef.current
     feeExampleShouldSyncRef.current = false
     setFeeExampleOpen(false)
-    // Fallback: keep commission-only and do not ask again.
+    // Fallback: keep commission-only and do not ask again, then resync
+    // so existing fill-pair commissions match the persisted selection.
     await persistTradovateFees({ ...DEFAULT_INCLUDED_FEE_TYPES })
-    if (shouldSync) await handleSync()
+    await handleSync()
   }, [handleSync, persistTradovateFees])
 
   const handleFeeConfigSave = useCallback(
@@ -756,7 +757,7 @@ function ConnectionRow({
                 type="button"
                 data-testid="tradovate-fee-example-open"
                 className="text-black/55 underline-offset-2 transition-colors duration-150 hover:text-black hover:underline dark:text-white/55 dark:hover:text-white"
-                onClick={() => openFeeExamplePicker(false)}
+                onClick={() => openFeeExamplePicker(true)}
               >
                 {t('tradovateSync.multiAccount.feeExample.setFees')}
               </button>

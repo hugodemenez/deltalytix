@@ -20,6 +20,7 @@ import {
   isTradovatePersistedTrade,
   resolveTradovatePersistedId,
   tradovateFillIdLookupValues,
+  tradovateFillPairKey,
   TRADOVATE_TRADE_TAG,
 } from "@/lib/tradovate/identity"
 import { isDuplicateTradesOnlySave } from "@/lib/trades/save-trades-outcome"
@@ -57,12 +58,29 @@ async function invalidateTradeCaches(userId: string): Promise<void> {
   }
 }
 
+class CommissionBackfillPartialError extends Error {
+  readonly updated: number
+
+  constructor(updated: number, cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause))
+    this.name = "CommissionBackfillPartialError"
+    this.updated = updated
+    if (cause instanceof Error) this.cause = cause
+  }
+}
+
 async function backfillExistingTradeCommissions(
   userId: string,
   trades: Trade[],
   tag: string,
+  allowedFillPairKeys?: ReadonlySet<string>,
 ): Promise<number> {
-  const tagged = trades.filter((trade) => trade.tags?.includes(tag) && trade.id)
+  const tagged = trades.filter((trade) => {
+    if (!trade.tags?.includes(tag) || !trade.id) return false
+    if (!allowedFillPairKeys) return true
+    const key = tradovateFillPairKey(trade)
+    return key != null && allowedFillPairKeys.has(key)
+  })
   if (tagged.length === 0) return 0
 
   const existing = await prisma.trade.findMany({
@@ -76,22 +94,33 @@ async function backfillExistingTradeCommissions(
   })
   if (updates.length === 0) return 0
 
+  const idsByCommission = new Map<number, string[]>()
+  for (const trade of updates) {
+    const ids = idsByCommission.get(trade.commission)
+    if (ids) ids.push(trade.id)
+    else idsByCommission.set(trade.commission, [trade.id])
+  }
+
   const chunkSize = 100
-  for (let offset = 0; offset < updates.length; offset += chunkSize) {
-    const chunk = updates.slice(offset, offset + chunkSize)
-    await prisma.$transaction(
-      chunk.map((trade) =>
-        prisma.trade.updateMany({
-          where: { id: trade.id, userId },
-          data: { commission: trade.commission },
-        }),
-      ),
-    )
+  let updated = 0
+  try {
+    for (const [commission, ids] of idsByCommission) {
+      for (let offset = 0; offset < ids.length; offset += chunkSize) {
+        const chunk = ids.slice(offset, offset + chunkSize)
+        const result = await prisma.trade.updateMany({
+          where: { id: { in: chunk }, userId },
+          data: { commission },
+        })
+        updated += result.count
+      }
+    }
+  } catch (error) {
+    throw new CommissionBackfillPartialError(updated, error)
   }
   console.log(
-    `[saveTrades] Updated commission on ${updates.length} existing ${tag} trade(s)`,
+    `[saveTrades] Updated commission on ${updated} existing ${tag} trade(s)`,
   )
-  return updates.length
+  return updated
 }
 
 async function backfillRithmicProtocolCommissions(
@@ -108,8 +137,14 @@ async function backfillRithmicProtocolCommissions(
 async function backfillTradovateCommissions(
   userId: string,
   trades: Trade[],
+  allowedFillPairKeys?: ReadonlySet<string>,
 ): Promise<number> {
-  return backfillExistingTradeCommissions(userId, trades, TRADOVATE_TRADE_TAG)
+  return backfillExistingTradeCommissions(
+    userId,
+    trades,
+    TRADOVATE_TRADE_TAG,
+    allowedFillPairKeys,
+  )
 }
 
 async function assignExistingTradovateIds(
@@ -285,8 +320,12 @@ export async function saveTradesCore(
      * When true, update commission on existing Tradovate fill-pair rows
      * that this save already resolved (sync / fee-settings resync). Off
      * for CSV and API imports so a file without fees cannot zero them.
+     * When `backfillCommissionKeys` is set (including an empty set), only
+     * those fill-pair keys are eligible — used so a missing broker fee
+     * record cannot overwrite a stored commission with 0.
      */
     backfillCommissions?: boolean
+    backfillCommissionKeys?: ReadonlySet<string>
   },
 ): Promise<TradeSaveResult> {
   const { userId } = options
@@ -403,6 +442,7 @@ export async function saveTradesCore(
       commissionsUpdated += await backfillTradovateCommissions(
         userId,
         userAssignedTrades,
+        options.backfillCommissionKeys,
       )
     }
 
@@ -467,8 +507,10 @@ export async function saveTradesCore(
   } catch (error) {
     const inserted =
       error instanceof TradeInsertPartialError ? error.committed : committed
+    const commissionsCommitted =
+      error instanceof CommissionBackfillPartialError ? error.updated : 0
     console.error("[saveTradesCore] Database error:", error)
-    if (inserted > 0) {
+    if (inserted > 0 || commissionsCommitted > 0) {
       try {
         await invalidateTradeCaches(userId)
       } catch (cacheError) {

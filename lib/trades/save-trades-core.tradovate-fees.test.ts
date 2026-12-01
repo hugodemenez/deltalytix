@@ -17,14 +17,15 @@ vi.mock("@/lib/prisma", () => ({
     $transaction: (...args: unknown[]) => transaction(...args),
   },
 }))
-vi.mock("next/cache", () => ({ revalidateTag: vi.fn(), updateTag: vi.fn() }))
+const { updateTag } = vi.hoisted(() => ({ updateTag: vi.fn() }))
+vi.mock("next/cache", () => ({ revalidateTag: vi.fn(), updateTag }))
 vi.mock("@/lib/posthog-server", () => ({ capturePostHogEvent: vi.fn() }))
 vi.mock("@/server/connections", () => ({
   upsertAccountsForNumbers: vi.fn(async () => new Map()),
 }))
 
 import type { Trade } from "@/prisma/generated/prisma/client"
-import { TRADOVATE_TRADE_TAG } from "@/lib/tradovate/identity"
+import { tradovateFillPairKey, TRADOVATE_TRADE_TAG } from "@/lib/tradovate/identity"
 import { saveTradesCore } from "./save-trades-core"
 
 const ACCOUNT = "FFFUNDED709486"
@@ -79,6 +80,7 @@ function mockExisting(storedCommission: number) {
 
 describe("saveTradesCore Tradovate commission backfill", () => {
   beforeEach(() => {
+    updateTag.mockReset()
     createMany.mockReset().mockResolvedValue({ count: 0 })
     findFirst.mockReset().mockResolvedValue({ id: "x" })
     findMany.mockReset()
@@ -107,7 +109,7 @@ describe("saveTradesCore Tradovate commission backfill", () => {
       where: { id: string; userId: string }
       data: Record<string, unknown>
     }
-    expect(update.where).toEqual({ id: STORED_ID, userId: "u1" })
+    expect(update.where).toEqual({ id: { in: [STORED_ID] }, userId: "u1" })
     expect(update.data).toEqual({ commission: 1.9 })
     expect(update.data).not.toHaveProperty("pnl")
     expect(update.data).not.toHaveProperty("id")
@@ -152,5 +154,128 @@ describe("saveTradesCore Tradovate commission backfill", () => {
 
     expect(updateMany).not.toHaveBeenCalled()
     expect(result.error).toBe("DUPLICATE_TRADES")
+  })
+
+  it("does not rewrite a stored commission when the incoming fill pair lacks fee records", async () => {
+    mockExisting(0.78)
+    const incoming = mickaTrade(0)
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      backfillCommissions: true,
+      backfillCommissionKeys: new Set(),
+    })
+
+    expect(updateMany).not.toHaveBeenCalled()
+    expect(result.error).toBe("DUPLICATE_TRADES")
+  })
+
+  it("still writes an authoritative zero when every fee type is disabled", async () => {
+    mockExisting(0.78)
+    const incoming = mickaTrade(0)
+    const key = tradovateFillPairKey(incoming)
+    expect(key).toBeTruthy()
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      backfillCommissions: true,
+      backfillCommissionKeys: new Set([key!]),
+    })
+
+    expect(updateMany).toHaveBeenCalledTimes(1)
+    const update = updateMany.mock.calls[0][0] as {
+      data: Record<string, unknown>
+    }
+    expect(update.data).toEqual({ commission: 0 })
+    expect(result.error).toBe(false)
+  })
+
+  it("batches same-commission rows into one updateMany", async () => {
+    const first = mickaTrade(1.9)
+    const second = {
+      ...mickaTrade(1.9),
+      entryId: "705803900021",
+      closeId: "705803900022",
+    } as Trade
+    findMany.mockImplementation(async (args: { select?: { commission?: boolean } }) => {
+      if (args?.select?.commission) {
+        return [
+          { id: "stored-1", commission: 0.78 },
+          { id: "stored-2", commission: 0.78 },
+        ]
+      }
+      return [
+        {
+          id: "stored-1",
+          accountNumber: ACCOUNT,
+          entryId: ENTRY_ID,
+          closeId: CLOSE_ID,
+        },
+        {
+          id: "stored-2",
+          accountNumber: ACCOUNT,
+          entryId: "705803900021",
+          closeId: "705803900022",
+        },
+      ]
+    })
+
+    const result = await saveTradesCore([first, second], {
+      userId: "u1",
+      backfillCommissions: true,
+    })
+
+    expect(result.error).toBe(false)
+    expect(updateMany).toHaveBeenCalledTimes(1)
+    const update = updateMany.mock.calls[0][0] as {
+      where: { id: { in: string[] }; userId: string }
+      data: Record<string, unknown>
+    }
+    expect(update.where.userId).toBe("u1")
+    expect([...update.where.id.in].sort()).toEqual(["stored-1", "stored-2"])
+    expect(update.data).toEqual({ commission: 1.9 })
+  })
+
+  it("invalidates caches if a later commission batch fails after a committed write", async () => {
+    const first = mickaTrade(1.9)
+    const second = {
+      ...mickaTrade(2.5),
+      entryId: "705803900021",
+      closeId: "705803900022",
+    } as Trade
+    findMany.mockImplementation(async (args: { select?: { commission?: boolean } }) => {
+      if (args?.select?.commission) {
+        return [
+          { id: "stored-1", commission: 0.78 },
+          { id: "stored-2", commission: 0.78 },
+        ]
+      }
+      return [
+        {
+          id: "stored-1",
+          accountNumber: ACCOUNT,
+          entryId: ENTRY_ID,
+          closeId: CLOSE_ID,
+        },
+        {
+          id: "stored-2",
+          accountNumber: ACCOUNT,
+          entryId: "705803900021",
+          closeId: "705803900022",
+        },
+      ]
+    })
+    updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(new Error("db down"))
+
+    const result = await saveTradesCore([first, second], {
+      userId: "u1",
+      backfillCommissions: true,
+    })
+
+    expect(result.error).toBe("DATABASE_ERROR")
+    expect(result.numberOfTradesAdded).toBe(0)
+    expect(updateTag).toHaveBeenCalledWith("trades-u1")
   })
 })

@@ -43,16 +43,22 @@ export async function saveTradesAction(
   options?: TrustedActor & {
     connectionId?: string | null
     backfillCommissions?: boolean
+    backfillCommissionKeys?: ReadonlySet<string>
   }
 ): Promise<TradeResponse> {
   console.log('[saveTrades] Saving trades:', data.length)
   // A browser can call this server action directly. Only an in-process
   // `serverActor` may choose the user; anything else falls back to the session.
   const userId = trustedUserId(options) ?? await getUserId()
+  // Commission backfill rewrites historical rows. Only honor the opt-in
+  // when this call came through a trusted server actor (broker sync),
+  // not a crafted browser request.
+  const allowBackfill = Boolean(trustedUserId(options))
   return saveTradesCore(data, {
     userId,
     connectionId: options?.connectionId,
-    backfillCommissions: options?.backfillCommissions,
+    backfillCommissions: allowBackfill ? options?.backfillCommissions : undefined,
+    backfillCommissionKeys: allowBackfill ? options?.backfillCommissionKeys : undefined,
   })
 }
 
