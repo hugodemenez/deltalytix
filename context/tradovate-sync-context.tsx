@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState, useCallback, ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, useCallback, ReactNode } from 'react'
 import { useData } from '@/context/data-provider'
 import { toast } from 'sonner'
 import { useI18n } from "@/locales/client"
@@ -36,6 +36,8 @@ const TradovateSyncContext = createContext<TradovateSyncContextType | undefined>
 export function TradovateSyncContextProvider({ children }: { children: ReactNode }) {
   const [isAutoSyncing, setIsAutoSyncing] = useState(false)
   const [accounts, setAccounts] = useState<ConnectionView[]>([])
+  const accountsRef = useRef(accounts)
+  accountsRef.current = accounts
   const [syncInterval, setSyncInterval] = useState(15) // 15 minutes default
   const [enableAutoSync, setEnableAutoSync] = useState(false)
 
@@ -116,13 +118,12 @@ export function TradovateSyncContextProvider({ children }: { children: ReactNode
 
   // Perform sync for a specific account
   const performSyncForAccount = useCallback(async (accountId: string) => {
-    const account = accounts.find(acc => acc.accountId === accountId)
-    if (!account) {
-      const errorMsg = `Account ${accountId} not found`
-      return { success: false, message: errorMsg }
-    }
-
-    if (!account.token) {
+    // Read from the ref so a fee-settings save on a cold page load is not
+    // stuck with the accounts snapshot from when the callback was created.
+    // If the local list has not loaded yet, still POST — the sync endpoint
+    // looks up the account and validates its token.
+    const account = accountsRef.current.find(acc => acc.accountId === accountId)
+    if (account && !account.token) {
       const errorMsg = `Token for account ${accountId} is expired`
       return { success: false, message: errorMsg }
     }
@@ -130,7 +131,7 @@ export function TradovateSyncContextProvider({ children }: { children: ReactNode
     try {
       const runSync = async () => {
         console.log('Starting sync for account:', accountId)
-        if (!account.token) {
+        if (account && !account.token) {
           const errorMsg = `Token for account ${accountId} is expired`
           return errorMsg
         }
@@ -202,7 +203,7 @@ export function TradovateSyncContextProvider({ children }: { children: ReactNode
       console.error('Sync error:', error)
       return { success: false, message: errorMsg }
     }
-  }, [accounts, t, refreshTradesOnly, loadAccounts])
+  }, [t, refreshTradesOnly, loadAccounts])
 
   // Perform sync for all accounts
   const performSyncForAllAccounts = useCallback(async () => {

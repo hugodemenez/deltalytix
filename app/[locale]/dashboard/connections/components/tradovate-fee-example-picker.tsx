@@ -136,7 +136,15 @@ export function TradovateFeeExamplePicker({
           <button
             type="button"
             className={cn(skipButtonClassName, 'w-full')}
-            onClick={() => onOpenChange(false)}
+            data-testid="tradovate-fee-example-skip"
+            onClick={() => {
+              // Same path as choosing "commission only": persist the default
+              // and let the parent start the resync. Calling onOpenChange
+              // alone would close the dialog without onChoose/onDismiss.
+              choseRef.current = true
+              onOpenChange(false)
+              void onChoose('commission-only')
+            }}
           >
             {t('tradovateSync.multiAccount.feeExample.skip')}
           </button>

@@ -2028,36 +2028,22 @@ export async function getTradovateTrades(
 
     logger.info(`Fetched ${allFills.length} fills and ${allFees.length} fees in batch`)
 
-    // Re-read the preference after the (slow) fee fetch so a Connexions save
-    // that finished while this sync was in flight is not overwritten by a
-    // stale snapshot from cron or an earlier click.
-    includedFeeTypes = await readLatestIncludedFeeTypes(
-      resolvedUserId,
-      connectionExternalId,
-      includedFeeTypes,
-    )
-
     // Step 3: Create maps for quick lookup and collect unique IDs
     const fillsById = new Map<number, Fill>()
     const feesById = new Map<number, TradovateFillFee>()
     const uniqueContractIds = new Set<number>()
     const uniqueOrderIds = new Set<number>()
 
-    // Map fills by ID
+    // Map fills by ID. Fee amounts are applied later, immediately before
+    // trades are built, after the remaining broker fetches.
     allFills.forEach(fill => {
       fillsById.set(fill.id, { details: fill, commission: 0, hasFeeRecord: false })
       uniqueContractIds.add(fill.contractId)
       uniqueOrderIds.add(fill.orderId)
     })
 
-    // Map fees by ID and update fill commissions (based on included fee types)
     allFees.forEach(fee => {
       feesById.set(fee.id, fee)
-      const fill = fillsById.get(fee.id)
-      if (fill) {
-        fill.commission = getTotalFeeFromFillFee(fee, includedFeeTypes)
-        fill.hasFeeRecord = true
-      }
     })
 
     logger.info(`Found ${uniqueContractIds.size} unique contract IDs and ${uniqueOrderIds.size} unique order IDs`)
@@ -2101,6 +2087,22 @@ export async function getTradovateTrades(
     logger.info('Fetching tick details for P&L calculation...')
     const tickDetails = await getTickDetails()
     logger.info(`Fetched ${tickDetails.length} tick details`)
+
+    // Re-read the preference immediately before applying fees and saving,
+    // so a Connexions save that finished while contract/order fetches were
+    // still in flight is not overwritten by a stale cron/click snapshot.
+    includedFeeTypes = await readLatestIncludedFeeTypes(
+      resolvedUserId,
+      connectionExternalId,
+      includedFeeTypes,
+    )
+    for (const fee of allFees) {
+      const fill = fillsById.get(fee.id)
+      if (fill) {
+        fill.commission = getTotalFeeFromFillFee(fee, includedFeeTypes)
+        fill.hasFeeRecord = true
+      }
+    }
 
     // Build trades using fill pairs with account resolution
     const { trades: processedTrades, authoritativeCommissionKeys } =
