@@ -62,8 +62,10 @@ import { useConnectionsRefresh } from './connections-refresh'
 import { TradovateFeeConfigDialog } from './tradovate-fee-config-dialog'
 import { TradovateFeeExamplePicker } from './tradovate-fee-example-picker'
 import {
+  ALL_INCLUDED_FEE_TYPES,
   DEFAULT_INCLUDED_FEE_TYPES,
   includedFeeTypesForExampleChoice,
+  resolveTradovateIncludedFeeTypes,
   shouldPromptTradovateFeeExample,
   shouldShowTradovateFeeSettings,
   type TradovateFeeExampleChoice,
@@ -384,7 +386,6 @@ function ConnectionRow({
   const {
     accounts: tradovateAccounts,
     performSyncForAccount: syncTradovate,
-    getIncludedFeeTypesForAccount,
     updateIncludedFeeTypesForAccount,
   } = useTradovateSyncContext()
   const [feeConfigOpen, setFeeConfigOpen] = useState(false)
@@ -410,6 +411,12 @@ function ConnectionRow({
     connection.service,
     rawIncludedFeeTypes
   )
+  const dialogFeeTypes = (() => {
+    const resolved = resolveTradovateIncludedFeeTypes(rawIncludedFeeTypes)
+    return resolved === true
+      ? { ...ALL_INCLUDED_FEE_TYPES }
+      : { ...DEFAULT_INCLUDED_FEE_TYPES, ...resolved }
+  })()
   const { performSyncForAccount: syncDxFeed } = useDxFeedSyncContext()
   const { performSyncForAccount: syncIbkr } = useIbkrSyncContext()
   const {
@@ -880,7 +887,7 @@ function ConnectionRow({
           <TradovateFeeConfigDialog
             open={feeConfigOpen}
             accountLabel={connection.displayName}
-            initialFeeTypes={getIncludedFeeTypesForAccount(connection.accountId)}
+            initialFeeTypes={dialogFeeTypes}
             saving={savingFees}
             onOpenChange={setFeeConfigOpen}
             onSave={handleFeeConfigSave}
@@ -1408,20 +1415,25 @@ export function ConnectionsPageClient({
   const persistFeesForUnsetTradovate = useCallback(
     async (includedFeeTypes: Record<string, boolean>) => {
       let failed = 0
+      let succeeded = 0
       for (const connection of unsetTradovateConnections) {
         const result = await updateTradovateFees(
           connection.accountId,
           includedFeeTypes
         )
         if (!result.success) failed += 1
+        else succeeded += 1
       }
+      // Refresh even after a partial save so the next picker no longer
+      // treats successfully configured accounts as unset.
+      if (succeeded > 0) await load({ quiet: true })
       if (failed > 0) {
         toast.error(t('tradovateSync.multiAccount.feeConfigUpdateError'))
         return false
       }
       return true
     },
-    [t, unsetTradovateConnections, updateTradovateFees]
+    [load, t, unsetTradovateConnections, updateTradovateFees]
   )
 
   const weekdaySyncableConnections = useMemo(
