@@ -62,10 +62,9 @@ import { useConnectionsRefresh } from './connections-refresh'
 import { TradovateFeeConfigDialog } from './tradovate-fee-config-dialog'
 import { TradovateFeeExamplePicker } from './tradovate-fee-example-picker'
 import {
-  ALL_INCLUDED_FEE_TYPES,
   DEFAULT_INCLUDED_FEE_TYPES,
+  includedFeeTypesForDialog,
   includedFeeTypesForExampleChoice,
-  resolveTradovateIncludedFeeTypes,
   shouldPromptTradovateFeeExample,
   shouldShowTradovateFeeSettings,
   type TradovateFeeExampleChoice,
@@ -411,12 +410,7 @@ function ConnectionRow({
     connection.service,
     rawIncludedFeeTypes
   )
-  const dialogFeeTypes = (() => {
-    const resolved = resolveTradovateIncludedFeeTypes(rawIncludedFeeTypes)
-    return resolved === true
-      ? { ...ALL_INCLUDED_FEE_TYPES }
-      : { ...DEFAULT_INCLUDED_FEE_TYPES, ...resolved }
-  })()
+  const dialogFeeTypes = includedFeeTypesForDialog(rawIncludedFeeTypes)
   const { performSyncForAccount: syncDxFeed } = useDxFeedSyncContext()
   const { performSyncForAccount: syncIbkr } = useIbkrSyncContext()
   const {
@@ -1417,12 +1411,16 @@ export function ConnectionsPageClient({
       let failed = 0
       let succeeded = 0
       for (const connection of unsetTradovateConnections) {
-        const result = await updateTradovateFees(
-          connection.accountId,
-          includedFeeTypes
-        )
-        if (!result.success) failed += 1
-        else succeeded += 1
+        try {
+          const result = await updateTradovateFees(
+            connection.accountId,
+            includedFeeTypes
+          )
+          if (!result.success) failed += 1
+          else succeeded += 1
+        } catch {
+          failed += 1
+        }
       }
       // Refresh even after a partial save so the next picker no longer
       // treats successfully configured accounts as unset.

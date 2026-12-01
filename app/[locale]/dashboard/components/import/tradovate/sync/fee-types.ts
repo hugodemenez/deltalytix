@@ -139,6 +139,22 @@ export function fillFeeCoversIncludedTypes(
   })
 }
 
+/** Expand a stored preference to a full checkbox map (omitted keys stay off). */
+export function includedFeeTypesForDialog(
+  value: unknown,
+): Record<TradovateFeeTypeKey, boolean> {
+  const resolved = resolveTradovateIncludedFeeTypes(value)
+  if (resolved === true) return { ...ALL_INCLUDED_FEE_TYPES }
+  const record = { ...DEFAULT_INCLUDED_FEE_TYPES }
+  for (const key of TRADOVATE_FEE_TYPE_KEYS) record[key] = false
+  if (typeof resolved === 'object' && resolved) {
+    for (const key of TRADOVATE_FEE_TYPE_KEYS) {
+      record[key] = Boolean(resolved[key])
+    }
+  }
+  return record
+}
+
 export function includedFeeTypesForExampleChoice(
   choice: TradovateFeeExampleChoice
 ): Record<TradovateFeeTypeKey, boolean> {

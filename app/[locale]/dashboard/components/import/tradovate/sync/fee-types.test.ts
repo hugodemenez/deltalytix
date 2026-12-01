@@ -7,6 +7,7 @@ import {
   TRADOVATE_FEE_TYPE_KEYS,
   fillFeeCoversIncludedTypes,
   getTotalFeeFromFillFee,
+  includedFeeTypesForDialog,
   includedFeeTypesForExampleChoice,
   isTradovateFeePreferenceUnset,
   resolveTradovateIncludedFeeTypes,
@@ -159,6 +160,24 @@ describe('fillFeeCoversIncludedTypes', () => {
       TRADOVATE_FEE_TYPE_KEYS.map((key) => [key, false])
     ) as typeof DEFAULT_INCLUDED_FEE_TYPES
     expect(fillFeeCoversIncludedTypes({}, allDisabled)).toBe(true)
+  })
+})
+
+describe('includedFeeTypesForDialog', () => {
+  it('does not turn on commission when only another fee line is stored', () => {
+    const dialog = includedFeeTypesForDialog({ exchangeFee: true })
+    expect(dialog.exchangeFee).toBe(true)
+    expect(dialog.commission).toBe(false)
+    expect(
+      getTotalFeeFromFillFee(
+        { commission: 0.39, exchangeFee: 0.25 },
+        dialog,
+      )
+    ).toBeCloseTo(0.25, 2)
+  })
+
+  it('uses commission-only for an unset preference', () => {
+    expect(includedFeeTypesForDialog({})).toEqual(DEFAULT_INCLUDED_FEE_TYPES)
   })
 })
 
