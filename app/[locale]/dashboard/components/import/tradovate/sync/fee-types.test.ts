@@ -5,6 +5,7 @@ import {
   TRADOVATE_FEE_EXAMPLE,
   TRADOVATE_FEE_EXAMPLE_FILL,
   TRADOVATE_FEE_TYPE_KEYS,
+  fillFeeCoversIncludedTypes,
   getTotalFeeFromFillFee,
   includedFeeTypesForExampleChoice,
   isTradovateFeePreferenceUnset,
@@ -131,6 +132,33 @@ describe('resolveTradovateIncludedFeeTypes', () => {
     expect(
       getTotalFeeFromFillFee(TRADOVATE_FEE_EXAMPLE_FILL, true)
     ).toBeCloseTo(5.7, 2)
+  })
+})
+
+describe('fillFeeCoversIncludedTypes', () => {
+  it('rejects a fee row that omits a selected field', () => {
+    expect(
+      fillFeeCoversIncludedTypes(
+        { commission: 0.39 },
+        DEFAULT_INCLUDED_FEE_TYPES,
+      )
+    ).toBe(true)
+    expect(
+      fillFeeCoversIncludedTypes(
+        { exchangeFee: 0.25 },
+        DEFAULT_INCLUDED_FEE_TYPES,
+      )
+    ).toBe(false)
+  })
+
+  it('treats an explicit zero as authoritative', () => {
+    expect(
+      fillFeeCoversIncludedTypes({ commission: 0 }, DEFAULT_INCLUDED_FEE_TYPES)
+    ).toBe(true)
+    const allDisabled = Object.fromEntries(
+      TRADOVATE_FEE_TYPE_KEYS.map((key) => [key, false])
+    ) as typeof DEFAULT_INCLUDED_FEE_TYPES
+    expect(fillFeeCoversIncludedTypes({}, allDisabled)).toBe(true)
   })
 })
 

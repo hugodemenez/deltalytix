@@ -116,6 +116,29 @@ export function getTotalFeeFromFillFee(
   return total
 }
 
+/**
+ * True when every fee line the user enabled is present on this broker fee
+ * record (explicit 0 counts). A missing selected field is not authoritative
+ * and must not be used to backfill a stored commission.
+ */
+export function fillFeeCoversIncludedTypes(
+  fee: TradovateFillFeeAmounts,
+  includedFeeTypes: TradovateIncludedFeeTypes | boolean,
+): boolean {
+  const resolved = resolveTradovateIncludedFeeTypes(includedFeeTypes)
+  const types =
+    resolved === true
+      ? ALL_INCLUDED_FEE_TYPES
+      : resolved === false
+        ? DEFAULT_INCLUDED_FEE_TYPES
+        : resolved
+  return TRADOVATE_FEE_TYPE_KEYS.every((key) => {
+    if (!types[key]) return true
+    const value = fee[key]
+    return value != null && Number.isFinite(Number(value))
+  })
+}
+
 export function includedFeeTypesForExampleChoice(
   choice: TradovateFeeExampleChoice
 ): Record<TradovateFeeTypeKey, boolean> {

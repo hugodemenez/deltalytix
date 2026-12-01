@@ -591,8 +591,8 @@ function ConnectionRow({
     setFeeExampleOpen(false)
     // Fallback: keep commission-only and do not ask again, then resync
     // so existing fill-pair commissions match the persisted selection.
-    await persistTradovateFees({ ...DEFAULT_INCLUDED_FEE_TYPES })
-    await handleSync()
+    const persisted = await persistTradovateFees({ ...DEFAULT_INCLUDED_FEE_TYPES })
+    if (persisted) await handleSync()
   }, [handleSync, persistTradovateFees])
 
   const handleFeeConfigSave = useCallback(

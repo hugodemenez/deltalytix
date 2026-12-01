@@ -216,6 +216,7 @@ interface Fill {
 
 import {
   DEFAULT_INCLUDED_FEE_TYPES,
+  fillFeeCoversIncludedTypes,
   getTotalFeeFromFillFee,
   resolveTradovateIncludedFeeTypes,
   tradovateFeePreferencesEqual,
@@ -2115,7 +2116,7 @@ export async function getTradovateTrades(
       const fill = fillsById.get(fee.id)
       if (fill) {
         fill.commission = getTotalFeeFromFillFee(fee, includedFeeTypes)
-        fill.hasFeeRecord = true
+        fill.hasFeeRecord = fillFeeCoversIncludedTypes(fee, includedFeeTypes)
       }
     }
 
