@@ -1896,6 +1896,20 @@ async function readLatestIncludedFeeTypes(
   return resolveTradovateIncludedFeeTypes(stored.includedFeeTypes, fallback)
 }
 
+async function readFeePreferenceForConnectionId(
+  userId: string,
+  connectionId: string,
+): Promise<TradovateIncludedFeeTypes | boolean | null> {
+  const stored = await prisma.connection.findFirst({
+    where: { id: connectionId, userId, service: 'tradovate' },
+    select: { includedFeeTypes: true },
+  })
+  if (!stored) return null
+  // Do not fall back to the in-flight computed preference: a replacement
+  // row with an unset value must resolve to the commission-only default.
+  return resolveTradovateIncludedFeeTypes(stored.includedFeeTypes)
+}
+
 async function updateLastSyncedAt(userId: string, connectionExternalId: string) {
     // Update last synced at
     const updateResult = await prisma.connection.updateMany({
@@ -2142,11 +2156,10 @@ export async function getTradovateTrades(
       backfillCommissions: true,
       backfillCommissionKeys: authoritativeCommissionKeys,
       isBackfillStillValid: async () => {
-        const latest = await readLatestIncludedFeeTypes(
+        if (!connection?.id) return true
+        const latest = await readFeePreferenceForConnectionId(
           resolvedUserId,
-          connectionExternalId,
-          appliedFeeTypes,
-          { requireConnection: Boolean(connectionExternalId) },
+          connection.id,
         )
         return latest != null && tradovateFeePreferencesEqual(latest, appliedFeeTypes)
       },
