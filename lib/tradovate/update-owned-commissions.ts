@@ -1,10 +1,52 @@
 import { Prisma } from "@/prisma/generated/prisma/client"
 
-type ExecuteRawClient = {
+type OwnedWriteClient = {
+  $queryRaw: (
+    query: TemplateStringsArray | Prisma.Sql,
+    ...values: unknown[]
+  ) => Promise<unknown>
   $executeRaw: (
     query: TemplateStringsArray | Prisma.Sql,
     ...values: unknown[]
   ) => Promise<unknown>
+}
+
+export function tradovateTradeOwnedByConnectionSql(
+  userId: string,
+  connectionId: string,
+): Prisma.Sql {
+  return Prisma.sql`
+    EXISTS (
+      SELECT 1
+      FROM "Account" AS a
+      WHERE a."userId" = ${userId}
+        AND a."connectionId" = ${connectionId}
+        AND (
+          a.id = t."accountId"
+          OR (t."accountId" IS NULL AND a.number = t."accountNumber")
+        )
+    )
+  `
+}
+
+/**
+ * Hold the connection's current Account rows so a concurrent relink cannot
+ * commit mid-write. Call this in the same transaction as the Trade UPDATE,
+ * after locking the connection itself. Accounts already moved to another
+ * connection are not locked and will fail the ownership check.
+ */
+export async function lockTradovateConnectionAccounts(
+  client: Pick<OwnedWriteClient, "$queryRaw">,
+  userId: string,
+  connectionId: string,
+): Promise<void> {
+  await client.$queryRaw`
+    SELECT a.id
+    FROM "Account" AS a
+    WHERE a."userId" = ${userId}
+      AND a."connectionId" = ${connectionId}
+    FOR UPDATE
+  `
 }
 
 /**
@@ -12,10 +54,10 @@ type ExecuteRawClient = {
  * connection at write time. A relink that moves the Account row (or
  * later attaches a previously null `accountId` to a different
  * connection) cannot match: ownership is checked against live Account
- * rows in the same UPDATE.
+ * rows in the same UPDATE, after those rows have been locked.
  */
 export async function updateTradovateCommissionsIfOwned(
-  client: ExecuteRawClient,
+  client: Pick<OwnedWriteClient, "$executeRaw">,
   params: {
     userId: string
     connectionId: string
@@ -26,22 +68,14 @@ export async function updateTradovateCommissionsIfOwned(
   const { userId, connectionId, ids, commission } = params
   if (ids.length === 0) return 0
   const idList = Prisma.join(ids.map((id) => Prisma.sql`${id}`))
+  const owned = tradovateTradeOwnedByConnectionSql(userId, connectionId)
   const result = await client.$executeRaw`
     UPDATE "Trade" AS t
     SET commission = ${commission}
     WHERE t.id IN (${idList})
       AND t."userId" = ${userId}
       AND t.commission IS DISTINCT FROM ${commission}
-      AND EXISTS (
-        SELECT 1
-        FROM "Account" AS a
-        WHERE a."userId" = ${userId}
-          AND a."connectionId" = ${connectionId}
-          AND (
-            a.id = t."accountId"
-            OR (t."accountId" IS NULL AND a.number = t."accountNumber")
-          )
-      )
+      AND ${owned}
   `
   return Number(result)
 }

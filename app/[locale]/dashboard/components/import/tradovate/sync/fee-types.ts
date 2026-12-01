@@ -322,6 +322,17 @@ export function commissionFromFeeBreakdown(
   breakdown: TradovateFeeBreakdown | null | undefined,
   includedFeeTypes: TradovateIncludedFeeTypes | boolean,
 ): number | null {
+  const resolved = resolveTradovateIncludedFeeTypes(includedFeeTypes)
+  const types =
+    resolved === true
+      ? ALL_INCLUDED_FEE_TYPES
+      : resolved === false
+        ? DEFAULT_INCLUDED_FEE_TYPES
+        : resolved
+  const anySelected = TRADOVATE_FEE_TYPE_KEYS.some((key) => types[key])
+  // An empty selection is vacuously covered and totals 0, even when no
+  // breakdown was stored (e.g. a one-leg fee record).
+  if (!anySelected) return 0
   if (!breakdown) return null
   if (!fillFeeCoversIncludedTypes(breakdown, includedFeeTypes)) return null
   return Number(getTotalFeeFromFillFee(breakdown, includedFeeTypes).toFixed(2))

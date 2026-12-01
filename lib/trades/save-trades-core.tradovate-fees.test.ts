@@ -27,7 +27,11 @@ vi.mock("@/server/connections", () => ({
 }))
 
 import { Prisma, type Trade } from "@/prisma/generated/prisma/client"
-import { ALL_INCLUDED_FEE_TYPES } from "@/app/[locale]/dashboard/components/import/tradovate/sync/fee-types"
+import {
+  ALL_INCLUDED_FEE_TYPES,
+  commissionFromFeeBreakdown,
+  parseTradovateFeeBreakdown,
+} from "@/app/[locale]/dashboard/components/import/tradovate/sync/fee-types"
 import { tradovateFillPairKey, TRADOVATE_TRADE_TAG } from "@/lib/tradovate/identity"
 import { saveTradesCore } from "./save-trades-core"
 
@@ -102,28 +106,43 @@ function mockExisting(
   })
 }
 
+function flattenSql(strings: readonly string[], values: unknown[]): { text: string; values: unknown[] } {
+  let text = ""
+  const out: unknown[] = []
+  strings.forEach((part, index) => {
+    text += part
+    if (index >= values.length) return
+    const value = values[index]
+    if (
+      value &&
+      typeof value === "object" &&
+      "strings" in value &&
+      "values" in value
+    ) {
+      const inner = flattenSql(
+        (value as { strings: string[] }).strings,
+        (value as { values: unknown[] }).values,
+      )
+      text += inner.text
+      out.push(...inner.values)
+      return
+    }
+    text += "?"
+    out.push(value)
+  })
+  return { text, values: out }
+}
+
 function rawSql(call: unknown[] | undefined): { text: string; values: unknown[] } {
   if (!call || call.length === 0) return { text: "", values: [] }
   const first = call[0] as { strings?: string[]; values?: unknown[]; raw?: string[] } | string
-  const text = Array.isArray(first)
-    ? first.join("?")
-    : typeof first === "object" && first?.strings
-      ? first.strings.join("?")
-      : String(first ?? "")
-  const nested = Array.isArray(first)
-    ? call.slice(1)
-    : (typeof first === "object" && first?.values) || call.slice(1)
-  const values: unknown[] = []
-  const visit = (value: unknown) => {
-    if (value && typeof value === "object" && "values" in (value as object) && "strings" in (value as object)) {
-      const sql = value as { strings: string[]; values: unknown[] }
-      values.push(...sql.values)
-      return
-    }
-    values.push(value)
+  if (Array.isArray(first)) {
+    return flattenSql(first as string[], call.slice(1))
   }
-  for (const value of nested as unknown[]) visit(value)
-  return { text, values }
+  if (typeof first === "object" && first?.strings) {
+    return flattenSql(first.strings, first.values ?? call.slice(1))
+  }
+  return { text: String(first ?? ""), values: call.slice(1) }
 }
 
 function lockedClient() {
@@ -559,6 +578,11 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     expect(commissionWrite?.values).toContain(1.9)
     expect(commissionWrite?.text).toContain("EXISTS")
     expect(commissionWrite?.text).toContain("Account")
+    const breakdownMerge = executeRaw.mock.calls
+      .map((call) => rawSql(call as unknown[]))
+      .find((sql) => sql.text.includes("feeBreakdown"))
+    expect(breakdownMerge?.text).toContain("EXISTS")
+    expect(breakdownMerge?.text).toContain("Account")
   })
 
   it("does not fall back to a stale planned commission when the latest selection is uncovered", async () => {
@@ -612,5 +636,39 @@ describe("saveTradesCore Tradovate commission backfill", () => {
       data: Array<{ commission: number }>
     }
     expect(inserted.data[0].commission).toBe(1.9)
+  })
+
+  it("inserts a zero commission when the latest selection has no fee types and no breakdown", async () => {
+    findMany.mockResolvedValue([])
+    createMany.mockResolvedValue({ count: 1 })
+    const incoming = mickaTrade(9)
+    incoming.feeBreakdown = null
+    const none = {
+      commission: false,
+      exchangeFee: false,
+      clearingFee: false,
+      nfaFee: false,
+      brokerageFee: false,
+      orderRoutingFee: false,
+    }
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      applyLatestFeePreference: async (trades) =>
+        trades.map((trade) => {
+          const next = commissionFromFeeBreakdown(
+            parseTradovateFeeBreakdown(trade.feeBreakdown),
+            none,
+          )
+          return next == null ? trade : { ...trade, commission: next }
+        }),
+    })
+
+    expect(result.error).toBe(false)
+    const inserted = createMany.mock.calls[0][0] as {
+      data: Array<{ commission: number }>
+    }
+    expect(inserted.data[0].commission).toBe(0)
   })
 })

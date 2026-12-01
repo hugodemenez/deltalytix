@@ -285,6 +285,19 @@ describe('commissionFromFeeBreakdown', () => {
       )
     ).toBeNull()
   })
+
+  it('returns 0 when no fee types are selected, even without a breakdown', () => {
+    const none = {
+      commission: false,
+      exchangeFee: false,
+      clearingFee: false,
+      nfaFee: false,
+      brokerageFee: false,
+      orderRoutingFee: false,
+    }
+    expect(commissionFromFeeBreakdown(null, none)).toBe(0)
+    expect(commissionFromFeeBreakdown(full, none)).toBe(0)
+  })
 })
 
 describe('mergeTradovateFeeBreakdowns', () => {

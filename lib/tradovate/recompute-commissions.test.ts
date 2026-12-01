@@ -33,28 +33,43 @@ import {
 } from "./recompute-commissions"
 import { updateTradovateCommissionsIfOwned } from "./update-owned-commissions"
 
+function flattenSql(strings: readonly string[], values: unknown[]): { text: string; values: unknown[] } {
+  let text = ""
+  const out: unknown[] = []
+  strings.forEach((part, index) => {
+    text += part
+    if (index >= values.length) return
+    const value = values[index]
+    if (
+      value &&
+      typeof value === "object" &&
+      "strings" in value &&
+      "values" in value
+    ) {
+      const inner = flattenSql(
+        (value as { strings: string[] }).strings,
+        (value as { values: unknown[] }).values,
+      )
+      text += inner.text
+      out.push(...inner.values)
+      return
+    }
+    text += "?"
+    out.push(value)
+  })
+  return { text, values: out }
+}
+
 function rawSql(call: unknown[] | undefined): { text: string; values: unknown[] } {
   if (!call || call.length === 0) return { text: "", values: [] }
   const first = call[0] as { strings?: string[]; values?: unknown[]; raw?: string[] } | string
-  const text = Array.isArray(first)
-    ? first.join("?")
-    : typeof first === "object" && first?.strings
-      ? first.strings.join("?")
-      : String(first ?? "")
-  const nested = Array.isArray(first)
-    ? call.slice(1)
-    : (typeof first === "object" && first?.values) || call.slice(1)
-  const values: unknown[] = []
-  const visit = (value: unknown) => {
-    if (value && typeof value === "object" && "values" in (value as object) && "strings" in (value as object)) {
-      const sql = value as { strings: string[]; values: unknown[] }
-      values.push(...sql.values)
-      return
-    }
-    values.push(value)
+  if (Array.isArray(first)) {
+    return flattenSql(first as string[], call.slice(1))
   }
-  for (const value of nested as unknown[]) visit(value)
-  return { text, values }
+  if (typeof first === "object" && first?.strings) {
+    return flattenSql(first.strings, first.values ?? call.slice(1))
+  }
+  return { text: String(first ?? ""), values: call.slice(1) }
 }
 
 const USER = "user-1"

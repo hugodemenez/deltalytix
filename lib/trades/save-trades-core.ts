@@ -24,7 +24,11 @@ import {
   TRADOVATE_TRADE_TAG,
 } from "@/lib/tradovate/identity"
 import { isDuplicateTradesOnlySave } from "@/lib/trades/save-trades-outcome"
-import { updateTradovateCommissionsIfOwned } from "@/lib/tradovate/update-owned-commissions"
+import {
+  lockTradovateConnectionAccounts,
+  tradovateTradeOwnedByConnectionSql,
+  updateTradovateCommissionsIfOwned,
+} from "@/lib/tradovate/update-owned-commissions"
 import { normalizeTradeDates } from "@/lib/trades/normalize-trade-date"
 import {
   createManyTradesInChunks,
@@ -306,6 +310,7 @@ async function backfillTradovateCommissions(
     let latest: TradovateIncludedFeeTypes | boolean | null = null
     if (connectionId) {
       await lockTradovateConnection(client, userId, connectionId)
+      await lockTradovateConnectionAccounts(client, userId, connectionId)
       latest = readLatestIncludedFeeTypes
         ? await readLatestIncludedFeeTypes(client)
         : null
@@ -327,13 +332,22 @@ async function backfillTradovateCommissions(
     if (group.feeBreakdown) {
       const idList = Prisma.join(chunk.map((id) => Prisma.sql`${id}`))
       const incomingBreakdown = JSON.stringify(group.feeBreakdown)
-      const merged = await client.$executeRaw`
-        UPDATE "Trade"
-        SET "feeBreakdown" = COALESCE("feeBreakdown", '{}'::jsonb)
-          || ${incomingBreakdown}::jsonb
-        WHERE id IN (${idList})
-          AND "userId" = ${userId}
-      `
+      const merged = connectionId
+        ? await client.$executeRaw`
+            UPDATE "Trade" AS t
+            SET "feeBreakdown" = COALESCE(t."feeBreakdown", '{}'::jsonb)
+              || ${incomingBreakdown}::jsonb
+            WHERE t.id IN (${idList})
+              AND t."userId" = ${userId}
+              AND ${tradovateTradeOwnedByConnectionSql(userId, connectionId)}
+          `
+        : await client.$executeRaw`
+            UPDATE "Trade"
+            SET "feeBreakdown" = COALESCE("feeBreakdown", '{}'::jsonb)
+              || ${incomingBreakdown}::jsonb
+            WHERE id IN (${idList})
+              AND "userId" = ${userId}
+          `
       count += Number(merged)
     }
 

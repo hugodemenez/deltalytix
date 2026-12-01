@@ -2,7 +2,10 @@ import { Prisma } from "@/prisma/generated/prisma/client"
 import { prisma } from "@/lib/prisma"
 import { revalidateTag, updateTag } from "next/cache"
 import { TRADOVATE_TRADE_TAG } from "@/lib/tradovate/identity"
-import { updateTradovateCommissionsIfOwned } from "@/lib/tradovate/update-owned-commissions"
+import {
+  lockTradovateConnectionAccounts,
+  updateTradovateCommissionsIfOwned,
+} from "@/lib/tradovate/update-owned-commissions"
 import {
   commissionFromFeeBreakdown,
   parseTradovateFeeBreakdown,
@@ -153,6 +156,7 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
               AND service = 'tradovate'
             FOR UPDATE
           `
+          await lockTradovateConnectionAccounts(tx, userId, connectionId)
           const latest = await readFeePreference(userId, connectionId, tx)
           if (
             latest == null ||
