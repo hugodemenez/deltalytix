@@ -12,10 +12,12 @@ import { supportsDailySync } from '@/app/[locale]/dashboard/connections/daily-sy
 export async function upsertAccountsForNumbers(
   userId: string,
   accountNumbers: string[],
-  connectionId?: string | null
+  connectionId?: string | null,
+  options?: { reassignConnection?: boolean },
 ): Promise<Map<string, string>> {
   const uniqueNumbers = [...new Set(accountNumbers.filter(Boolean))]
   const accountIdByNumber = new Map<string, string>()
+  const reassignConnection = options?.reassignConnection !== false
 
   if (uniqueNumbers.length === 0) {
     return accountIdByNumber
@@ -29,10 +31,14 @@ export async function upsertAccountsForNumbers(
           userId,
         },
       },
-      // Never overwrite a connectionId already set on another connection.
-      // An in-flight sync must not undo a relink that already committed.
-      // First-time attach (connectionId still null) is applied below.
-      update: {},
+      // Keep a non-empty update so Prisma emits INSERT ... ON CONFLICT.
+      // An in-flight sync can pass reassignConnection: false to avoid
+      // undoing a relink. OAuth / explicit link keep the default and
+      // may take over an account from an expired connection.
+      update:
+        reassignConnection && connectionId
+          ? { connectionId }
+          : { number },
       create: {
         number,
         userId,
@@ -40,7 +46,7 @@ export async function upsertAccountsForNumbers(
       },
       select: { id: true, number: true, connectionId: true },
     })
-    if (connectionId && account.connectionId == null) {
+    if (!reassignConnection && connectionId && account.connectionId == null) {
       // Only attach if the row is still unowned. A relink that commits
       // between the upsert read and this write must not be overwritten.
       await prisma.account.updateMany({

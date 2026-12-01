@@ -615,6 +615,8 @@ export async function saveTradesCore(
   options: {
     userId: string
     connectionId?: string | null
+    /** When false, do not move an account already attached to another connection. */
+    reassignAccountConnection?: boolean
     /**
      * When true, update commission on existing Tradovate fill-pair rows
      * that this save already resolved (sync / fee-settings resync). Off
@@ -694,6 +696,7 @@ export async function saveTradesCore(
       userId,
       accountNumbers,
       options.connectionId,
+      { reassignConnection: options.reassignAccountConnection },
     )
 
     const preparedTrades = data.map((trade, index) => {

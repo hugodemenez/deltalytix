@@ -44,6 +44,7 @@ export async function saveTradesAction(
   data: Trade[],
   options?: TrustedActor & {
     connectionId?: string | null
+    reassignAccountConnection?: boolean
     backfillCommissions?: boolean
     backfillCommissionKeys?: ReadonlySet<string>
     isBackfillStillValid?: (client?: TradovateFeeDbClient) => Promise<boolean>
@@ -68,6 +69,7 @@ export async function saveTradesAction(
   return saveTradesCore(data, {
     userId,
     connectionId: options?.connectionId,
+    reassignAccountConnection: options?.reassignAccountConnection,
     backfillCommissions: allowBackfill ? options?.backfillCommissions : undefined,
     backfillCommissionKeys: allowBackfill ? options?.backfillCommissionKeys : undefined,
     isBackfillStillValid: allowBackfill ? options?.isBackfillStillValid : undefined,

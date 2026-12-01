@@ -2090,6 +2090,7 @@ export async function getTradovateTrades(
         resolvedUserId,
         accounts.map(tradovateAccountLabel),
         connectionForAccounts.id,
+        { reassignConnection: false },
       )
     }
 
@@ -2217,6 +2218,7 @@ export async function getTradovateTrades(
     const saveResult = await saveTradesAction(processedTrades, {
       ...serverActor(resolvedUserId),
       connectionId: connection?.id,
+      reassignAccountConnection: false,
       backfillCommissions: true,
       backfillCommissionKeys: authoritativeCommissionKeys,
       applyLatestFeePreference: async (trades, client) => {
