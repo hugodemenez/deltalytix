@@ -102,6 +102,30 @@ function mockExisting(
   })
 }
 
+function rawSql(call: unknown[] | undefined): { text: string; values: unknown[] } {
+  if (!call || call.length === 0) return { text: "", values: [] }
+  const first = call[0] as { strings?: string[]; values?: unknown[]; raw?: string[] } | string
+  const text = Array.isArray(first)
+    ? first.join("?")
+    : typeof first === "object" && first?.strings
+      ? first.strings.join("?")
+      : String(first ?? "")
+  const nested = Array.isArray(first)
+    ? call.slice(1)
+    : (typeof first === "object" && first?.values) || call.slice(1)
+  const values: unknown[] = []
+  const visit = (value: unknown) => {
+    if (value && typeof value === "object" && "values" in (value as object) && "strings" in (value as object)) {
+      const sql = value as { strings: string[]; values: unknown[] }
+      values.push(...sql.values)
+      return
+    }
+    values.push(value)
+  }
+  for (const value of nested as unknown[]) visit(value)
+  return { text, values }
+}
+
 function lockedClient() {
   return {
     $queryRaw: vi.fn().mockResolvedValue([{ id: "conn-1" }]),
@@ -527,10 +551,34 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     })
 
     expect(result.error).toBe(false)
-    expect(executeRaw).toHaveBeenCalled()
-    expect(updateMany).toHaveBeenCalledTimes(1)
-    const update = updateMany.mock.calls[0][0] as { data: Record<string, unknown> }
-    expect(update.data).toEqual({ commission: 1.9 })
+    expect(updateMany).not.toHaveBeenCalled()
+    const commissionWrite = executeRaw.mock.calls
+      .map((call) => rawSql(call as unknown[]))
+      .find((sql) => sql.text.includes("IS DISTINCT FROM"))
+    expect(commissionWrite).toBeTruthy()
+    expect(commissionWrite?.values).toContain(1.9)
+    expect(commissionWrite?.text).toContain("EXISTS")
+    expect(commissionWrite?.text).toContain("Account")
+  })
+
+  it("does not fall back to a stale planned commission when the latest selection is uncovered", async () => {
+    mockExisting(9, { commission: 2 })
+    const incoming = mickaTrade(2)
+    incoming.feeBreakdown = { commission: 2 }
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      readLatestIncludedFeeTypes: async () => ALL_INCLUDED_FEE_TYPES,
+    })
+
+    expect(result.error).toBe(false)
+    expect(updateMany).not.toHaveBeenCalled()
+    const commissionWrite = executeRaw.mock.calls
+      .map((call) => rawSql(call as unknown[]))
+      .find((sql) => sql.text.includes("IS DISTINCT FROM"))
+    expect(commissionWrite).toBeUndefined()
   })
 
   it("re-applies the latest fee preference under the connection lock before insert", async () => {

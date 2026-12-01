@@ -5,6 +5,7 @@ const findManyAccounts = vi.fn()
 const findManyTrades = vi.fn()
 const updateMany = vi.fn()
 const queryRaw = vi.fn()
+const executeRaw = vi.fn()
 const transaction = vi.fn()
 
 vi.mock("@/lib/prisma", () => ({
@@ -16,6 +17,7 @@ vi.mock("@/lib/prisma", () => ({
       updateMany: (...args: unknown[]) => updateMany(...args),
     },
     $queryRaw: (...args: unknown[]) => queryRaw(...args),
+    $executeRaw: (...args: unknown[]) => executeRaw(...args),
     $transaction: (...args: unknown[]) => transaction(...args),
   },
 }))
@@ -29,6 +31,31 @@ import {
   recomputeTradovateCommissionsFromBreakdown,
   tradovateRecomputeTradeScope,
 } from "./recompute-commissions"
+import { updateTradovateCommissionsIfOwned } from "./update-owned-commissions"
+
+function rawSql(call: unknown[] | undefined): { text: string; values: unknown[] } {
+  if (!call || call.length === 0) return { text: "", values: [] }
+  const first = call[0] as { strings?: string[]; values?: unknown[]; raw?: string[] } | string
+  const text = Array.isArray(first)
+    ? first.join("?")
+    : typeof first === "object" && first?.strings
+      ? first.strings.join("?")
+      : String(first ?? "")
+  const nested = Array.isArray(first)
+    ? call.slice(1)
+    : (typeof first === "object" && first?.values) || call.slice(1)
+  const values: unknown[] = []
+  const visit = (value: unknown) => {
+    if (value && typeof value === "object" && "values" in (value as object) && "strings" in (value as object)) {
+      const sql = value as { strings: string[]; values: unknown[] }
+      values.push(...sql.values)
+      return
+    }
+    values.push(value)
+  }
+  for (const value of nested as unknown[]) visit(value)
+  return { text, values }
+}
 
 const USER = "user-1"
 const CONNECTION = "conn-1"
@@ -55,10 +82,12 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
     ])
     findManyTrades.mockReset()
     updateMany.mockReset().mockResolvedValue({ count: 1 })
+    executeRaw.mockReset().mockResolvedValue(1)
     queryRaw.mockReset().mockResolvedValue([{ id: CONNECTION }])
     transaction.mockReset().mockImplementation(async (fn: (tx: unknown) => unknown) => {
       return fn({
         $queryRaw: queryRaw,
+        $executeRaw: executeRaw,
         connection: { findFirst: findFirstConnection },
         account: { findMany: findManyAccounts },
         trade: { updateMany, findMany: findManyTrades },
@@ -81,21 +110,15 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
       alreadyCorrect: 0,
       keptCurrentFees: 0,
     })
-    expect(updateMany).toHaveBeenCalledTimes(1)
-    const update = updateMany.mock.calls[0][0]
-    expect(update.where.AND[0]).toEqual(
-      tradovateRecomputeTradeScope({
-        userId: USER,
-        accountIds: [ACCOUNT_ID],
-        accountNumbers: [ACCOUNT_NUMBER],
-      }),
-    )
-    expect(update.where.AND[1]).toEqual({
-      id: { in: ["t1"] },
-      commission: { not: 1.9 },
-    })
-    expect(update.data).toEqual({ commission: 1.9 })
-    expect(update.data).not.toHaveProperty("pnl")
+    expect(updateMany).not.toHaveBeenCalled()
+    expect(executeRaw).toHaveBeenCalledTimes(1)
+    const update = rawSql(executeRaw.mock.calls[0])
+    expect(update.values).toContain(1.9)
+    expect(update.values).toContain("t1")
+    expect(update.values).toContain(USER)
+    expect(update.values).toContain(CONNECTION)
+    expect(update.text).toContain("Account")
+    expect(update.text).not.toContain("pnl")
     expect(updateTag).toHaveBeenCalledWith(`trades-${USER}`)
   })
 
@@ -113,7 +136,7 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
     })
 
     expect(result.updated).toBe(1)
-    expect(updateMany.mock.calls[0][0].data).toEqual({ commission: 0.78 })
+    expect(rawSql(executeRaw.mock.calls[0]).values).toContain(0.78)
   })
 
   it("keeps current commission on mixed rows without a usable breakdown", async () => {
@@ -137,9 +160,9 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
       alreadyCorrect: 0,
       keptCurrentFees: 2,
     })
-    expect(updateMany.mock.calls[0][0].where.AND[1].id.in).toEqual([
-      "with-breakdown",
-    ])
+    expect(rawSql(executeRaw.mock.calls[0]).values).toContain("with-breakdown")
+    expect(rawSql(executeRaw.mock.calls[0]).values).not.toContain("legacy")
+    expect(rawSql(executeRaw.mock.calls[0]).values).not.toContain("partial")
   })
 
   it("is idempotent when commissions already match the selection", async () => {
@@ -159,6 +182,7 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
     expect(first).toEqual({ updated: 0, alreadyCorrect: 1, keptCurrentFees: 0 })
     expect(second).toEqual({ updated: 0, alreadyCorrect: 1, keptCurrentFees: 0 })
     expect(updateMany).not.toHaveBeenCalled()
+    expect(executeRaw).not.toHaveBeenCalled()
     expect(updateTag).not.toHaveBeenCalled()
   })
 
@@ -232,6 +256,7 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
     })
     expect(findManyTrades).not.toHaveBeenCalled()
     expect(updateMany).not.toHaveBeenCalled()
+    expect(executeRaw).not.toHaveBeenCalled()
   })
 
   it("stops writing if the fee preference changes mid-update", async () => {
@@ -250,10 +275,6 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
         },
       },
     ])
-    updateMany.mockImplementation(async (args: { where: { AND: Array<{ id?: { in: string[] } }> } }) => {
-      const ids = args.where.AND[1]?.id?.in ?? []
-      return { count: ids.length }
-    })
     findFirstConnection
       .mockResolvedValueOnce({ includedFeeTypes: ALL_INCLUDED_FEE_TYPES })
       .mockResolvedValueOnce({ includedFeeTypes: ALL_INCLUDED_FEE_TYPES })
@@ -264,7 +285,8 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
       connectionId: CONNECTION,
     })
 
-    expect(updateMany).toHaveBeenCalledTimes(1)
+    expect(updateMany).not.toHaveBeenCalled()
+    expect(executeRaw).toHaveBeenCalledTimes(1)
     expect(result.updated).toBe(1)
     expect(updateTag).toHaveBeenCalledWith(`trades-${USER}`)
   })
@@ -279,13 +301,24 @@ describe("recomputeTradovateCommissionsFromBreakdown", () => {
       connectionId: CONNECTION,
     })
 
-    const update = updateMany.mock.calls[0][0]
-    expect(update.where.AND[2]).toEqual({
-      OR: [
-        { accountId: null, accountNumber: { in: [ACCOUNT_NUMBER] } },
-        { account: { is: { connectionId: CONNECTION, userId: USER } } },
-      ],
-    })
+    const update = rawSql(executeRaw.mock.calls[0])
+    expect(update.text).toContain("EXISTS")
+    expect(update.text).toContain("Account")
+    expect(update.text).toContain('"accountId" IS NULL')
+    expect(update.values).toContain(CONNECTION)
+    expect(update.values).toContain("t1")
+  })
+})
+
+describe("updateTradovateCommissionsIfOwned", () => {
+  it("does not write when no trade ids are provided", async () => {
+    const exec = vi.fn()
+    const count = await updateTradovateCommissionsIfOwned(
+      { $executeRaw: exec },
+      { userId: USER, connectionId: CONNECTION, ids: [], commission: 1.9 },
+    )
+    expect(count).toBe(0)
+    expect(exec).not.toHaveBeenCalled()
   })
 })
 

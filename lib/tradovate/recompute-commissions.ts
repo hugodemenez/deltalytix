@@ -2,6 +2,7 @@ import { Prisma } from "@/prisma/generated/prisma/client"
 import { prisma } from "@/lib/prisma"
 import { revalidateTag, updateTag } from "next/cache"
 import { TRADOVATE_TRADE_TAG } from "@/lib/tradovate/identity"
+import { updateTradovateCommissionsIfOwned } from "@/lib/tradovate/update-owned-commissions"
 import {
   commissionFromFeeBreakdown,
   parseTradovateFeeBreakdown,
@@ -182,34 +183,16 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
             })
             .map((row) => row.id)
           if (stillNeeded.length === 0) return 0
-          // The account ownership check is evaluated atomically in this
-          // UPDATE so a relink after the live-account read cannot let the
-          // previous connection overwrite the new owner's commission.
-          const result = await tx.trade.updateMany({
-            where: {
-              AND: [
-                liveScope,
-                { id: { in: stillNeeded }, commission: { not: commission } },
-                {
-                  OR: [
-                    {
-                      accountId: null,
-                      accountNumber: {
-                        in: liveAccounts.map((account) => account.number),
-                      },
-                    },
-                    {
-                      account: {
-                        is: { connectionId, userId },
-                      },
-                    },
-                  ],
-                },
-              ],
-            },
-            data: { commission },
+          // Ownership is checked against live Account rows in this UPDATE
+          // so a relink after the live-account read cannot let the previous
+          // connection overwrite the new owner's commission, including
+          // trades whose accountId is still null.
+          return updateTradovateCommissionsIfOwned(tx, {
+            userId,
+            connectionId,
+            ids: stillNeeded,
+            commission,
           })
-          return result.count
         })
         if (wrote == null) {
           if (updated > 0) await invalidateTradeCaches(userId)

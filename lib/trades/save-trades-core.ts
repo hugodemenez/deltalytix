@@ -24,6 +24,7 @@ import {
   TRADOVATE_TRADE_TAG,
 } from "@/lib/tradovate/identity"
 import { isDuplicateTradesOnlySave } from "@/lib/trades/save-trades-outcome"
+import { updateTradovateCommissionsIfOwned } from "@/lib/tradovate/update-owned-commissions"
 import { normalizeTradeDates } from "@/lib/trades/normalize-trade-date"
 import {
   createManyTradesInChunks,
@@ -347,20 +348,48 @@ async function backfillTradovateCommissions(
       })
       const idsByCommission = new Map<number, string[]>()
       for (const row of rows) {
+        const resolved = resolveFromMerged(
+          row.feeBreakdown,
+          group.feeBreakdown,
+          latest,
+        )
+        // When the latest preference is known and the merged breakdown
+        // does not cover it, keep the stored commission. Falling back to
+        // a total planned before the lock would overwrite a preserved
+        // value (e.g. after a fee-settings recompute kept $9) with an
+        // older incomplete selection.
         const next =
-          resolveFromMerged(row.feeBreakdown, group.feeBreakdown, latest) ??
-          (group.commissionChanged ? group.commission : null)
+          resolved != null
+            ? resolved
+            : latest != null
+              ? null
+              : group.commissionChanged
+                ? group.commission
+                : null
         if (next == null || next === row.commission) continue
         const ids = idsByCommission.get(next)
         if (ids) ids.push(row.id)
         else idsByCommission.set(next, [row.id])
       }
       for (const [commission, ids] of idsByCommission) {
-        const result = await client.trade.updateMany({
-          where: { id: { in: ids }, userId, commission: { not: commission } },
-          data: { commission },
-        })
-        count += result.count
+        if (connectionId) {
+          count += await updateTradovateCommissionsIfOwned(client, {
+            userId,
+            connectionId,
+            ids,
+            commission,
+          })
+        } else {
+          const result = await client.trade.updateMany({
+            where: {
+              id: { in: ids },
+              userId,
+              commission: { not: commission },
+            },
+            data: { commission },
+          })
+          count += result.count
+        }
       }
     }
     return count
