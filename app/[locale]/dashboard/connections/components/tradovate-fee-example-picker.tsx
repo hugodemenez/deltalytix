@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { useCurrentLocale, useI18n } from '@/locales/client'
 import { cn } from '@/lib/utils'
 import {
@@ -85,6 +85,10 @@ export function TradovateFeeExamplePicker({
   const t = useI18n()
   const choseRef = useRef(false)
 
+  useEffect(() => {
+    if (open) choseRef.current = false
+  }, [open])
+
   return (
     <AlertDialog
       open={open}
@@ -136,7 +140,15 @@ export function TradovateFeeExamplePicker({
           <button
             type="button"
             className={cn(skipButtonClassName, 'w-full')}
-            onClick={() => onOpenChange(false)}
+            data-testid="tradovate-fee-example-skip"
+            onClick={() => {
+              // Same path as choosing "commission only": persist the default
+              // and let the parent start the resync. Calling onOpenChange
+              // alone would close the dialog without onChoose/onDismiss.
+              choseRef.current = true
+              onOpenChange(false)
+              void onChoose('commission-only')
+            }}
           >
             {t('tradovateSync.multiAccount.feeExample.skip')}
           </button>

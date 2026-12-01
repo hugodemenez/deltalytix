@@ -271,6 +271,7 @@ async function syncStoredConnection(
       ...serverActor(userId),
       includedFeeTypes: includedFeeTypes ?? undefined,
       environment,
+      connectionId: connection.id,
       connectionExternalId: connection.externalId,
     })
     if (result.error) {

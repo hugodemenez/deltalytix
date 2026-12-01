@@ -57,26 +57,102 @@ export type TradovateFillFeeAmounts = Partial<
   Record<TradovateFeeTypeKey, number | null>
 >
 
+/**
+ * Treat null/{} as "preference never set" and fall back to commission-only
+ * (or the provided fallback). An explicit all-false object is left alone.
+ */
+export function resolveTradovateIncludedFeeTypes(
+  value: unknown,
+  fallback: TradovateIncludedFeeTypes | boolean = DEFAULT_INCLUDED_FEE_TYPES,
+): TradovateIncludedFeeTypes | boolean {
+  if (value === true) return true
+  if (!isTradovateFeePreferenceUnset(value)) {
+    return value as TradovateIncludedFeeTypes
+  }
+  if (fallback === true) return true
+  if (fallback === false || isTradovateFeePreferenceUnset(fallback)) {
+    return { ...DEFAULT_INCLUDED_FEE_TYPES }
+  }
+  return fallback
+}
+
+export function tradovateFeePreferencesEqual(
+  a: TradovateIncludedFeeTypes | boolean,
+  b: TradovateIncludedFeeTypes | boolean,
+): boolean {
+  const left = resolveTradovateIncludedFeeTypes(a)
+  const right = resolveTradovateIncludedFeeTypes(b)
+  const asRecord = (
+    value: TradovateIncludedFeeTypes | boolean,
+  ): TradovateIncludedFeeTypes =>
+    value === true ? ALL_INCLUDED_FEE_TYPES : value === false ? DEFAULT_INCLUDED_FEE_TYPES : value
+  const leftObj = asRecord(left)
+  const rightObj = asRecord(right)
+  return TRADOVATE_FEE_TYPE_KEYS.every(
+    (key) => Boolean(leftObj[key]) === Boolean(rightObj[key]),
+  )
+}
+
 /** Sum fill-fee lines that the user asked to include in trade commission. */
 export function getTotalFeeFromFillFee(
   fee: TradovateFillFeeAmounts,
   includedFeeTypes: TradovateIncludedFeeTypes | boolean
 ): number {
-  if (includedFeeTypes === true) {
+  const resolved = resolveTradovateIncludedFeeTypes(includedFeeTypes)
+  if (resolved === true) {
     return TRADOVATE_FEE_TYPE_KEYS.reduce(
       (total, key) => total + Number(fee[key] ?? 0),
       0
     )
   }
   const types =
-    typeof includedFeeTypes === 'object' && includedFeeTypes
-      ? includedFeeTypes
-      : { commission: true }
+    typeof resolved === 'object' && resolved
+      ? resolved
+      : DEFAULT_INCLUDED_FEE_TYPES
   let total = 0
   for (const key of TRADOVATE_FEE_TYPE_KEYS) {
     if (types[key]) total += Number(fee[key] ?? 0)
   }
   return total
+}
+
+/**
+ * True when every fee line the user enabled is present on this broker fee
+ * record (explicit 0 counts). A missing selected field is not authoritative
+ * and must not be used to backfill a stored commission.
+ */
+export function fillFeeCoversIncludedTypes(
+  fee: TradovateFillFeeAmounts,
+  includedFeeTypes: TradovateIncludedFeeTypes | boolean,
+): boolean {
+  const resolved = resolveTradovateIncludedFeeTypes(includedFeeTypes)
+  const types =
+    resolved === true
+      ? ALL_INCLUDED_FEE_TYPES
+      : resolved === false
+        ? DEFAULT_INCLUDED_FEE_TYPES
+        : resolved
+  return TRADOVATE_FEE_TYPE_KEYS.every((key) => {
+    if (!types[key]) return true
+    const value = fee[key]
+    return value != null && Number.isFinite(Number(value))
+  })
+}
+
+/** Expand a stored preference to a full checkbox map (omitted keys stay off). */
+export function includedFeeTypesForDialog(
+  value: unknown,
+): Record<TradovateFeeTypeKey, boolean> {
+  const resolved = resolveTradovateIncludedFeeTypes(value)
+  if (resolved === true) return { ...ALL_INCLUDED_FEE_TYPES }
+  const record = { ...DEFAULT_INCLUDED_FEE_TYPES }
+  for (const key of TRADOVATE_FEE_TYPE_KEYS) record[key] = false
+  if (typeof resolved === 'object' && resolved) {
+    for (const key of TRADOVATE_FEE_TYPE_KEYS) {
+      record[key] = Boolean(resolved[key])
+    }
+  }
+  return record
 }
 
 export function includedFeeTypesForExampleChoice(
