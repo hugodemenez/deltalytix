@@ -1910,20 +1910,17 @@ async function readFeePreferenceForConnectionId(
   return resolveTradovateIncludedFeeTypes(stored.includedFeeTypes)
 }
 
-async function updateLastSyncedAt(userId: string, connectionExternalId: string) {
-    // Update last synced at
-    const updateResult = await prisma.connection.updateMany({
+async function updateLastSyncedAtById(userId: string, connectionId: string) {
+    return prisma.connection.updateMany({
       where: {
-        userId: userId,
+        id: connectionId,
+        userId,
         service: 'tradovate',
-        externalId: connectionExternalId,
       },
       data: {
-        lastSyncedAt: new Date()
-      }
+        lastSyncedAt: new Date(),
+      },
     })
-
-    return updateResult
 }
 
   
@@ -1963,8 +1960,12 @@ export async function getTradovateTrades(
     const resolvedUserId = userId
     const connectionExternalId = options?.connectionExternalId ?? null
 
+    // Capture the connection primary key now, before the (slow) broker
+    // fetches, so a later delete/reconnect under the same external ID cannot
+    // be mistaken for the row that supplied this token.
+    let originConnectionId: string | null = null
     let apiHosts = parseTradovateApiHosts(options?.apiHosts)
-    if (!apiHosts && connectionExternalId) {
+    if (connectionExternalId) {
       const stored = await prisma.connection.findUnique({
         where: {
           userId_service_externalId: {
@@ -1973,9 +1974,10 @@ export async function getTradovateTrades(
             externalId: connectionExternalId,
           },
         },
-        select: { apiHosts: true },
+        select: { id: true, apiHosts: true },
       })
-      apiHosts = parseTradovateApiHosts(stored?.apiHosts)
+      originConnectionId = stored?.id ?? null
+      if (!apiHosts) apiHosts = parseTradovateApiHosts(stored?.apiHosts)
     }
     const hostContext = { environment, apiHosts }
 
@@ -1987,8 +1989,8 @@ export async function getTradovateTrades(
     // Means there are no trades to import — still attach trading accounts to the Connection
     if (fillPairs.length === 0) {
       logger.info('No fill pairs returned from Tradovate')
-      if (connectionExternalId) {
-        await updateLastSyncedAt(resolvedUserId, connectionExternalId)
+      if (originConnectionId) {
+        await updateLastSyncedAtById(resolvedUserId, originConnectionId)
       }
       await linkTradovateAccountsToConnection({
         userId: resolvedUserId,
@@ -2011,14 +2013,12 @@ export async function getTradovateTrades(
     accounts.forEach(account => accountsById.set(account.id, account))
     logger.info(`Fetched ${accounts.length} accounts for resolution`)
 
-    const connectionForAccounts = connectionExternalId
-      ? await prisma.connection.findUnique({
+    const connectionForAccounts = originConnectionId
+      ? await prisma.connection.findFirst({
           where: {
-            userId_service_externalId: {
-              userId: resolvedUserId,
-              service: 'tradovate',
-              externalId: connectionExternalId,
-            },
+            id: originConnectionId,
+            userId: resolvedUserId,
+            service: 'tradovate',
           },
           select: { id: true },
         })
@@ -2139,8 +2139,8 @@ export async function getTradovateTrades(
 
     if (processedTrades.length === 0) {
       logger.info('No trades could be created from fill pairs')
-      if (connectionExternalId) {
-        await updateLastSyncedAt(resolvedUserId, connectionExternalId)
+      if (originConnectionId) {
+        await updateLastSyncedAtById(resolvedUserId, originConnectionId)
       }
       return { processedTrades: [], savedCount: 0 }
     }
@@ -2156,10 +2156,13 @@ export async function getTradovateTrades(
       backfillCommissions: true,
       backfillCommissionKeys: authoritativeCommissionKeys,
       isBackfillStillValid: async () => {
-        if (!connection?.id) return true
+        // If this sync was tied to a connection, only rewrite history while
+        // that same row still exists. A missing origin id means the row was
+        // already gone at start — do not backfill.
+        if (!originConnectionId) return !connectionExternalId
         const latest = await readFeePreferenceForConnectionId(
           resolvedUserId,
-          connection.id,
+          originConnectionId,
         )
         return latest != null && tradovateFeePreferencesEqual(latest, appliedFeeTypes)
       },
@@ -2177,8 +2180,8 @@ export async function getTradovateTrades(
     // Advance lastSyncedAt only after a successful save (including an
     // idempotent no-op / commission-only backfill). A failed write must
     // not mark the connection as up to date.
-    if (connectionExternalId) {
-      await updateLastSyncedAt(resolvedUserId, connectionExternalId)
+    if (originConnectionId) {
+      await updateLastSyncedAtById(resolvedUserId, originConnectionId)
     }
 
     if (saveResult.error === "DUPLICATE_TRADES") {
