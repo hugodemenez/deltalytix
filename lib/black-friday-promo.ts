@@ -146,7 +146,7 @@ const LIFETIME_WINDOW_MS = inclusiveWindowMs(
   LIFETIME_WINDOW.start,
   LIFETIME_WINDOW.end,
 );
-const PLANS_WINDOW_MS = inclusiveWindowMs(PLANS_WINDOW.start, PLANS_WINDOW.end);
+export const PLANS_WINDOW_MS = inclusiveWindowMs(PLANS_WINDOW.start, PLANS_WINDOW.end);
 
 export function blackFridayPromoEnvKey(
   period: BlackFridayPromoPeriod,
@@ -250,6 +250,18 @@ export function formatBlackFridayUntil(endsAt: Date, locale: string): string {
     month: "short",
     timeZone,
   }).format(endsAt);
+}
+
+/** Paris calendar date for the copy strip. French is `14 déc.`; English is `Dec 14`. */
+export function formatBlackFridayStripUntil(endsAt: Date, locale: string): string {
+  if (locale === "fr") {
+    return new Intl.DateTimeFormat("fr-FR", {
+      day: "numeric",
+      month: "short",
+      timeZone: BLACK_FRIDAY_PROMO_TIMEZONE,
+    }).format(endsAt);
+  }
+  return formatBlackFridayUntil(endsAt, locale);
 }
 
 function normalize(value: string | null | undefined): string {

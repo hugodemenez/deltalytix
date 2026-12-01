@@ -12,7 +12,7 @@ export default {
         blackFriday: {
             badge: 'Black Friday',
             bannerLifetime: 'Black Friday: Lifetime at {sale} instead of {list} until {date}',
-            bannerPlans: 'Black Friday: monthly at {monthly}, quarterly at {quarterly}, and yearly at {yearly} until {date}',
+            bannerPlans: 'Black Friday: {monthly}/mo · {quarterly}/3 mo · {yearly}/yr until {date}, same price on every renewal.',
             regularPrice: 'Regular price {price}',
             offerPrice: 'Black Friday price {price}',
         },
