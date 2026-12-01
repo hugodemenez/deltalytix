@@ -217,7 +217,8 @@ interface Fill {
 import {
   DEFAULT_INCLUDED_FEE_TYPES,
   getTotalFeeFromFillFee,
-  isTradovateFeePreferenceUnset,
+  resolveTradovateIncludedFeeTypes,
+  tradovateFeePreferencesEqual,
   type TradovateIncludedFeeTypes,
 } from './fee-types'
 
@@ -1686,7 +1687,7 @@ export async function updateTradovateIncludedFeeTypes(
           externalId: accountId
         }
       },
-      data: { includedFeeTypes }
+      data: { includedFeeTypes: resolveTradovateIncludedFeeTypes(includedFeeTypes) }
     })
     await invalidateConnectionsPageCache(user.id)
 
@@ -1886,10 +1887,7 @@ async function readLatestIncludedFeeTypes(
     },
     select: { includedFeeTypes: true },
   })
-  if (isTradovateFeePreferenceUnset(stored?.includedFeeTypes)) {
-    return fallback
-  }
-  return stored!.includedFeeTypes as TradovateIncludedFeeTypes
+  return resolveTradovateIncludedFeeTypes(stored?.includedFeeTypes, fallback)
 }
 
 async function updateLastSyncedAt(userId: string, connectionExternalId: string) {
@@ -1925,7 +1923,9 @@ export async function getTradovateTrades(
     const environment = normalizeEnvironment(options?.environment)
     logger.info(`Fetching Tradovate fill pairs for improved trade building (${environment})`)
     let includedFeeTypes: TradovateIncludedFeeTypes | boolean =
-      options?.includedFeeTypes ?? (options?.includeAllFees ? true : DEFAULT_INCLUDED_FEE_TYPES)
+      resolveTradovateIncludedFeeTypes(
+        options?.includedFeeTypes ?? (options?.includeAllFees ? true : DEFAULT_INCLUDED_FEE_TYPES),
+      )
 
     // Resolve userId either from caller (e.g. cron) or current session
     let userId = trustedUserId(options)
@@ -2128,11 +2128,21 @@ export async function getTradovateTrades(
 
     // Save trades to database
     logger.info(`Attempting to save ${processedTrades.length} fill pair trades to database`)
+    const appliedFeeTypes = includedFeeTypes
     const saveResult = await saveTradesAction(processedTrades, {
       ...serverActor(resolvedUserId),
       connectionId: connection?.id,
       backfillCommissions: true,
       backfillCommissionKeys: authoritativeCommissionKeys,
+      isBackfillStillValid: async () =>
+        tradovateFeePreferencesEqual(
+          await readLatestIncludedFeeTypes(
+            resolvedUserId,
+            connectionExternalId,
+            appliedFeeTypes,
+          ),
+          appliedFeeTypes,
+        ),
     })
 
     if (saveResult.error && saveResult.error !== "DUPLICATE_TRADES") {

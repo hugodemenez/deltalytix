@@ -278,4 +278,16 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     expect(result.numberOfTradesAdded).toBe(0)
     expect(updateTag).toHaveBeenCalledWith("trades-u1")
   })
+
+  it("skips commission writes when the fee preference changed mid-save", async () => {
+    mockExisting(0.78)
+    const result = await saveTradesCore([mickaTrade(1.9)], {
+      userId: "u1",
+      backfillCommissions: true,
+      isBackfillStillValid: async () => false,
+    })
+
+    expect(updateMany).not.toHaveBeenCalled()
+    expect(result.error).toBe("DUPLICATE_TRADES")
+  })
 })

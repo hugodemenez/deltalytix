@@ -57,21 +57,58 @@ export type TradovateFillFeeAmounts = Partial<
   Record<TradovateFeeTypeKey, number | null>
 >
 
+/**
+ * Treat null/{} as "preference never set" and fall back to commission-only
+ * (or the provided fallback). An explicit all-false object is left alone.
+ */
+export function resolveTradovateIncludedFeeTypes(
+  value: unknown,
+  fallback: TradovateIncludedFeeTypes | boolean = DEFAULT_INCLUDED_FEE_TYPES,
+): TradovateIncludedFeeTypes | boolean {
+  if (value === true) return true
+  if (!isTradovateFeePreferenceUnset(value)) {
+    return value as TradovateIncludedFeeTypes
+  }
+  if (fallback === true) return true
+  if (fallback === false || isTradovateFeePreferenceUnset(fallback)) {
+    return { ...DEFAULT_INCLUDED_FEE_TYPES }
+  }
+  return fallback
+}
+
+export function tradovateFeePreferencesEqual(
+  a: TradovateIncludedFeeTypes | boolean,
+  b: TradovateIncludedFeeTypes | boolean,
+): boolean {
+  const left = resolveTradovateIncludedFeeTypes(a)
+  const right = resolveTradovateIncludedFeeTypes(b)
+  const asRecord = (
+    value: TradovateIncludedFeeTypes | boolean,
+  ): TradovateIncludedFeeTypes =>
+    value === true ? ALL_INCLUDED_FEE_TYPES : value === false ? DEFAULT_INCLUDED_FEE_TYPES : value
+  const leftObj = asRecord(left)
+  const rightObj = asRecord(right)
+  return TRADOVATE_FEE_TYPE_KEYS.every(
+    (key) => Boolean(leftObj[key]) === Boolean(rightObj[key]),
+  )
+}
+
 /** Sum fill-fee lines that the user asked to include in trade commission. */
 export function getTotalFeeFromFillFee(
   fee: TradovateFillFeeAmounts,
   includedFeeTypes: TradovateIncludedFeeTypes | boolean
 ): number {
-  if (includedFeeTypes === true) {
+  const resolved = resolveTradovateIncludedFeeTypes(includedFeeTypes)
+  if (resolved === true) {
     return TRADOVATE_FEE_TYPE_KEYS.reduce(
       (total, key) => total + Number(fee[key] ?? 0),
       0
     )
   }
   const types =
-    typeof includedFeeTypes === 'object' && includedFeeTypes
-      ? includedFeeTypes
-      : { commission: true }
+    typeof resolved === 'object' && resolved
+      ? resolved
+      : DEFAULT_INCLUDED_FEE_TYPES
   let total = 0
   for (const key of TRADOVATE_FEE_TYPE_KEYS) {
     if (types[key]) total += Number(fee[key] ?? 0)

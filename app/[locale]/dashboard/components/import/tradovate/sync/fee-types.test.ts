@@ -8,6 +8,8 @@ import {
   getTotalFeeFromFillFee,
   includedFeeTypesForExampleChoice,
   isTradovateFeePreferenceUnset,
+  resolveTradovateIncludedFeeTypes,
+  tradovateFeePreferencesEqual,
   shouldPromptTradovateFeeExample,
   shouldShowTradovateFeeSettings,
   tradovateConnectionRowControls,
@@ -106,3 +108,29 @@ describe('tradovate connection fee settings control', () => {
     expect(shouldPromptTradovateFeeExample('dxfeed', null)).toBe(false)
   })
 })
+
+describe('resolveTradovateIncludedFeeTypes', () => {
+  it('normalizes an unset {} preference to commission-only', () => {
+    expect(resolveTradovateIncludedFeeTypes({})).toEqual(DEFAULT_INCLUDED_FEE_TYPES)
+    expect(
+      getTotalFeeFromFillFee(TRADOVATE_FEE_EXAMPLE_FILL, {})
+    ).toBeCloseTo(2.34, 2)
+  })
+
+  it('still writes zero when every fee type is explicitly disabled', () => {
+    const allDisabled = Object.fromEntries(
+      TRADOVATE_FEE_TYPE_KEYS.map((key) => [key, false])
+    ) as typeof DEFAULT_INCLUDED_FEE_TYPES
+    expect(isTradovateFeePreferenceUnset(allDisabled)).toBe(false)
+    expect(resolveTradovateIncludedFeeTypes(allDisabled)).toEqual(allDisabled)
+    expect(getTotalFeeFromFillFee(TRADOVATE_FEE_EXAMPLE_FILL, allDisabled)).toBe(0)
+  })
+
+  it('treats boolean true as every fee line', () => {
+    expect(tradovateFeePreferencesEqual(true, ALL_INCLUDED_FEE_TYPES)).toBe(true)
+    expect(
+      getTotalFeeFromFillFee(TRADOVATE_FEE_EXAMPLE_FILL, true)
+    ).toBeCloseTo(5.7, 2)
+  })
+})
+

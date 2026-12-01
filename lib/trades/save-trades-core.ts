@@ -74,6 +74,7 @@ async function backfillExistingTradeCommissions(
   trades: Trade[],
   tag: string,
   allowedFillPairKeys?: ReadonlySet<string>,
+  isBackfillStillValid?: () => Promise<boolean>,
 ): Promise<number> {
   const tagged = trades.filter((trade) => {
     if (!trade.tags?.includes(tag) || !trade.id) return false
@@ -104,6 +105,9 @@ async function backfillExistingTradeCommissions(
   const chunkSize = 100
   let updated = 0
   try {
+    if (isBackfillStillValid && !(await isBackfillStillValid())) {
+      return 0
+    }
     for (const [commission, ids] of idsByCommission) {
       for (let offset = 0; offset < ids.length; offset += chunkSize) {
         const chunk = ids.slice(offset, offset + chunkSize)
@@ -138,12 +142,14 @@ async function backfillTradovateCommissions(
   userId: string,
   trades: Trade[],
   allowedFillPairKeys?: ReadonlySet<string>,
+  isBackfillStillValid?: () => Promise<boolean>,
 ): Promise<number> {
   return backfillExistingTradeCommissions(
     userId,
     trades,
     TRADOVATE_TRADE_TAG,
     allowedFillPairKeys,
+    isBackfillStillValid,
   )
 }
 
@@ -326,6 +332,8 @@ export async function saveTradesCore(
      */
     backfillCommissions?: boolean
     backfillCommissionKeys?: ReadonlySet<string>
+    /** Return false to skip commission writes if the preference changed mid-save. */
+    isBackfillStillValid?: () => Promise<boolean>
   },
 ): Promise<TradeSaveResult> {
   const { userId } = options
@@ -443,6 +451,7 @@ export async function saveTradesCore(
         userId,
         userAssignedTrades,
         options.backfillCommissionKeys,
+        options.isBackfillStillValid,
       )
     }
 

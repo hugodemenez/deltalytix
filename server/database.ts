@@ -44,6 +44,7 @@ export async function saveTradesAction(
     connectionId?: string | null
     backfillCommissions?: boolean
     backfillCommissionKeys?: ReadonlySet<string>
+    isBackfillStillValid?: () => Promise<boolean>
   }
 ): Promise<TradeResponse> {
   console.log('[saveTrades] Saving trades:', data.length)
@@ -59,6 +60,7 @@ export async function saveTradesAction(
     connectionId: options?.connectionId,
     backfillCommissions: allowBackfill ? options?.backfillCommissions : undefined,
     backfillCommissionKeys: allowBackfill ? options?.backfillCommissionKeys : undefined,
+    isBackfillStillValid: allowBackfill ? options?.isBackfillStillValid : undefined,
   })
 }
 
