@@ -42,6 +42,7 @@ import {
   type TradovateEnvironment,
 } from '@/app/[locale]/dashboard/components/import/tradovate/sync/actions'
 import { useTradovateSyncStore } from '@/store/tradovate-sync-store'
+import { useData } from '@/context/data-provider'
 import { useTradovateSyncContext } from '@/context/tradovate-sync-context'
 import { useDxFeedSyncContext } from '@/context/dxfeed-sync-context'
 import { useIbkrSyncContext } from '@/context/ibkr-sync-context'
@@ -1130,6 +1131,7 @@ export function ConnectionsPageClient({
   const t = useI18n()
   const locale = useCurrentLocale()
   const searchParams = useSearchParams()
+  const { refreshTradesOnly } = useData()
   const tradovateStore = useTradovateSyncStore()
   const { register, setSyncAll } = useConnectionsRefresh()
   // Seeded from cached RSC (`CachedConnectionsPage`) — warm cache skips the
@@ -1320,7 +1322,11 @@ export function ConnectionsPageClient({
         setData(next)
         writeConnectionsPageCache(next)
         setOauthPending(null)
-        await Promise.allSettled([loadTradovate(), loadDxFeed()])
+        await Promise.allSettled([
+          loadTradovate(),
+          loadDxFeed(),
+          refreshTradesOnly({ force: false }),
+        ])
       } catch (error) {
         console.error(error)
         toast.error(
@@ -1338,6 +1344,7 @@ export function ConnectionsPageClient({
   }, [
     loadDxFeed,
     loadTradovate,
+    refreshTradesOnly,
     searchParams,
     t,
     tradovateStore,
@@ -1358,6 +1365,7 @@ export function ConnectionsPageClient({
     if (result === 'success') {
       toast.success(t('connections.oauth.tradovate.success'))
       captureConnectionCreated('tradovate', { legacy_oauth_bridge: true })
+      void refreshTradesOnly({ force: false })
     } else if (result === 'error') {
       toast.error(
         registered
@@ -1369,7 +1377,7 @@ export function ConnectionsPageClient({
     }
 
     window.history.replaceState(null, '', window.location.pathname)
-  }, [searchParams, t])
+  }, [refreshTradesOnly, searchParams, t])
 
   const byService = useMemo(() => {
     const map = new Map<string, ConnectionsPageConnection[]>()

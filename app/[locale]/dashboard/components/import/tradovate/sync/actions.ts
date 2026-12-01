@@ -1284,6 +1284,43 @@ async function getTradovateAccountsFromBothEnvironments(
  * Attach Tradovate trading accounts to the Connection so they leave the
  * "standalone / imported without broker sync" bucket even when no trades save.
  */
+
+async function loadAccountConnectionIds(
+  userId: string,
+  accountNumbers: string[],
+): Promise<Map<string, string | null>> {
+  if (accountNumbers.length === 0) return new Map()
+  const rows = await prisma.account.findMany({
+    where: { userId, number: { in: accountNumbers } },
+    select: { number: true, connectionId: true },
+  })
+  return new Map(rows.map((row) => [row.number, row.connectionId]))
+}
+
+async function recomputeCommissionsIfAccountsMovedToConnection(params: {
+  userId: string
+  accountNumbers: string[]
+  connectionId: string
+  before: ReadonlyMap<string, string | null>
+}): Promise<void> {
+  const attached = await prisma.account.findMany({
+    where: {
+      userId: params.userId,
+      connectionId: params.connectionId,
+      number: { in: params.accountNumbers },
+    },
+    select: { number: true },
+  })
+  const moved = attached.some(
+    (row) => params.before.get(row.number) !== params.connectionId,
+  )
+  if (!moved) return
+  await recomputeTradovateCommissionsFromBreakdown({
+    userId: params.userId,
+    connectionId: params.connectionId,
+  })
+}
+
 async function linkTradovateAccountsToConnection(params: {
   userId: string
   accessToken: string
@@ -1330,16 +1367,17 @@ async function linkTradovateAccountsToConnection(params: {
     })
   }
 
+  const before = await loadAccountConnectionIds(userId, accountNumbers)
   await upsertAccountsForNumbers(userId, accountNumbers, connection.id, {
     reassignConnection,
   })
-  // Accounts may have just moved from a connection with a different
-  // fee selection. Recompute from stored breakdowns so historical
-  // commissions follow the destination's settings even when this
-  // sync has no current-session fills.
-  await recomputeTradovateCommissionsFromBreakdown({
+  // Only when an account actually moved or was newly attached, so a
+  // routine no-fill sync cannot overwrite a manual commission edit.
+  await recomputeCommissionsIfAccountsMovedToConnection({
     userId,
+    accountNumbers,
     connectionId: connection.id,
+    before,
   })
 }
 
@@ -2098,12 +2136,23 @@ export async function getTradovateTrades(
       }
     }
     if (connectionForAccounts && accounts.length > 0) {
+      const accountNumbers = accounts.map(tradovateAccountLabel)
+      const before = await loadAccountConnectionIds(
+        resolvedUserId,
+        accountNumbers,
+      )
       await upsertAccountsForNumbers(
         resolvedUserId,
-        accounts.map(tradovateAccountLabel),
+        accountNumbers,
         connectionForAccounts.id,
         { reassignConnection: false },
       )
+      await recomputeCommissionsIfAccountsMovedToConnection({
+        userId: resolvedUserId,
+        accountNumbers,
+        connectionId: connectionForAccounts.id,
+        before,
+      })
     }
 
     // Step 1: Collect all unique fill IDs from fill pairs
