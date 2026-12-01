@@ -620,7 +620,28 @@
   }
 
   .pt-nav-content {
-    padding-top: calc(3.5rem + env(safe-area-inset-top, 0px));
+    padding-top: calc(
+      3.5rem + env(safe-area-inset-top, 0px) + var(--promo-banner-height, 0px)
+    );
+  }
+
+  /* Hidden until the boot script confirms the Dec 1–14 Paris window. */
+  .bf-copy-strip {
+    display: none;
+  }
+
+  html[data-bf-strip="1"] .bf-copy-strip {
+    display: block;
+  }
+
+  html[data-bf-strip="1"] {
+    --promo-banner-height: 28px;
+  }
+
+  @media (max-width: 639px) {
+    html[data-bf-strip="1"] {
+      --promo-banner-height: 44px;
+    }
   }
 
   /* Full-viewport overlay that respects iOS Safari dynamic toolbars (bottom tabs, address bar) */
