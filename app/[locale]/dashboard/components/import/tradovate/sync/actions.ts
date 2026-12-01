@@ -1333,6 +1333,14 @@ async function linkTradovateAccountsToConnection(params: {
   await upsertAccountsForNumbers(userId, accountNumbers, connection.id, {
     reassignConnection,
   })
+  // Accounts may have just moved from a connection with a different
+  // fee selection. Recompute from stored breakdowns so historical
+  // commissions follow the destination's settings even when this
+  // sync has no current-session fills.
+  await recomputeTradovateCommissionsFromBreakdown({
+    userId,
+    connectionId: connection.id,
+  })
 }
 
 // Process fill pairs into trades with proper P&L calculation
