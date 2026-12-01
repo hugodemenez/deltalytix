@@ -2088,6 +2088,7 @@ export async function getTradovateTrades(
     const saveResult = await saveTradesAction(processedTrades, {
       ...serverActor(resolvedUserId),
       connectionId: connection?.id,
+      backfillCommissions: true,
     })
     
     if (saveResult.error) {

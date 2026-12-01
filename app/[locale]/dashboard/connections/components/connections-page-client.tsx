@@ -602,12 +602,14 @@ function ConnectionRow({
         if (persisted) {
           toast.success(t('tradovateSync.multiAccount.feeConfigUpdated'))
           setFeeConfigOpen(false)
+          // Re-sync so existing fill-pair commissions pick up the new selection.
+          await handleSync()
         }
       } finally {
         setSavingFees(false)
       }
     },
-    [persistTradovateFees, t]
+    [handleSync, persistTradovateFees, t]
   )
 
   const handleReconnect = useCallback(async () => {

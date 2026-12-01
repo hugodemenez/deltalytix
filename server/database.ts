@@ -40,7 +40,10 @@ export async function revalidateCache(tags: string[]) {
 
 export async function saveTradesAction(
   data: Trade[],
-  options?: TrustedActor & { connectionId?: string | null }
+  options?: TrustedActor & {
+    connectionId?: string | null
+    backfillCommissions?: boolean
+  }
 ): Promise<TradeResponse> {
   console.log('[saveTrades] Saving trades:', data.length)
   // A browser can call this server action directly. Only an in-process
@@ -49,6 +52,7 @@ export async function saveTradesAction(
   return saveTradesCore(data, {
     userId,
     connectionId: options?.connectionId,
+    backfillCommissions: options?.backfillCommissions,
   })
 }
 

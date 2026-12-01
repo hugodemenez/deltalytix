@@ -20,6 +20,7 @@ import {
   isTradovatePersistedTrade,
   resolveTradovatePersistedId,
   tradovateFillIdLookupValues,
+  TRADOVATE_TRADE_TAG,
 } from "@/lib/tradovate/identity"
 import { isDuplicateTradesOnlySave } from "@/lib/trades/save-trades-outcome"
 import { normalizeTradeDates } from "@/lib/trades/normalize-trade-date"
@@ -56,21 +57,20 @@ async function invalidateTradeCaches(userId: string): Promise<void> {
   }
 }
 
-async function backfillRithmicProtocolCommissions(
+async function backfillExistingTradeCommissions(
   userId: string,
   trades: Trade[],
+  tag: string,
 ): Promise<number> {
-  const protocolTrades = trades.filter(
-    (trade) => trade.tags?.includes(RITHMIC_PROTOCOL_TRADE_TAG) && trade.id,
-  )
-  if (protocolTrades.length === 0) return 0
+  const tagged = trades.filter((trade) => trade.tags?.includes(tag) && trade.id)
+  if (tagged.length === 0) return 0
 
   const existing = await prisma.trade.findMany({
-    where: { userId, id: { in: protocolTrades.map((trade) => trade.id) } },
+    where: { userId, id: { in: tagged.map((trade) => trade.id) } },
     select: { id: true, commission: true },
   })
   const currentById = new Map(existing.map((row) => [row.id, row.commission]))
-  const updates = protocolTrades.filter((trade) => {
+  const updates = tagged.filter((trade) => {
     const current = currentById.get(trade.id)
     return current != null && current !== trade.commission
   })
@@ -89,9 +89,27 @@ async function backfillRithmicProtocolCommissions(
     )
   }
   console.log(
-    `[saveTrades] Updated commission on ${updates.length} existing ${RITHMIC_PROTOCOL_TRADE_TAG} trade(s)`,
+    `[saveTrades] Updated commission on ${updates.length} existing ${tag} trade(s)`,
   )
   return updates.length
+}
+
+async function backfillRithmicProtocolCommissions(
+  userId: string,
+  trades: Trade[],
+): Promise<number> {
+  return backfillExistingTradeCommissions(
+    userId,
+    trades,
+    RITHMIC_PROTOCOL_TRADE_TAG,
+  )
+}
+
+async function backfillTradovateCommissions(
+  userId: string,
+  trades: Trade[],
+): Promise<number> {
+  return backfillExistingTradeCommissions(userId, trades, TRADOVATE_TRADE_TAG)
 }
 
 async function assignExistingTradovateIds(
@@ -260,7 +278,16 @@ async function assignExistingRithmicProtocolIds(
 
 export async function saveTradesCore(
   data: Trade[],
-  options: { userId: string; connectionId?: string | null },
+  options: {
+    userId: string
+    connectionId?: string | null
+    /**
+     * When true, update commission on existing Tradovate fill-pair rows
+     * that this save already resolved (sync / fee-settings resync). Off
+     * for CSV and API imports so a file without fees cannot zero them.
+     */
+    backfillCommissions?: boolean
+  },
 ): Promise<TradeSaveResult> {
   const { userId } = options
 
@@ -368,10 +395,16 @@ export async function saveTradesCore(
           }, insert)
     committed = result.count
 
-    const commissionsUpdated = await backfillRithmicProtocolCommissions(
+    let commissionsUpdated = await backfillRithmicProtocolCommissions(
       userId,
       userAssignedTrades,
     )
+    if (options.backfillCommissions) {
+      commissionsUpdated += await backfillTradovateCommissions(
+        userId,
+        userAssignedTrades,
+      )
+    }
 
     if (isDuplicateTradesOnlySave(result.count, commissionsUpdated)) {
       const tradeIds = userAssignedTrades.map((trade) => trade.id)
@@ -424,7 +457,10 @@ export async function saveTradesCore(
     }
 
     return {
-      error: result.count === 0 ? "NO_TRADES_ADDED" : false,
+      error:
+        result.count === 0 && commissionsUpdated === 0
+          ? "NO_TRADES_ADDED"
+          : false,
       numberOfTradesAdded: result.count,
       trades: result.count > 0 ? userAssignedTrades : undefined,
     }
