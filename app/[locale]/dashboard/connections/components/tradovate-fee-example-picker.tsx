@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { useCurrentLocale, useI18n } from '@/locales/client'
 import { cn } from '@/lib/utils'
 import {
@@ -84,6 +84,10 @@ export function TradovateFeeExamplePicker({
 }) {
   const t = useI18n()
   const choseRef = useRef(false)
+
+  useEffect(() => {
+    if (open) choseRef.current = false
+  }, [open])
 
   return (
     <AlertDialog

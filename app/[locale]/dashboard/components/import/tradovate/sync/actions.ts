@@ -1875,8 +1875,11 @@ async function readLatestIncludedFeeTypes(
   userId: string,
   connectionExternalId: string | null | undefined,
   fallback: TradovateIncludedFeeTypes | boolean,
-): Promise<TradovateIncludedFeeTypes | boolean> {
-  if (!connectionExternalId) return fallback
+  options?: { requireConnection?: boolean },
+): Promise<TradovateIncludedFeeTypes | boolean | null> {
+  if (!connectionExternalId) {
+    return options?.requireConnection ? null : fallback
+  }
   const stored = await prisma.connection.findUnique({
     where: {
       userId_service_externalId: {
@@ -1887,7 +1890,10 @@ async function readLatestIncludedFeeTypes(
     },
     select: { includedFeeTypes: true },
   })
-  return resolveTradovateIncludedFeeTypes(stored?.includedFeeTypes, fallback)
+  if (!stored) {
+    return options?.requireConnection ? null : fallback
+  }
+  return resolveTradovateIncludedFeeTypes(stored.includedFeeTypes, fallback)
 }
 
 async function updateLastSyncedAt(userId: string, connectionExternalId: string) {
@@ -2091,11 +2097,12 @@ export async function getTradovateTrades(
     // Re-read the preference immediately before applying fees and saving,
     // so a Connexions save that finished while contract/order fetches were
     // still in flight is not overwritten by a stale cron/click snapshot.
-    includedFeeTypes = await readLatestIncludedFeeTypes(
-      resolvedUserId,
-      connectionExternalId,
-      includedFeeTypes,
-    )
+    includedFeeTypes =
+      (await readLatestIncludedFeeTypes(
+        resolvedUserId,
+        connectionExternalId,
+        includedFeeTypes,
+      )) ?? includedFeeTypes
     for (const fee of allFees) {
       const fill = fillsById.get(fee.id)
       if (fill) {
@@ -2134,15 +2141,15 @@ export async function getTradovateTrades(
       connectionId: connection?.id,
       backfillCommissions: true,
       backfillCommissionKeys: authoritativeCommissionKeys,
-      isBackfillStillValid: async () =>
-        tradovateFeePreferencesEqual(
-          await readLatestIncludedFeeTypes(
-            resolvedUserId,
-            connectionExternalId,
-            appliedFeeTypes,
-          ),
+      isBackfillStillValid: async () => {
+        const latest = await readLatestIncludedFeeTypes(
+          resolvedUserId,
+          connectionExternalId,
           appliedFeeTypes,
-        ),
+          { requireConnection: Boolean(connectionExternalId) },
+        )
+        return latest != null && tradovateFeePreferencesEqual(latest, appliedFeeTypes)
+      },
     })
 
     if (saveResult.error && saveResult.error !== "DUPLICATE_TRADES") {

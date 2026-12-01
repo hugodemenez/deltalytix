@@ -290,4 +290,49 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     expect(updateMany).not.toHaveBeenCalled()
     expect(result.error).toBe("DUPLICATE_TRADES")
   })
+
+  it("rechecks the fee preference before each commission batch", async () => {
+    const first = mickaTrade(1.9)
+    const second = {
+      ...mickaTrade(2.5),
+      entryId: "705803900021",
+      closeId: "705803900022",
+    } as Trade
+    findMany.mockImplementation(async (args: { select?: { commission?: boolean } }) => {
+      if (args?.select?.commission) {
+        return [
+          { id: "stored-1", commission: 0.78 },
+          { id: "stored-2", commission: 0.78 },
+        ]
+      }
+      return [
+        {
+          id: "stored-1",
+          accountNumber: ACCOUNT,
+          entryId: ENTRY_ID,
+          closeId: CLOSE_ID,
+        },
+        {
+          id: "stored-2",
+          accountNumber: ACCOUNT,
+          entryId: "705803900021",
+          closeId: "705803900022",
+        },
+      ]
+    })
+    let checks = 0
+    const result = await saveTradesCore([first, second], {
+      userId: "u1",
+      backfillCommissions: true,
+      isBackfillStillValid: async () => {
+        checks += 1
+        return checks === 1
+      },
+    })
+
+    expect(checks).toBe(2)
+    expect(updateMany).toHaveBeenCalledTimes(1)
+    expect(result.error).toBe(false)
+    expect(result.numberOfTradesAdded).toBe(0)
+  })
 })

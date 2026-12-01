@@ -105,11 +105,11 @@ async function backfillExistingTradeCommissions(
   const chunkSize = 100
   let updated = 0
   try {
-    if (isBackfillStillValid && !(await isBackfillStillValid())) {
-      return 0
-    }
     for (const [commission, ids] of idsByCommission) {
       for (let offset = 0; offset < ids.length; offset += chunkSize) {
+        if (isBackfillStillValid && !(await isBackfillStillValid())) {
+          return updated
+        }
         const chunk = ids.slice(offset, offset + chunkSize)
         const result = await prisma.trade.updateMany({
           where: { id: { in: chunk }, userId },
