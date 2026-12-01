@@ -1278,10 +1278,11 @@ async function linkTradovateAccountsToConnection(params: {
   userId: string
   accessToken: string
   environment: TradovateEnvironment
+  connectionId?: string | null
   connectionExternalId?: string | null
   apiHosts?: TradovateApiHosts | null
 }): Promise<void> {
-  const { userId, accessToken, environment, connectionExternalId, apiHosts } = params
+  const { userId, accessToken, environment, connectionId, connectionExternalId, apiHosts } = params
   const { accounts, resolvedEnvironment, demoCount, liveCount } =
     await getTradovateAccountsFromBothEnvironments(accessToken, environment, apiHosts)
   if (!accounts.length) {
@@ -1289,7 +1290,12 @@ async function linkTradovateAccountsToConnection(params: {
   }
 
   const accountNumbers = accounts.map(tradovateAccountLabel)
-  const connection = connectionExternalId
+  const connection = connectionId
+    ? await prisma.connection.findFirst({
+        where: { id: connectionId, userId, service: 'tradovate' },
+        select: { id: true },
+      })
+    : connectionExternalId
     ? await prisma.connection.findUnique({
         where: {
           userId_service_externalId: {
@@ -1658,6 +1664,7 @@ export async function getTradovateToken(accountId: string = 'default') {
       expiresAt: syncData.tokenExpiresAt?.toISOString() || '',
       environment: normalizeEnvironment(syncData.environment),
       accountId: syncData.externalId,
+      connectionId: syncData.id,
       includedFeeTypes: includedFeeTypes ?? undefined,
       apiHosts: parseTradovateApiHosts(syncData.apiHosts),
     }
@@ -1930,6 +1937,7 @@ export async function getTradovateTrades(
     includeAllFees?: boolean
     includedFeeTypes?: TradovateIncludedFeeTypes
     environment?: TradovateEnvironment
+    connectionId?: string
     connectionExternalId?: string
     apiHosts?: TradovateApiHosts | null
   }
@@ -1960,12 +1968,23 @@ export async function getTradovateTrades(
     const resolvedUserId = userId
     const connectionExternalId = options?.connectionExternalId ?? null
 
-    // Capture the connection primary key now, before the (slow) broker
-    // fetches, so a later delete/reconnect under the same external ID cannot
-    // be mistaken for the row that supplied this token.
+    // Prefer the primary key from the same row that supplied the token
+    // (cron / API). Never fall back to a later externalId lookup if that
+    // row is already gone — that would attach to a replacement connection.
     let originConnectionId: string | null = null
     let apiHosts = parseTradovateApiHosts(options?.apiHosts)
-    if (connectionExternalId) {
+    if (options?.connectionId) {
+      const stored = await prisma.connection.findFirst({
+        where: {
+          id: options.connectionId,
+          userId: resolvedUserId,
+          service: 'tradovate',
+        },
+        select: { id: true, apiHosts: true },
+      })
+      originConnectionId = stored?.id ?? null
+      if (!apiHosts) apiHosts = parseTradovateApiHosts(stored?.apiHosts)
+    } else if (connectionExternalId) {
       const stored = await prisma.connection.findUnique({
         where: {
           userId_service_externalId: {
@@ -1996,7 +2015,7 @@ export async function getTradovateTrades(
         userId: resolvedUserId,
         accessToken,
         environment,
-        connectionExternalId,
+        connectionId: originConnectionId,
         apiHosts,
       })
       return { processedTrades: [], savedCount: 0, ordersCount: 0 }
