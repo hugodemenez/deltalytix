@@ -1291,8 +1291,9 @@ async function linkTradovateAccountsToConnection(params: {
   connectionId?: string | null
   connectionExternalId?: string | null
   apiHosts?: TradovateApiHosts | null
+  reassignConnection?: boolean
 }): Promise<void> {
-  const { userId, accessToken, environment, connectionId, connectionExternalId, apiHosts } = params
+  const { userId, accessToken, environment, connectionId, connectionExternalId, apiHosts, reassignConnection } = params
   const { accounts, resolvedEnvironment, demoCount, liveCount } =
     await getTradovateAccountsFromBothEnvironments(accessToken, environment, apiHosts)
   if (!accounts.length) {
@@ -1329,7 +1330,9 @@ async function linkTradovateAccountsToConnection(params: {
     })
   }
 
-  await upsertAccountsForNumbers(userId, accountNumbers, connection.id)
+  await upsertAccountsForNumbers(userId, accountNumbers, connection.id, {
+    reassignConnection,
+  })
 }
 
 // Process fill pairs into trades with proper P&L calculation
@@ -2050,6 +2053,7 @@ export async function getTradovateTrades(
         environment,
         connectionId: originConnectionId,
         apiHosts,
+        reassignConnection: false,
       })
       return { processedTrades: [], savedCount: 0, ordersCount: 0 }
     }
