@@ -1,16 +1,21 @@
 /**
  * Shared lock order for Account.number.
  *
- * JavaScript's default string comparison and PostgreSQL `ORDER BY number
- * COLLATE "C"` agree on UTF-8/ASCII byte order, which is what Tradovate and
- * other broker account numbers use. Mixing JS `.sort()` with a locale
- * collation can lock the same rows in opposite orders (e.g. "Z100" vs "a100")
- * and deadlock.
+ * Matches PostgreSQL `ORDER BY number COLLATE "C"` (UTF-8 byte order).
+ * JavaScript UTF-16 comparison disagrees for some Unicode names
+ * (e.g. "😀" vs "Ａ"), which can deadlock a multi-account import with
+ * a disconnect or relink.
  */
+const utf8 = new TextEncoder()
+
 export function compareAccountNumbersForLock(a: string, b: string): number {
-  if (a < b) return -1
-  if (a > b) return 1
-  return 0
+  const left = utf8.encode(a)
+  const right = utf8.encode(b)
+  const len = Math.min(left.length, right.length)
+  for (let i = 0; i < len; i++) {
+    if (left[i] !== right[i]) return left[i]! - right[i]!
+  }
+  return left.length - right.length
 }
 
 export function sortAccountNumbersForLock(

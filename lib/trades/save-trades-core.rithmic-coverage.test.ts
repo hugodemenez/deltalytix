@@ -17,6 +17,14 @@ vi.mock("@/lib/prisma", () => ({
     rithmicProtocolFill: {
       findMany: (...args: unknown[]) => fillFindMany(...args),
     },
+    $queryRaw: async () => [],
+    $transaction: async (fn: (tx: unknown) => unknown) =>
+      fn({
+        $queryRaw: async () => [],
+        trade: {
+          createMany: (...args: unknown[]) => createMany(...args),
+        },
+      }),
   },
 }))
 vi.mock("next/cache", () => ({ revalidateTag: vi.fn(), updateTag: vi.fn() }))

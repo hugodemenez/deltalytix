@@ -26,6 +26,7 @@ import {
 import { isDuplicateTradesOnlySave } from "@/lib/trades/save-trades-outcome"
 import {
   lockTradovateConnectionAccounts,
+  lockUserAccountsByNumbers,
   tradovateTradeOwnedByConnectionSql,
   updateTradovateCommissionsIfOwned,
 } from "@/lib/tradovate/update-owned-commissions"
@@ -356,18 +357,18 @@ async function backfillTradovateCommissions(
       latest = await readLatestIncludedFeeTypes(client)
     }
 
+    const incomingHasAmounts =
+      group.feeBreakdown != null &&
+      Object.keys(group.feeBreakdown).length > 0
     const incomingCoversLatest =
       latest != null &&
       group.feeBreakdown != null &&
       fillFeeCoversIncludedTypes(group.feeBreakdown, latest)
-    const mayWriteCommission =
-      group.applyResolvedCommission || incomingCoversLatest
     const shouldResolve =
-      mayWriteCommission &&
-      (Boolean(readLatestIncludedFeeTypes) ||
-        Boolean(resolveCommissionFromBreakdown) ||
-        group.commissionChanged ||
-        incomingCoversLatest)
+      group.applyResolvedCommission ||
+      incomingCoversLatest ||
+      group.commissionChanged ||
+      (incomingHasAmounts && Boolean(readLatestIncludedFeeTypes))
     if (!group.feeBreakdown && !shouldResolve) return 0
 
     const rows = await client.trade.findMany({
@@ -386,6 +387,19 @@ async function backfillTradovateCommissions(
         mergeIds.push(row.id)
       }
       if (!shouldResolve) continue
+      // A follow-up sync may supply only the missing lines. The incoming
+      // payload alone is not authoritative, but the merged breakdown can
+      // now cover the latest selection. An empty incoming fetch still
+      // must not overwrite a manual commission from stored lines alone.
+      const mergedCoversLatest =
+        latest != null &&
+        merged != null &&
+        fillFeeCoversIncludedTypes(merged, latest)
+      const mayWriteThisRow =
+        group.applyResolvedCommission ||
+        incomingCoversLatest ||
+        (incomingHasAmounts && mergedCoversLatest)
+      if (!mayWriteThisRow) continue
       const resolved =
         latest != null
           ? commissionFromFeeBreakdown(merged, latest)
@@ -864,9 +878,19 @@ export async function saveTradesCore(
           })
         })
       }
-      return prisma.trade.createMany({
-        data: toInsertData(trades),
-        skipDuplicates: true,
+      // Lock accounts first so a CSV or API insert cannot take the trade
+      // unique index and then wait on the account FK while a live sync
+      // holds the account and waits on the same trade id.
+      return prisma.$transaction(async (tx) => {
+        await lockUserAccountsByNumbers(
+          tx,
+          userId,
+          trades.map((trade) => trade.accountNumber ?? ""),
+        )
+        return tx.trade.createMany({
+          data: toInsertData(trades),
+          skipDuplicates: true,
+        })
       })
     }
     const result =

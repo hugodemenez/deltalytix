@@ -14,7 +14,10 @@ import {
 import { getTickDetails } from '@/server/tick-details'
 import { prisma } from '@/lib/prisma'
 import { defaultDailySyncTime } from '@/lib/daily-sync-schedule'
-import { upsertAccountsForNumbers } from '@/server/connections'
+import {
+  deleteConnectionDetachingAccounts,
+  upsertAccountsForNumbers,
+} from '@/server/connections'
 import { invalidateConnectionsPageCache } from '@/app/[locale]/dashboard/connections/data'
 
 import { formatTimestamp, formatDateToTimestamp } from '@/lib/date-utils'
@@ -1788,9 +1791,16 @@ export async function removeTradovateToken(accountId?: string) {
       whereClause.externalId = accountId
     }
 
-    await prisma.connection.deleteMany({
-      where: whereClause
+    const toDelete = await prisma.connection.findMany({
+      where: whereClause,
+      select: { id: true },
     })
+    for (const row of toDelete) {
+      await deleteConnectionDetachingAccounts({
+        userId: user.id,
+        connectionId: row.id,
+      })
+    }
 
     return { success: true }
   } catch (error) {

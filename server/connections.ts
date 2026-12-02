@@ -126,6 +126,38 @@ export async function upsertAccountsForNumbers(
   return accountIdByNumber
 }
 
+
+/**
+ * Delete a connection after detaching its accounts in C-collation
+ * number order. Do not lock the Synchronization row first: fill inserts
+ * take Account then Synchronization KEY SHARE, and a connection lock
+ * here would deadlock with them. Nulling connectionId first also avoids
+ * unordered ON DELETE SET NULL.
+ */
+export async function deleteConnectionDetachingAccounts(params: {
+  userId: string
+  connectionId: string
+}): Promise<void> {
+  const { userId, connectionId } = params
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT a.id
+      FROM "Account" AS a
+      WHERE a."connectionId" = ${connectionId}
+        AND a."userId" = ${userId}
+      ORDER BY a.number COLLATE "C"
+      FOR UPDATE
+    `
+    await tx.account.updateMany({
+      where: { connectionId, userId },
+      data: { connectionId: null },
+    })
+    await tx.connection.delete({
+      where: { id: connectionId },
+    })
+  })
+}
+
 /**
  * Ensure a Connection row exists for a broker sync service.
  */

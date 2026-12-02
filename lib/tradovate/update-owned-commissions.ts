@@ -59,6 +59,27 @@ export async function lockTradovateConnectionAccounts(
   `
 }
 
+export async function lockUserAccountsByNumbers(
+  client: Pick<OwnedWriteClient, "$queryRaw">,
+  userId: string,
+  accountNumbers: readonly string[],
+): Promise<void> {
+  const numbers = sortAccountNumbersForLock([
+    ...new Set(accountNumbers.filter((number) => number.length > 0)),
+  ])
+  if (numbers.length === 0) return
+  const numberList = Prisma.join(numbers.map((number) => Prisma.sql`${number}`))
+  await client.$queryRaw`
+    SELECT a.id
+    FROM "Account" AS a
+    WHERE a."userId" = ${userId}
+      AND a.number IN (${numberList})
+    ORDER BY a.number COLLATE "C"
+    FOR UPDATE
+  `
+}
+
+
 /**
  * Update `commission` only when the trade still belongs to this
  * connection at write time. A relink that moves the Account row (or

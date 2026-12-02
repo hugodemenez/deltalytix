@@ -227,8 +227,8 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     })
 
     expect(updateMany).not.toHaveBeenCalled()
-    expect(transaction).not.toHaveBeenCalled()
-    // No rows inserted and no commission change: same duplicate outcome as today.
+    // No commission change. The insert path still takes a short
+    // account-lock transaction around skipDuplicates createMany.
     expect(result.error).toBe("DUPLICATE_TRADES")
     expect(result.numberOfTradesAdded).toBe(0)
   })
@@ -687,6 +687,33 @@ describe("saveTradesCore Tradovate commission backfill", () => {
       .map((call) => rawSql(call as unknown[]))
       .find((sql) => sql.text.includes("IS DISTINCT FROM"))
     expect(commissionWrite).toBeUndefined()
+  })
+
+  it("writes commission when a partial sync completes a stored breakdown", async () => {
+    mockExisting(0.78, { commission: 0.78 })
+    const incoming = mickaTrade(0.78)
+    incoming.feeBreakdown = {
+      exchangeFee: 0.56,
+      clearingFee: 0.5,
+      nfaFee: 0.06,
+      brokerageFee: 0,
+      orderRoutingFee: 0,
+    }
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      backfillCommissionKeys: new Set(),
+      readLatestIncludedFeeTypes: async () => ALL_INCLUDED_FEE_TYPES,
+    })
+
+    expect(result.error).toBe(false)
+    const commissionWrite = executeRaw.mock.calls
+      .map((call) => rawSql(call as unknown[]))
+      .find((sql) => sql.text.includes("IS DISTINCT FROM"))
+    expect(commissionWrite).toBeTruthy()
+    expect(commissionWrite?.values).toContain(1.9)
   })
 
   it("re-applies the latest fee preference under the connection lock before insert", async () => {
