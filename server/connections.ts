@@ -13,7 +13,7 @@ export async function upsertAccountsForNumbers(
   userId: string,
   accountNumbers: string[],
   connectionId?: string | null,
-  options?: { reassignConnection?: boolean },
+  options?: { reassignConnection?: boolean; attachedNumbers?: string[] },
 ): Promise<Map<string, string>> {
   const uniqueNumbers = [...new Set(accountNumbers.filter(Boolean))]
   const accountIdByNumber = new Map<string, string>()
@@ -24,6 +24,17 @@ export async function upsertAccountsForNumbers(
   }
 
   for (const number of uniqueNumbers) {
+    const existing = await prisma.account.findUnique({
+      where: {
+        number_userId: {
+          number,
+          userId,
+        },
+      },
+      select: { id: true, connectionId: true },
+    })
+    const previousConnectionId = existing?.connectionId ?? null
+
     const account = await prisma.account.upsert({
       where: {
         number_userId: {
@@ -46,14 +57,27 @@ export async function upsertAccountsForNumbers(
       },
       select: { id: true, number: true, connectionId: true },
     })
-    if (!reassignConnection && connectionId && account.connectionId == null) {
-      // Only attach if the row is still unowned. A relink that commits
-      // between the upsert read and this write must not be overwritten.
-      await prisma.account.updateMany({
-        where: { id: account.id, connectionId: null },
-        data: { connectionId },
-      })
+    let attached = false
+    if (connectionId) {
+      if (!reassignConnection && account.connectionId == null) {
+        // Only attach if the row is still unowned. A relink that commits
+        // between the upsert read and this write must not be overwritten.
+        const updated = await prisma.account.updateMany({
+          where: { id: account.id, connectionId: null },
+          data: { connectionId },
+        })
+        attached = updated.count > 0
+      } else if (
+        reassignConnection
+          ? previousConnectionId !== connectionId
+          : !existing && account.connectionId === connectionId
+      ) {
+        attached = true
+      }
     }
+    // Record immediately so a later account in this loop can fail and the
+    // caller can still roll back only the links this call created.
+    if (attached) options?.attachedNumbers?.push(account.number)
     accountIdByNumber.set(account.number, account.id)
   }
 

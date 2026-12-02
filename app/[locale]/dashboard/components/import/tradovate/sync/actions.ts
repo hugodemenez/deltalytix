@@ -231,8 +231,7 @@ import {
   type TradovateIncludedFeeTypes,
 } from './fee-types'
 import {
-  loadAccountConnectionIds,
-  recomputeCommissionsIfAccountsMovedToConnection,
+  attachAndRecomputeMovedTradovateCommissions,
   recomputeTradovateCommissionsFromBreakdown,
 } from '@/lib/tradovate/recompute-commissions'
 
@@ -1335,17 +1334,16 @@ async function linkTradovateAccountsToConnection(params: {
     })
   }
 
-  const before = await loadAccountConnectionIds(userId, accountNumbers)
-  await upsertAccountsForNumbers(userId, accountNumbers, connection.id, {
-    reassignConnection,
-  })
-  // Only when an account actually moved or was newly attached, so a
-  // routine no-fill sync cannot overwrite a manual commission edit.
-  await recomputeCommissionsIfAccountsMovedToConnection({
+  await attachAndRecomputeMovedTradovateCommissions({
     userId,
     accountNumbers,
     connectionId: connection.id,
-    before,
+    attach: async (attachedNumbers) => {
+      await upsertAccountsForNumbers(userId, accountNumbers, connection.id, {
+        reassignConnection,
+        attachedNumbers,
+      })
+    },
   })
 }
 
@@ -2058,9 +2056,6 @@ export async function getTradovateTrades(
     // Means there are no trades to import — still attach trading accounts to the Connection
     if (fillPairs.length === 0) {
       logger.info('No fill pairs returned from Tradovate')
-      if (originConnectionId) {
-        await updateLastSyncedAtById(resolvedUserId, originConnectionId)
-      }
       await linkTradovateAccountsToConnection({
         userId: resolvedUserId,
         accessToken,
@@ -2069,6 +2064,11 @@ export async function getTradovateTrades(
         apiHosts,
         reassignConnection: false,
       })
+      // Stamp lastSyncedAt only after a successful link/recompute so a
+      // failed no-fill sync remains due for the scheduled retry.
+      if (originConnectionId) {
+        await updateLastSyncedAtById(resolvedUserId, originConnectionId)
+      }
       return { processedTrades: [], savedCount: 0, ordersCount: 0 }
     }
 
@@ -2105,21 +2105,18 @@ export async function getTradovateTrades(
     }
     if (connectionForAccounts && accounts.length > 0) {
       const accountNumbers = accounts.map(tradovateAccountLabel)
-      const before = await loadAccountConnectionIds(
-        resolvedUserId,
-        accountNumbers,
-      )
-      await upsertAccountsForNumbers(
-        resolvedUserId,
-        accountNumbers,
-        connectionForAccounts.id,
-        { reassignConnection: false },
-      )
-      await recomputeCommissionsIfAccountsMovedToConnection({
+      await attachAndRecomputeMovedTradovateCommissions({
         userId: resolvedUserId,
         accountNumbers,
         connectionId: connectionForAccounts.id,
-        before,
+        attach: async (attachedNumbers) => {
+          await upsertAccountsForNumbers(
+            resolvedUserId,
+            accountNumbers,
+            connectionForAccounts.id,
+            { reassignConnection: false, attachedNumbers },
+          )
+        },
       })
     }
 

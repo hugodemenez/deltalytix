@@ -280,45 +280,150 @@ async function revertMovedAccountLinks(params: {
   }
 }
 
-/**
- * Recompute commissions only for accounts that actually moved or were
- * newly attached to this connection. If the recompute fails after the
- * attach already committed, revert those links so a retry can try again.
- */
-export async function recomputeCommissionsIfAccountsMovedToConnection(params: {
+async function snapshotTradovateCommissions(params: {
   userId: string
-  accountNumbers: string[]
   connectionId: string
-  before: ReadonlyMap<string, string | null>
-}): Promise<void> {
-  if (params.accountNumbers.length === 0) return
-  const attached = await prisma.account.findMany({
+  accountNumbers: readonly string[]
+}): Promise<Array<{ id: string; commission: number }>> {
+  if (params.accountNumbers.length === 0) return []
+  const accounts = await prisma.account.findMany({
     where: {
       userId: params.userId,
       connectionId: params.connectionId,
-      number: { in: params.accountNumbers },
+      number: { in: [...params.accountNumbers] },
     },
-    select: { number: true },
+    select: { id: true, number: true },
   })
-  const moved = attached.filter(
-    (row) => params.before.get(row.number) !== params.connectionId,
-  )
-  if (moved.length === 0) return
-  const movedNumbers = moved.map((row) => row.number)
+  if (accounts.length === 0) return []
+  return prisma.trade.findMany({
+    where: tradovateRecomputeTradeScope({
+      userId: params.userId,
+      accountIds: accounts.map((account) => account.id),
+      accountNumbers: accounts.map((account) => account.number),
+    }),
+    select: { id: true, commission: true },
+  })
+}
+
+async function restoreTradovateCommissions(params: {
+  userId: string
+  connectionId: string
+  rows: Array<{ id: string; commission: number }>
+}): Promise<void> {
+  const idsByCommission = new Map<number, string[]>()
+  for (const row of params.rows) {
+    const ids = idsByCommission.get(row.commission)
+    if (ids) ids.push(row.id)
+    else idsByCommission.set(row.commission, [row.id])
+  }
+  for (const [commission, ids] of idsByCommission) {
+    for (let offset = 0; offset < ids.length; offset += UPDATE_CHUNK_SIZE) {
+      await updateTradovateCommissionsIfOwned(prisma, {
+        userId: params.userId,
+        connectionId: params.connectionId,
+        ids: ids.slice(offset, offset + UPDATE_CHUNK_SIZE),
+        commission,
+      })
+    }
+  }
+}
+
+/**
+ * Recompute commissions only for accounts this operation attached.
+ * If the recompute fails after the attach already committed, restore
+ * the previous commissions and revert those links so a retry can try again.
+ */
+export async function recomputeCommissionsIfAccountsMovedToConnection(params: {
+  userId: string
+  connectionId: string
+  attachedNumbers: readonly string[]
+  before: ReadonlyMap<string, string | null>
+}): Promise<void> {
+  const movedNumbers = [...new Set(params.attachedNumbers)]
+  if (movedNumbers.length === 0) return
+  let previousCommissions: Array<{ id: string; commission: number }> = []
   try {
+    previousCommissions = await snapshotTradovateCommissions({
+      userId: params.userId,
+      connectionId: params.connectionId,
+      accountNumbers: movedNumbers,
+    })
     await recomputeTradovateCommissionsFromBreakdown({
       userId: params.userId,
       connectionId: params.connectionId,
       accountNumbers: movedNumbers,
     })
   } catch (error) {
-    await revertMovedAccountLinks({
-      userId: params.userId,
-      connectionId: params.connectionId,
-      moved: movedNumbers,
-      before: params.before,
-    })
+    try {
+      if (previousCommissions.length > 0) {
+        await restoreTradovateCommissions({
+          userId: params.userId,
+          connectionId: params.connectionId,
+          rows: previousCommissions,
+        })
+      }
+    } catch (restoreError) {
+      console.error(
+        "[recomputeCommissionsIfAccountsMovedToConnection] failed to restore commissions after a failed recompute:",
+        restoreError,
+      )
+    }
+    try {
+      await revertMovedAccountLinks({
+        userId: params.userId,
+        connectionId: params.connectionId,
+        moved: movedNumbers,
+        before: params.before,
+      })
+    } catch (revertError) {
+      console.error(
+        "[recomputeCommissionsIfAccountsMovedToConnection] failed to revert account links after a failed recompute:",
+        revertError,
+      )
+    }
     throw error
   }
 }
 
+/**
+ * Attach accounts, then recompute only the accounts this attach moved.
+ * On any failure after a link committed, restore commissions and revert
+ * only those links (not a concurrent attach this call did not make).
+ */
+export async function attachAndRecomputeMovedTradovateCommissions(params: {
+  userId: string
+  accountNumbers: string[]
+  connectionId: string
+  attach: (attachedNumbers: string[]) => Promise<void>
+}): Promise<void> {
+  if (params.accountNumbers.length === 0) return
+  const before = await loadAccountConnectionIds(
+    params.userId,
+    params.accountNumbers,
+  )
+  const attachedNumbers: string[] = []
+  try {
+    await params.attach(attachedNumbers)
+    await recomputeCommissionsIfAccountsMovedToConnection({
+      userId: params.userId,
+      connectionId: params.connectionId,
+      attachedNumbers,
+      before,
+    })
+  } catch (error) {
+    try {
+      await revertMovedAccountLinks({
+        userId: params.userId,
+        connectionId: params.connectionId,
+        moved: attachedNumbers,
+        before,
+      })
+    } catch (revertError) {
+      console.error(
+        "[attachAndRecomputeMovedTradovateCommissions] failed to revert account links after attach/recompute failed:",
+        revertError,
+      )
+    }
+    throw error
+  }
+}

@@ -29,10 +29,7 @@ import {
   tradovateTradeOwnedByConnectionSql,
   updateTradovateCommissionsIfOwned,
 } from "@/lib/tradovate/update-owned-commissions"
-import {
-  loadAccountConnectionIds,
-  recomputeCommissionsIfAccountsMovedToConnection,
-} from "@/lib/tradovate/recompute-commissions"
+import { attachAndRecomputeMovedTradovateCommissions } from "@/lib/tradovate/recompute-commissions"
 import { normalizeTradeDates } from "@/lib/trades/normalize-trade-date"
 import {
   createManyTradesInChunks,
@@ -41,6 +38,7 @@ import {
 import { encryptJournalField } from "@/lib/journal-field-crypto"
 import {
   commissionFromFeeBreakdown,
+  fillFeeCoversIncludedTypes,
   mergeTradovateFeeBreakdowns,
   parseTradovateFeeBreakdown,
   serializeTradovateFeeBreakdown,
@@ -254,7 +252,16 @@ async function backfillTradovateCommissions(
       existingBreakdown,
       nextBreakdown,
     )
-    if (!commissionChanged && !breakdownChanged) continue
+    // When the latest preference is read under the lock, a mid-sync fee
+    // change can make the incoming breakdown newly authoritative even if
+    // the in-memory total and stored keys did not change.
+    if (
+      !commissionChanged &&
+      !breakdownChanged &&
+      !(readLatestIncludedFeeTypes && incomingBreakdown)
+    ) {
+      continue
+    }
 
     updates.push({
       id: trade.id,
@@ -366,11 +373,22 @@ async function backfillTradovateCommissions(
       count += Number(merged)
     }
 
+    // A mid-sync fee change can make an incoming breakdown cover the
+    // latest selection even when the precomputed key set was built under
+    // the previous (stricter) selection. Only use incoming coverage — a
+    // stored breakdown alone must not overwrite a manual commission.
+    const incomingCoversLatest =
+      latest != null &&
+      group.feeBreakdown != null &&
+      fillFeeCoversIncludedTypes(group.feeBreakdown, latest)
+    const mayWriteCommission =
+      group.applyResolvedCommission || incomingCoversLatest
     const shouldResolve =
-      group.applyResolvedCommission &&
+      mayWriteCommission &&
       (Boolean(readLatestIncludedFeeTypes) ||
         Boolean(resolveCommissionFromBreakdown) ||
-        group.commissionChanged)
+        group.commissionChanged ||
+        incomingCoversLatest)
     if (shouldResolve) {
       const rows = await client.trade.findMany({
         where: { id: { in: chunk }, userId },
@@ -705,25 +723,31 @@ export async function saveTradesCore(
       .filter((n): n is string => Boolean(n))
 
     const { upsertAccountsForNumbers } = await import("@/server/connections")
-    const previousAccountConnections =
-      options.connectionId &&
-      options.backfillCommissions &&
-      accountNumbers.length > 0
-        ? await loadAccountConnectionIds(userId, accountNumbers)
-        : null
-    const accountIdByNumber = await upsertAccountsForNumbers(
-      userId,
-      accountNumbers,
-      options.connectionId,
-      { reassignConnection: options.reassignAccountConnection },
-    )
-    if (options.connectionId && previousAccountConnections) {
-      await recomputeCommissionsIfAccountsMovedToConnection({
+    let accountIdByNumber = new Map<string, string>()
+    if (options.connectionId && options.backfillCommissions) {
+      await attachAndRecomputeMovedTradovateCommissions({
         userId,
         accountNumbers,
         connectionId: options.connectionId,
-        before: previousAccountConnections,
+        attach: async (attachedNumbers) => {
+          accountIdByNumber = await upsertAccountsForNumbers(
+            userId,
+            accountNumbers,
+            options.connectionId,
+            {
+              reassignConnection: options.reassignAccountConnection,
+              attachedNumbers,
+            },
+          )
+        },
       })
+    } else {
+      accountIdByNumber = await upsertAccountsForNumbers(
+        userId,
+        accountNumbers,
+        options.connectionId,
+        { reassignConnection: options.reassignAccountConnection },
+      )
     }
 
     const preparedTrades = data.map((trade, index) => {

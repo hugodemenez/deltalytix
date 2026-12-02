@@ -286,6 +286,34 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     expect(result.error).toBe("DUPLICATE_TRADES")
   })
 
+  it("rewrites commission when a mid-sync fee change makes the incoming breakdown cover the latest selection", async () => {
+    mockExisting(2, { commission: 0.78 })
+    const incoming = mickaTrade(2)
+    incoming.feeBreakdown = { commission: 0.78 }
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      backfillCommissionKeys: new Set(),
+      readLatestIncludedFeeTypes: async () => ({
+        commission: true,
+        exchangeFee: false,
+        clearingFee: false,
+        nfaFee: false,
+        brokerageFee: false,
+        orderRoutingFee: false,
+      }),
+    })
+
+    expect(result.error).toBe(false)
+    const commissionWrite = executeRaw.mock.calls
+      .map((call) => rawSql(call as unknown[]))
+      .find((sql) => sql.text.includes("IS DISTINCT FROM"))
+    expect(commissionWrite).toBeTruthy()
+    expect(commissionWrite?.values).toContain(0.78)
+  })
+
   it("still writes an authoritative zero when every fee type is disabled", async () => {
     mockExisting(0.78)
     const incoming = mickaTrade(0)
