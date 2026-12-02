@@ -441,17 +441,10 @@ export async function attachAndRecomputeMovedTradovateCommissions(params: {
         AND service = 'tradovate'
       FOR UPDATE
     `
-    const numbers = Prisma.join(
-      [...params.accountNumbers].sort().map((number) => Prisma.sql`${number}`),
-    )
-    await client.$queryRaw`
-      SELECT id
-      FROM "Account"
-      WHERE "userId" = ${params.userId}
-        AND number IN (${numbers})
-      ORDER BY number
-      FOR UPDATE
-    `
+    // Do not bulk-lock existing accounts here. A row committed after this
+    // query can be locked out of number order, deadlocking with a
+    // transaction that already inserted an earlier number. Upsert locks
+    // or creates each account in sorted number order instead.
     const attachedNumbers: string[] = []
     await params.attach(attachedNumbers, client)
     if (attachedNumbers.length === 0) return
