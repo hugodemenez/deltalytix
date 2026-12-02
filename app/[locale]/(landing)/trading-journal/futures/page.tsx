@@ -7,6 +7,7 @@ import { siteUrl } from "@/lib/site-url";
 import { LANDING_SECTION_CONTAINER_CLASSNAME } from "../../components/landing-section-container";
 import { getCompareCopy } from "../compare-copy";
 import { CompareCtas } from "../components/compare-ctas";
+import { ComparePriceLede } from "../components/compare-price-lede";
 import { JournalsIndex } from "../components/journals-index";
 
 interface PageProps {
@@ -109,7 +110,7 @@ async function CachedCompareHub({ locale }: { locale: string }) {
             {copy.hub.afterHeading}
           </h2>
           <p className="mt-5 max-w-[640px] text-pretty text-base leading-relaxed text-black/45 dark:text-white/45 md:text-lg">
-            {copy.hub.afterLede}
+            <ComparePriceLede locale={locale} />
           </p>
           <div className="mt-8">
             <CompareCtas locale={locale} placement="compare_hub" />
