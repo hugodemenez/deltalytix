@@ -47,14 +47,18 @@ export async function upsertAccountsForNumbers(
 
     if (!locked[0]) {
       try {
-        account = await tx.account.create({
-          data: {
-            number,
-            userId,
-            ...(connectionId ? { connectionId } : {}),
-          },
-          select: { id: true, number: true, connectionId: true },
-        })
+        // Nested transaction is a savepoint so a P2002 unique conflict
+        // does not abort the outer transaction (SQLSTATE 25P02).
+        account = await tx.$transaction(async (inner) =>
+          inner.account.create({
+            data: {
+              number,
+              userId,
+              ...(connectionId ? { connectionId } : {}),
+            },
+            select: { id: true, number: true, connectionId: true },
+          }),
+        )
         created = true
         previousConnectionId = null
       } catch (error) {

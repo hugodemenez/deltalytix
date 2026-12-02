@@ -1969,28 +1969,6 @@ async function updateLastSyncedAtById(userId: string, connectionId: string) {
     })
 }
 
-async function readLastSyncedAtById(
-  userId: string,
-  connectionId: string,
-): Promise<Date | null> {
-  const row = await prisma.connection.findFirst({
-    where: { id: connectionId, userId, service: 'tradovate' },
-    select: { lastSyncedAt: true },
-  })
-  return row?.lastSyncedAt ?? null
-}
-
-async function restoreLastSyncedAtById(
-  userId: string,
-  connectionId: string,
-  previous: Date | null,
-): Promise<void> {
-  if (!previous) return
-  await prisma.connection.updateMany({
-    where: { id: connectionId, userId, service: 'tradovate' },
-    data: { lastSyncedAt: previous },
-  })
-}
 
   
 export async function getTradovateTrades(
@@ -2080,42 +2058,20 @@ export async function getTradovateTrades(
     // Means there are no trades to import — still attach trading accounts to the Connection
     if (fillPairs.length === 0) {
       logger.info('No fill pairs returned from Tradovate')
-      const previousLastSyncedAt = originConnectionId
-        ? await readLastSyncedAtById(resolvedUserId, originConnectionId)
-        : null
-      try {
-        await linkTradovateAccountsToConnection({
-          userId: resolvedUserId,
-          accessToken,
-          environment,
-          connectionId: originConnectionId,
-          apiHosts,
-          reassignConnection: false,
-        })
-        // Stamp lastSyncedAt only after a successful link/recompute so a
-        // failed no-fill sync remains due for the scheduled retry.
-        if (originConnectionId) {
-          await updateLastSyncedAtById(resolvedUserId, originConnectionId)
-        }
-      } catch (error) {
-        // A concurrent no-fill sync may already have stamped lastSyncedAt
-        // after skipping recompute. If this attempt reverts its attach,
-        // restore the previous stamp so the scheduler retries.
-        if (originConnectionId) {
-          try {
-            await restoreLastSyncedAtById(
-              resolvedUserId,
-              originConnectionId,
-              previousLastSyncedAt,
-            )
-          } catch (restoreError) {
-            logger.error(
-              'Failed to restore lastSyncedAt after a no-fill sync error',
-              restoreError,
-            )
-          }
-        }
-        throw error
+      await linkTradovateAccountsToConnection({
+        userId: resolvedUserId,
+        accessToken,
+        environment,
+        connectionId: originConnectionId,
+        apiHosts,
+        reassignConnection: false,
+      })
+      // Stamp lastSyncedAt only after a successful link/recompute so a
+      // failed no-fill sync remains due for the scheduled retry. Do not
+      // restore an older stamp on failure: a concurrent success may have
+      // already advanced it.
+      if (originConnectionId) {
+        await updateLastSyncedAtById(resolvedUserId, originConnectionId)
       }
       return { processedTrades: [], savedCount: 0, ordersCount: 0 }
     }

@@ -45,6 +45,7 @@ export async function lockTradovateConnectionAccounts(
     FROM "Account" AS a
     WHERE a."userId" = ${userId}
       AND a."connectionId" = ${connectionId}
+    ORDER BY a.number
     FOR UPDATE
   `
 }
