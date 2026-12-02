@@ -716,6 +716,39 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     expect(commissionWrite?.values).toContain(1.9)
   })
 
+  it("does not overwrite a manual commission when a partial payload is unchanged", async () => {
+    mockExisting(2.5, {
+      commission: 0.78,
+      exchangeFee: 0.56,
+      clearingFee: 0.5,
+      nfaFee: 0.06,
+      brokerageFee: 0,
+      orderRoutingFee: 0,
+    })
+    const incoming = mickaTrade(2.5)
+    incoming.feeBreakdown = {
+      exchangeFee: 0.56,
+      clearingFee: 0.5,
+      nfaFee: 0.06,
+      brokerageFee: 0,
+      orderRoutingFee: 0,
+    }
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      backfillCommissionKeys: new Set(),
+      readLatestIncludedFeeTypes: async () => ALL_INCLUDED_FEE_TYPES,
+    })
+
+    expect(result.error).toBe("DUPLICATE_TRADES")
+    const commissionWrite = executeRaw.mock.calls
+      .map((call) => rawSql(call as unknown[]))
+      .find((sql) => sql.text.includes("IS DISTINCT FROM"))
+    expect(commissionWrite).toBeUndefined()
+  })
+
   it("re-applies the latest fee preference under the connection lock before insert", async () => {
     findMany.mockResolvedValue([])
     createMany.mockResolvedValue({ count: 1 })

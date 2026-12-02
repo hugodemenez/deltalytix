@@ -389,16 +389,20 @@ async function backfillTradovateCommissions(
       if (!shouldResolve) continue
       // A follow-up sync may supply only the missing lines. The incoming
       // payload alone is not authoritative, but the merged breakdown can
-      // now cover the latest selection. An empty incoming fetch still
-      // must not overwrite a manual commission from stored lines alone.
+      // now cover the latest selection. An empty or unchanged incoming
+      // fetch still must not overwrite a manual commission from stored
+      // lines alone.
       const mergedCoversLatest =
         latest != null &&
         merged != null &&
         fillFeeCoversIncludedTypes(merged, latest)
+      const mergeChangedBreakdown =
+        group.feeBreakdown != null &&
+        !tradovateFeeBreakdownsEqual(stored, merged)
       const mayWriteThisRow =
         group.applyResolvedCommission ||
         incomingCoversLatest ||
-        (incomingHasAmounts && mergedCoversLatest)
+        (incomingHasAmounts && mergedCoversLatest && mergeChangedBreakdown)
       if (!mayWriteThisRow) continue
       const resolved =
         latest != null

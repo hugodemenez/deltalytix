@@ -129,33 +129,57 @@ export async function upsertAccountsForNumbers(
 
 /**
  * Delete a connection after detaching its accounts in C-collation
- * number order. Do not lock the Synchronization row first: fill inserts
- * take Account then Synchronization KEY SHARE, and a connection lock
- * here would deadlock with them. Nulling connectionId first also avoids
- * unordered ON DELETE SET NULL.
+ * number order. Do not lock Account and Synchronization in the same
+ * transaction: attach/sync lock Synchronization first, then Account,
+ * and fill inserts take Account then Synchronization KEY SHARE.
+ *
+ * Phase 1 nulls any attached accounts and commits, releasing those
+ * locks. Phase 2 deletes the connection only when no accounts still
+ * point at it. If a concurrent attach re-links a row, retry.
  */
 export async function deleteConnectionDetachingAccounts(params: {
   userId: string
   connectionId: string
 }): Promise<void> {
   const { userId, connectionId } = params
-  await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`
-      SELECT a.id
-      FROM "Account" AS a
-      WHERE a."connectionId" = ${connectionId}
-        AND a."userId" = ${userId}
-      ORDER BY a.number COLLATE "C"
-      FOR UPDATE
-    `
-    await tx.account.updateMany({
-      where: { connectionId, userId },
-      data: { connectionId: null },
+  const maxAttempts = 8
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const outcome = await prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT a.id
+        FROM "Account" AS a
+        WHERE a."connectionId" = ${connectionId}
+          AND a."userId" = ${userId}
+        ORDER BY a.number COLLATE "C"
+        FOR UPDATE
+      `
+      if (locked.length > 0) {
+        await tx.account.updateMany({
+          where: { connectionId, userId },
+          data: { connectionId: null },
+        })
+        return "detached" as const
+      }
+      const deleted = await tx.$executeRaw`
+        DELETE FROM "Synchronization"
+        WHERE id = ${connectionId}
+          AND "userId" = ${userId}
+          AND NOT EXISTS (
+            SELECT 1
+            FROM "Account" AS a
+            WHERE a."connectionId" = ${connectionId}
+          )
+      `
+      if (Number(deleted) > 0) return "deleted" as const
+      const existing = await tx.connection.findFirst({
+        where: { id: connectionId, userId },
+        select: { id: true },
+      })
+      return existing ? ("retry" as const) : ("deleted" as const)
     })
-    await tx.connection.delete({
-      where: { id: connectionId },
-    })
-  })
+    if (outcome === "deleted") return
+  }
+  throw new Error("Failed to delete connection after detaching accounts")
 }
 
 /**
