@@ -4,6 +4,7 @@ import { encryptConnectionToken } from '@/lib/connection-token-crypto'
 import { defaultDailySyncTime } from '@/lib/daily-sync-schedule'
 import { prisma } from '@/lib/prisma'
 import { sortAccountNumbersForLock } from '@/lib/account-lock-order'
+import { lockConnectionForUpdate } from '@/lib/tradovate/update-owned-commissions'
 import { supportsDailySync } from '@/app/[locale]/dashboard/connections/daily-sync-services'
 
 /**
@@ -129,66 +130,43 @@ export async function upsertAccountsForNumbers(
 
 /**
  * Delete a connection after detaching its accounts in C-collation
- * number order. Do not lock Account and Synchronization in the same
- * transaction: attach/sync lock Synchronization first, then Account,
- * and fill inserts take Account then Synchronization KEY SHARE.
- *
- * Phase 1 locks current accounts, nulls only those IDs, and commits.
- * Phase 2 locks the connection, and deletes it only if no accounts
- * still point at it. If a concurrent attach re-links a row, release
- * the connection lock and retry phase 1 instead of updating or
- * cascading rows that were not locked in order.
+ * number order. Attach, sync, and recompute take the same
+ * Synchronization row lock, so they wait for this transaction or skip
+ * when the row is already gone. That closes the window where a no-fill
+ * sync could re-attach accounts and recompute commissions after detach
+ * but before delete.
  */
 export async function deleteConnectionDetachingAccounts(params: {
   userId: string
   connectionId: string
 }): Promise<void> {
   const { userId, connectionId } = params
-  const maxAttempts = 8
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const outcome = await prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT a.id
-        FROM "Account" AS a
-        WHERE a."connectionId" = ${connectionId}
-          AND a."userId" = ${userId}
-        ORDER BY a.number COLLATE "C"
-        FOR UPDATE
-      `
-      if (locked.length > 0) {
-        await tx.account.updateMany({
-          where: {
-            id: { in: locked.map((row) => row.id) },
-            userId,
-            connectionId,
-          },
-          data: { connectionId: null },
-        })
-        return "detached" as const
-      }
-      const connection = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id
-        FROM "Synchronization"
-        WHERE id = ${connectionId}
-          AND "userId" = ${userId}
-        FOR UPDATE
-      `
-      if (connection.length === 0) return "deleted" as const
-      const leftover = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT a.id
-        FROM "Account" AS a
-        WHERE a."connectionId" = ${connectionId}
-          AND a."userId" = ${userId}
-      `
-      if (leftover.length > 0) return "retry" as const
-      await tx.connection.delete({
-        where: { id: connectionId },
+  await prisma.$transaction(async (tx) => {
+    if (!(await lockConnectionForUpdate(tx, { userId, connectionId }))) {
+      return
+    }
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT a.id
+      FROM "Account" AS a
+      WHERE a."connectionId" = ${connectionId}
+        AND a."userId" = ${userId}
+      ORDER BY a.number COLLATE "C"
+      FOR UPDATE
+    `
+    if (locked.length > 0) {
+      await tx.account.updateMany({
+        where: {
+          id: { in: locked.map((row) => row.id) },
+          userId,
+          connectionId,
+        },
+        data: { connectionId: null },
       })
-      return "deleted" as const
+    }
+    await tx.connection.delete({
+      where: { id: connectionId },
     })
-    if (outcome === "deleted") return
-  }
-  throw new Error("Failed to delete connection after detaching accounts")
+  })
 }
 
 /**

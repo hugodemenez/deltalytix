@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma"
 import { revalidateTag, updateTag } from "next/cache"
 import { TRADOVATE_TRADE_TAG } from "@/lib/tradovate/identity"
 import {
+  lockConnectionForUpdate,
   lockTradovateConnectionAccounts,
   updateTradovateCommissionsIfOwned,
 } from "@/lib/tradovate/update-owned-commissions"
@@ -177,14 +178,15 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
       for (let offset = 0; offset < ids.length; offset += UPDATE_CHUNK_SIZE) {
         const chunk = ids.slice(offset, offset + UPDATE_CHUNK_SIZE)
         const runChunk = async (tx: typeof prisma) => {
-          await tx.$queryRaw`
-            SELECT id
-            FROM "Synchronization"
-            WHERE id = ${connectionId}
-              AND "userId" = ${userId}
-              AND service = 'tradovate'
-            FOR UPDATE
-          `
+          if (
+            !(await lockConnectionForUpdate(tx, {
+              userId,
+              connectionId,
+              service: "tradovate",
+            }))
+          ) {
+            return null
+          }
           await lockTradovateConnectionAccounts(tx, userId, connectionId, params.accountNumbers)
           const latest = await readFeePreference(userId, connectionId, tx)
           if (
@@ -433,14 +435,15 @@ export async function attachAndRecomputeMovedTradovateCommissions(params: {
   let updated = 0
   await prisma.$transaction(async (tx) => {
     const client = tx as typeof prisma
-    await client.$queryRaw`
-      SELECT id
-      FROM "Synchronization"
-      WHERE id = ${params.connectionId}
-        AND "userId" = ${params.userId}
-        AND service = 'tradovate'
-      FOR UPDATE
-    `
+    if (
+      !(await lockConnectionForUpdate(client, {
+        userId: params.userId,
+        connectionId: params.connectionId,
+        service: "tradovate",
+      }))
+    ) {
+      return
+    }
     // Do not bulk-lock existing accounts here. A row committed after this
     // query can be locked out of number order, deadlocking with a
     // transaction that already inserted an earlier number. Upsert locks

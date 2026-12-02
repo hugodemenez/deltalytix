@@ -30,6 +30,36 @@ export function tradovateTradeOwnedByConnectionSql(
   `
 }
 
+
+/**
+ * Hold the Synchronization row so attach, sync, recompute, and disconnect
+ * serialize on the same connection. Returns false when the row is gone
+ * (already deleted or never existed), so callers can skip work instead
+ * of attaching to a connection that is being removed.
+ */
+export async function lockConnectionForUpdate(
+  client: Pick<OwnedWriteClient, "$queryRaw">,
+  params: {
+    userId: string
+    connectionId: string
+    service?: string
+  },
+): Promise<boolean> {
+  const { userId, connectionId, service } = params
+  const serviceFilter = service
+    ? Prisma.sql`AND service = ${service}`
+    : Prisma.empty
+  const rows = await client.$queryRaw`
+    SELECT id
+    FROM "Synchronization"
+    WHERE id = ${connectionId}
+      AND "userId" = ${userId}
+      ${serviceFilter}
+    FOR UPDATE
+  `
+  return Array.isArray(rows) && rows.length > 0
+}
+
 /**
  * Hold the connection's current Account rows so a concurrent relink cannot
  * commit mid-write. Call this in the same transaction as the Trade UPDATE,

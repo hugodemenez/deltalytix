@@ -25,6 +25,7 @@ import {
 } from "@/lib/tradovate/identity"
 import { isDuplicateTradesOnlySave } from "@/lib/trades/save-trades-outcome"
 import {
+  lockConnectionForUpdate,
   lockTradovateConnectionAccounts,
   lockUserAccountsByNumbers,
   tradovateTradeOwnedByConnectionSql,
@@ -97,15 +98,12 @@ async function lockTradovateConnection(
   client: { $queryRaw: typeof prisma.$queryRaw },
   userId: string,
   connectionId: string,
-): Promise<void> {
-  await client.$queryRaw`
-    SELECT id
-    FROM "Synchronization"
-    WHERE id = ${connectionId}
-      AND "userId" = ${userId}
-      AND service = 'tradovate'
-    FOR UPDATE
-  `
+): Promise<boolean> {
+  return lockConnectionForUpdate(client, {
+    userId,
+    connectionId,
+    service: "tradovate",
+  })
 }
 
 class CommissionBackfillPartialError extends Error {
@@ -337,7 +335,9 @@ async function backfillTradovateCommissions(
   ): Promise<number | null> => {
     let latest: TradovateIncludedFeeTypes | boolean | null = null
     if (connectionId) {
-      await lockTradovateConnection(client, userId, connectionId)
+      if (!(await lockTradovateConnection(client, userId, connectionId))) {
+        return null
+      }
       await lockTradovateConnectionAccounts(client, userId, connectionId)
       latest = readLatestIncludedFeeTypes
         ? await readLatestIncludedFeeTypes(client)
@@ -393,15 +393,24 @@ async function backfillTradovateCommissions(
       // now cover the latest selection. An empty or unchanged incoming
       // fetch still must not overwrite a manual commission from stored
       // lines alone.
+      const storedCoversLatest =
+        latest != null &&
+        commissionFromFeeBreakdown(stored, latest) != null
       const mergedCoversLatest =
         latest != null &&
         commissionFromFeeBreakdown(merged, latest) != null
       const mergeChangedBreakdown =
         group.feeBreakdown != null &&
         !tradovateFeeBreakdownsEqual(stored, merged)
+      // A changed unselected line must not rewrite a manual commission
+      // when the stored breakdown already covered the latest selection.
+      // Only use the merge path when incoming keys newly complete coverage.
       const mayWriteThisRow =
         incomingCoversLatest ||
-        (incomingHasAmounts && mergedCoversLatest && mergeChangedBreakdown) ||
+        (incomingHasAmounts &&
+          !storedCoversLatest &&
+          mergedCoversLatest &&
+          mergeChangedBreakdown) ||
         (group.applyResolvedCommission && latest == null)
       if (!mayWriteThisRow) continue
       const resolved =
@@ -848,7 +857,9 @@ export async function saveTradesCore(
     const insertChunk = async (trades: Trade[]) => {
       if (options.connectionId && options.applyLatestFeePreference) {
         return prisma.$transaction(async (tx) => {
-          await lockTradovateConnection(tx, userId, options.connectionId!)
+          if (!(await lockTradovateConnection(tx, userId, options.connectionId!))) {
+            return { count: 0 }
+          }
           await lockTradovateConnectionAccounts(tx, userId, options.connectionId!)
           const latestTrades = await options.applyLatestFeePreference!(
             trades,

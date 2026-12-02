@@ -819,6 +819,75 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     expect(commissionWrite).toBeUndefined()
   })
 
+  it("does not overwrite a manual commission when only an unselected fee line changes", async () => {
+    mockExisting(2.5, {
+      commission: 0.78,
+      exchangeFee: 0.56,
+      clearingFee: 0.5,
+      nfaFee: 0.06,
+      brokerageFee: 0,
+      orderRoutingFee: 0,
+    })
+    const incoming = mickaTrade(2.5)
+    incoming.feeBreakdown = { exchangeFee: 0.8 }
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      backfillCommissionKeys: new Set(),
+      readLatestIncludedFeeTypes: async () => ({
+        commission: true,
+        exchangeFee: false,
+        clearingFee: false,
+        nfaFee: false,
+        brokerageFee: false,
+        orderRoutingFee: false,
+      }),
+    })
+
+    expect(result.error).toBe(false)
+    const commissionWrite = executeRaw.mock.calls
+      .map((call) => rawSql(call as unknown[]))
+      .find((sql) => sql.text.includes("IS DISTINCT FROM"))
+    expect(commissionWrite).toBeUndefined()
+  })
+
+  it("does not zero a manual commission when all fees are off and an unselected line changes", async () => {
+    mockExisting(2.5, {
+      commission: 0.78,
+      exchangeFee: 0.56,
+      clearingFee: 0.5,
+      nfaFee: 0.06,
+      brokerageFee: 0,
+      orderRoutingFee: 0,
+    })
+    const incoming = mickaTrade(2.5)
+    incoming.feeBreakdown = { exchangeFee: 0.8 }
+    const none = {
+      commission: false,
+      exchangeFee: false,
+      clearingFee: false,
+      nfaFee: false,
+      brokerageFee: false,
+      orderRoutingFee: false,
+    }
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      backfillCommissionKeys: new Set(),
+      readLatestIncludedFeeTypes: async () => none,
+    })
+
+    expect(result.error).toBe(false)
+    const commissionWrite = executeRaw.mock.calls
+      .map((call) => rawSql(call as unknown[]))
+      .find((sql) => sql.text.includes("IS DISTINCT FROM"))
+    expect(commissionWrite).toBeUndefined()
+  })
+
   it("re-applies the latest fee preference under the connection lock before insert", async () => {
     findMany.mockResolvedValue([])
     createMany.mockResolvedValue({ count: 1 })
