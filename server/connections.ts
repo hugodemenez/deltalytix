@@ -133,9 +133,11 @@ export async function upsertAccountsForNumbers(
  * transaction: attach/sync lock Synchronization first, then Account,
  * and fill inserts take Account then Synchronization KEY SHARE.
  *
- * Phase 1 nulls any attached accounts and commits, releasing those
- * locks. Phase 2 deletes the connection only when no accounts still
- * point at it. If a concurrent attach re-links a row, retry.
+ * Phase 1 locks current accounts, nulls only those IDs, and commits.
+ * Phase 2 locks the connection, and deletes it only if no accounts
+ * still point at it. If a concurrent attach re-links a row, release
+ * the connection lock and retry phase 1 instead of updating or
+ * cascading rows that were not locked in order.
  */
 export async function deleteConnectionDetachingAccounts(params: {
   userId: string
@@ -155,27 +157,34 @@ export async function deleteConnectionDetachingAccounts(params: {
       `
       if (locked.length > 0) {
         await tx.account.updateMany({
-          where: { connectionId, userId },
+          where: {
+            id: { in: locked.map((row) => row.id) },
+            userId,
+            connectionId,
+          },
           data: { connectionId: null },
         })
         return "detached" as const
       }
-      const deleted = await tx.$executeRaw`
-        DELETE FROM "Synchronization"
+      const connection = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id
+        FROM "Synchronization"
         WHERE id = ${connectionId}
           AND "userId" = ${userId}
-          AND NOT EXISTS (
-            SELECT 1
-            FROM "Account" AS a
-            WHERE a."connectionId" = ${connectionId}
-          )
+        FOR UPDATE
       `
-      if (Number(deleted) > 0) return "deleted" as const
-      const existing = await tx.connection.findFirst({
-        where: { id: connectionId, userId },
-        select: { id: true },
+      if (connection.length === 0) return "deleted" as const
+      const leftover = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT a.id
+        FROM "Account" AS a
+        WHERE a."connectionId" = ${connectionId}
+          AND a."userId" = ${userId}
+      `
+      if (leftover.length > 0) return "retry" as const
+      await tx.connection.delete({
+        where: { id: connectionId },
       })
-      return existing ? ("retry" as const) : ("deleted" as const)
+      return "deleted" as const
     })
     if (outcome === "deleted") return
   }

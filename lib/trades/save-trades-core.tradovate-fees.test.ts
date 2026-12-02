@@ -749,6 +749,76 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     expect(commissionWrite).toBeUndefined()
   })
 
+  it("does not zero a manual commission when all fees are off and the partial payload is unchanged", async () => {
+    mockExisting(2.5, {
+      commission: 0.78,
+      exchangeFee: 0.56,
+      clearingFee: 0.5,
+      nfaFee: 0.06,
+      brokerageFee: 0,
+      orderRoutingFee: 0,
+    })
+    const incoming = mickaTrade(2.5)
+    incoming.feeBreakdown = {
+      exchangeFee: 0.56,
+      clearingFee: 0.5,
+      nfaFee: 0.06,
+      brokerageFee: 0,
+      orderRoutingFee: 0,
+    }
+    const none = {
+      commission: false,
+      exchangeFee: false,
+      clearingFee: false,
+      nfaFee: false,
+      brokerageFee: false,
+      orderRoutingFee: false,
+    }
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      backfillCommissionKeys: new Set(),
+      readLatestIncludedFeeTypes: async () => none,
+    })
+
+    expect(result.error).toBe("DUPLICATE_TRADES")
+    const commissionWrite = executeRaw.mock.calls
+      .map((call) => rawSql(call as unknown[]))
+      .find((sql) => sql.text.includes("IS DISTINCT FROM"))
+    expect(commissionWrite).toBeUndefined()
+  })
+
+  it("does not apply a stored total when the latest selection widens after a partial fetch", async () => {
+    mockExisting(2.5, {
+      commission: 0.78,
+      exchangeFee: 0.56,
+      clearingFee: 0.5,
+      nfaFee: 0.06,
+      brokerageFee: 0,
+      orderRoutingFee: 0,
+    })
+    const incoming = mickaTrade(2.5)
+    incoming.feeBreakdown = { commission: 0.78 }
+    const key = tradovateFillPairKey(incoming)
+    if (!key) throw new Error("expected fill pair key")
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      backfillCommissionKeys: new Set([key]),
+      readLatestIncludedFeeTypes: async () => ALL_INCLUDED_FEE_TYPES,
+    })
+
+    expect(result.error).toBe("DUPLICATE_TRADES")
+    const commissionWrite = executeRaw.mock.calls
+      .map((call) => rawSql(call as unknown[]))
+      .find((sql) => sql.text.includes("IS DISTINCT FROM"))
+    expect(commissionWrite).toBeUndefined()
+  })
+
   it("re-applies the latest fee preference under the connection lock before insert", async () => {
     findMany.mockResolvedValue([])
     createMany.mockResolvedValue({ count: 1 })

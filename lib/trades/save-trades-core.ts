@@ -40,7 +40,6 @@ import {
 import { encryptJournalField } from "@/lib/journal-field-crypto"
 import {
   commissionFromFeeBreakdown,
-  fillFeeCoversIncludedTypes,
   mergeTradovateFeeBreakdowns,
   parseTradovateFeeBreakdown,
   serializeTradovateFeeBreakdown,
@@ -360,10 +359,12 @@ async function backfillTradovateCommissions(
     const incomingHasAmounts =
       group.feeBreakdown != null &&
       Object.keys(group.feeBreakdown).length > 0
+    // Use the same coverage rule as commissionFromFeeBreakdown, including
+    // empty selections which require every known fee line, not just the
+    // (vacuous) selected set.
     const incomingCoversLatest =
       latest != null &&
-      group.feeBreakdown != null &&
-      fillFeeCoversIncludedTypes(group.feeBreakdown, latest)
+      commissionFromFeeBreakdown(group.feeBreakdown, latest) != null
     const shouldResolve =
       group.applyResolvedCommission ||
       incomingCoversLatest ||
@@ -394,15 +395,14 @@ async function backfillTradovateCommissions(
       // lines alone.
       const mergedCoversLatest =
         latest != null &&
-        merged != null &&
-        fillFeeCoversIncludedTypes(merged, latest)
+        commissionFromFeeBreakdown(merged, latest) != null
       const mergeChangedBreakdown =
         group.feeBreakdown != null &&
         !tradovateFeeBreakdownsEqual(stored, merged)
       const mayWriteThisRow =
-        group.applyResolvedCommission ||
         incomingCoversLatest ||
-        (incomingHasAmounts && mergedCoversLatest && mergeChangedBreakdown)
+        (incomingHasAmounts && mergedCoversLatest && mergeChangedBreakdown) ||
+        (group.applyResolvedCommission && latest == null)
       if (!mayWriteThisRow) continue
       const resolved =
         latest != null
