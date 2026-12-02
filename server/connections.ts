@@ -151,7 +151,7 @@ export async function deleteConnectionDetachingAccounts(params: {
       WHERE a."connectionId" = ${connectionId}
         AND a."userId" = ${userId}
       ORDER BY a.number COLLATE "C"
-      FOR UPDATE
+      FOR NO KEY UPDATE
     `
     if (locked.length > 0) {
       await tx.account.updateMany({

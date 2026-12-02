@@ -393,24 +393,35 @@ async function backfillTradovateCommissions(
       // now cover the latest selection. An empty or unchanged incoming
       // fetch still must not overwrite a manual commission from stored
       // lines alone.
-      const storedCoversLatest =
-        latest != null &&
-        commissionFromFeeBreakdown(stored, latest) != null
-      const mergedCoversLatest =
-        latest != null &&
-        commissionFromFeeBreakdown(merged, latest) != null
+      const storedTotal =
+        latest != null ? commissionFromFeeBreakdown(stored, latest) : null
+      const storedCoversLatest = storedTotal != null
+      const mergedTotal =
+        latest != null ? commissionFromFeeBreakdown(merged, latest) : null
+      const mergedCoversLatest = mergedTotal != null
       const mergeChangedBreakdown =
         group.feeBreakdown != null &&
         !tradovateFeeBreakdownsEqual(stored, merged)
       // A changed unselected line must not rewrite a manual commission
       // when the stored breakdown already covered the latest selection.
-      // Only use the merge path when incoming keys newly complete coverage.
+      // If the stored commission still equals the pre-merge selected
+      // total and a partial selected-line correction changes that
+      // total, write the new total. A manual commission that differs
+      // from the old total stays untouched.
+      const selectedTotalChangedFromStored =
+        incomingHasAmounts &&
+        mergeChangedBreakdown &&
+        storedCoversLatest &&
+        mergedCoversLatest &&
+        storedTotal !== mergedTotal &&
+        row.commission === storedTotal
       const mayWriteThisRow =
         incomingCoversLatest ||
         (incomingHasAmounts &&
           !storedCoversLatest &&
           mergedCoversLatest &&
           mergeChangedBreakdown) ||
+        selectedTotalChangedFromStored ||
         (group.applyResolvedCommission && latest == null)
       if (!mayWriteThisRow) continue
       const resolved =

@@ -100,8 +100,9 @@ describe("disconnect and attach connection locks", () => {
     const queries = queryRaw.mock.calls.map((call) => sqlText(call as unknown[]))
     expect(queries[0]).toContain("Synchronization")
     expect(queries[0]).toContain("FOR UPDATE")
+    expect(queries[0]).not.toContain("FOR NO KEY UPDATE")
     expect(queries[1]).toContain("Account")
-    expect(queries[1]).toContain("FOR UPDATE")
+    expect(queries[1]).toContain("FOR NO KEY UPDATE")
     expect(updateManyAccounts).toHaveBeenCalledTimes(1)
     const update = updateManyAccounts.mock.calls[0][0] as {
       where: { id: { in: string[] }; connectionId: string }

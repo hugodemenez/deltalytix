@@ -888,6 +888,79 @@ describe("saveTradesCore Tradovate commission backfill", () => {
     expect(commissionWrite).toBeUndefined()
   })
 
+  it("updates commission when a partial selected-line correction changes the stored total", async () => {
+    const selection = {
+      commission: true,
+      exchangeFee: true,
+      clearingFee: false,
+      nfaFee: false,
+      brokerageFee: false,
+      orderRoutingFee: false,
+    }
+    mockExisting(1.28, { commission: 0.78, exchangeFee: 0.5 })
+    const incoming = mickaTrade(1.28)
+    incoming.feeBreakdown = { exchangeFee: 0.6 }
+
+    const first = await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      backfillCommissionKeys: new Set(),
+      readLatestIncludedFeeTypes: async () => selection,
+    })
+
+    expect(first.error).toBe(false)
+    const firstWrite = executeRaw.mock.calls
+      .map((call) => rawSql(call as unknown[]))
+      .find((sql) => sql.text.includes("IS DISTINCT FROM"))
+    expect(firstWrite).toBeTruthy()
+    expect(firstWrite?.values).toContain(1.38)
+
+    mockExisting(1.38, { commission: 0.78, exchangeFee: 0.6 })
+    executeRaw.mockClear()
+    updateMany.mockClear()
+    const second = await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      backfillCommissionKeys: new Set(),
+      readLatestIncludedFeeTypes: async () => selection,
+    })
+
+    expect(second.error).toBe("DUPLICATE_TRADES")
+    const secondWrite = executeRaw.mock.calls
+      .map((call) => rawSql(call as unknown[]))
+      .find((sql) => sql.text.includes("IS DISTINCT FROM"))
+    expect(secondWrite).toBeUndefined()
+  })
+
+  it("does not overwrite a manual commission that differs from the pre-merge selected total", async () => {
+    mockExisting(2.5, { commission: 0.78, exchangeFee: 0.5 })
+    const incoming = mickaTrade(2.5)
+    incoming.feeBreakdown = { exchangeFee: 0.6 }
+
+    const result = await saveTradesCore([incoming], {
+      userId: "u1",
+      connectionId: "conn-1",
+      backfillCommissions: true,
+      backfillCommissionKeys: new Set(),
+      readLatestIncludedFeeTypes: async () => ({
+        commission: true,
+        exchangeFee: true,
+        clearingFee: false,
+        nfaFee: false,
+        brokerageFee: false,
+        orderRoutingFee: false,
+      }),
+    })
+
+    expect(result.error).toBe(false)
+    const commissionWrite = executeRaw.mock.calls
+      .map((call) => rawSql(call as unknown[]))
+      .find((sql) => sql.text.includes("IS DISTINCT FROM"))
+    expect(commissionWrite).toBeUndefined()
+  })
+
   it("re-applies the latest fee preference under the connection lock before insert", async () => {
     findMany.mockResolvedValue([])
     createMany.mockResolvedValue({ count: 1 })
