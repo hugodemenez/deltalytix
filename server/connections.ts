@@ -3,6 +3,8 @@
 import { encryptConnectionToken } from '@/lib/connection-token-crypto'
 import { defaultDailySyncTime } from '@/lib/daily-sync-schedule'
 import { prisma } from '@/lib/prisma'
+import { sortAccountNumbersForLock } from '@/lib/account-lock-order'
+import { lockConnectionForUpdate } from '@/lib/tradovate/update-owned-commissions'
 import { supportsDailySync } from '@/app/[locale]/dashboard/connections/daily-sync-services'
 
 /**
@@ -12,37 +14,159 @@ import { supportsDailySync } from '@/app/[locale]/dashboard/connections/daily-sy
 export async function upsertAccountsForNumbers(
   userId: string,
   accountNumbers: string[],
-  connectionId?: string | null
+  connectionId?: string | null,
+  options?: {
+    reassignConnection?: boolean
+    attachedNumbers?: string[]
+    client?: typeof prisma
+  },
 ): Promise<Map<string, string>> {
   const uniqueNumbers = [...new Set(accountNumbers.filter(Boolean))]
   const accountIdByNumber = new Map<string, string>()
+  const reassignConnection = options?.reassignConnection !== false
+  const db = options?.client ?? prisma
 
   if (uniqueNumbers.length === 0) {
     return accountIdByNumber
   }
 
-  for (const number of uniqueNumbers) {
-    const account = await prisma.account.upsert({
-      where: {
-        number_userId: {
-          number,
-          userId,
-        },
-      },
-      update: connectionId
-        ? { connectionId }
-        : {},
-      create: {
-        number,
-        userId,
-        ...(connectionId ? { connectionId } : {}),
-      },
-      select: { id: true, number: true },
-    })
-    accountIdByNumber.set(account.number, account.id)
+  // Lock each account in a stable order so overlapping upserts cannot
+  // deadlock each other.
+  const lockedNumbers = sortAccountNumbersForLock(uniqueNumbers)
+
+  const upsertOne = async (tx: typeof prisma, number: string) => {
+    const locked = await tx.$queryRaw<
+      Array<{ id: string; connectionId: string | null }>
+    >`
+      SELECT id, "connectionId"
+      FROM "Account"
+      WHERE number = ${number} AND "userId" = ${userId}
+      FOR UPDATE
+    `
+    let account: { id: string; number: string; connectionId: string | null }
+    let previousConnectionId = locked[0]?.connectionId ?? null
+    let created = false
+
+    if (!locked[0]) {
+      try {
+        // Nested transaction is a savepoint so a P2002 unique conflict
+        // does not abort the outer transaction (SQLSTATE 25P02).
+        account = await tx.$transaction(async (inner) =>
+          inner.account.create({
+            data: {
+              number,
+              userId,
+              ...(connectionId ? { connectionId } : {}),
+            },
+            select: { id: true, number: true, connectionId: true },
+          }),
+        )
+        created = true
+        previousConnectionId = null
+      } catch (error) {
+        if ((error as { code?: string }).code !== "P2002") throw error
+        const conflicted = await tx.$queryRaw<
+          Array<{ id: string; number: string; connectionId: string | null }>
+        >`
+          SELECT id, number, "connectionId"
+          FROM "Account"
+          WHERE number = ${number} AND "userId" = ${userId}
+          FOR UPDATE
+        `
+        const row = conflicted[0]
+        if (!row) throw error
+        account = row
+        previousConnectionId = row.connectionId
+        created = false
+      }
+    } else {
+      account = { ...locked[0], number }
+    }
+    if (
+      !created &&
+      reassignConnection &&
+      connectionId &&
+      previousConnectionId !== connectionId
+    ) {
+      account = await tx.account.update({
+        where: { id: account.id },
+        data: { connectionId },
+        select: { id: true, number: true, connectionId: true },
+      })
+    }
+
+    let attached = false
+    if (connectionId) {
+      if (created && account.connectionId === connectionId) {
+        attached = true
+      } else if (!reassignConnection && account.connectionId == null) {
+        const updated = await tx.account.updateMany({
+          where: { id: account.id, connectionId: null },
+          data: { connectionId },
+        })
+        attached = updated.count > 0
+      } else if (
+        reassignConnection &&
+        previousConnectionId !== connectionId &&
+        account.connectionId === connectionId
+      ) {
+        attached = true
+      }
+    }
+    return { id: account.id, number: account.number, attached }
+  }
+
+  for (const number of lockedNumbers) {
+    const result = options?.client
+      ? await upsertOne(db, number)
+      : await prisma.$transaction((tx) => upsertOne(tx as typeof prisma, number))
+    if (result.attached) options?.attachedNumbers?.push(result.number)
+    accountIdByNumber.set(result.number, result.id)
   }
 
   return accountIdByNumber
+}
+
+
+/**
+ * Delete a connection after detaching its accounts in C-collation
+ * number order. Attach, sync, and recompute take the same
+ * Synchronization row lock, so they wait for this transaction or skip
+ * when the row is already gone. That closes the window where a no-fill
+ * sync could re-attach accounts and recompute commissions after detach
+ * but before delete.
+ */
+export async function deleteConnectionDetachingAccounts(params: {
+  userId: string
+  connectionId: string
+}): Promise<void> {
+  const { userId, connectionId } = params
+  await prisma.$transaction(async (tx) => {
+    if (!(await lockConnectionForUpdate(tx, { userId, connectionId }))) {
+      return
+    }
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT a.id
+      FROM "Account" AS a
+      WHERE a."connectionId" = ${connectionId}
+        AND a."userId" = ${userId}
+      ORDER BY a.number COLLATE "C"
+      FOR NO KEY UPDATE
+    `
+    if (locked.length > 0) {
+      await tx.account.updateMany({
+        where: {
+          id: { in: locked.map((row) => row.id) },
+          userId,
+          connectionId,
+        },
+        data: { connectionId: null },
+      })
+    }
+    await tx.connection.delete({
+      where: { id: connectionId },
+    })
+  })
 }
 
 /**

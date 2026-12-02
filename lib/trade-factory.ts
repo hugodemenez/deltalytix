@@ -19,6 +19,7 @@ export function createTradeWithDefaults(input: Partial<Trade>): Trade {
     closeDate: input.closeDate || new Date().toISOString(),
     pnl: input.pnl || 0,
     commission: input.commission || 0,
+    feeBreakdown: input.feeBreakdown ?? null,
     timeInPosition: input.timeInPosition || 0,
     side: input.side || "",
     comment: input.comment || "",

@@ -25,6 +25,10 @@ model Trade {
   userId            String
   side              String?  @default("")
   commission        Float    @default(0)
+  /// Per-fill-pair Tradovate fee lines (commission, exchange, clearing, NFA,
+  /// brokerage, order routing). Null on pre-breakdown rows and non-Tradovate
+  /// trades. `commission` remains the sum of the connection's includedFeeTypes.
+  feeBreakdown      Json?
   createdAt         DateTime @default(now())
   /// User-authored trade note. Encrypted at rest (`jrn:v1:` AES-256-GCM).
   comment           String?

@@ -1,6 +1,6 @@
 import 'server-only'
 import { revalidateTag, updateTag } from 'next/cache'
-import type { Trade } from '@/prisma/generated/prisma/client'
+import { Prisma, type Trade } from '@/prisma/generated/prisma/client'
 import { prisma, prismaBase } from '@/lib/prisma'
 import { decryptConnectionToken } from '@/lib/connection-token-crypto'
 import { generatePersistedTradeUUID, RITHMIC_PROTOCOL_TRADE_TAG } from '@/lib/trade-id-utils'
@@ -570,7 +570,7 @@ function tradeCreateRow(
   trade: Trade & AnnotatedProtocolTrade,
   userId: string,
   accountId: string | null,
-): Trade {
+): Prisma.TradeCreateManyInput {
   return {
     ...trade,
     userId,
@@ -582,6 +582,7 @@ function tradeCreateRow(
     images: trade.images ?? [],
     groupId: trade.groupId ?? '',
     tags: trade.tags ?? [RITHMIC_PROTOCOL_TRADE_TAG],
+    feeBreakdown: trade.feeBreakdown ?? Prisma.DbNull,
   }
 }
 
