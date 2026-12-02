@@ -1338,10 +1338,11 @@ async function linkTradovateAccountsToConnection(params: {
     userId,
     accountNumbers,
     connectionId: connection.id,
-    attach: async (attachedNumbers) => {
+    attach: async (attachedNumbers, client) => {
       await upsertAccountsForNumbers(userId, accountNumbers, connection.id, {
         reassignConnection,
         attachedNumbers,
+        client,
       })
     },
   })
@@ -2156,12 +2157,12 @@ export async function getTradovateTrades(
         userId: resolvedUserId,
         accountNumbers,
         connectionId: connectionForAccounts.id,
-        attach: async (attachedNumbers) => {
+        attach: async (attachedNumbers, client) => {
           await upsertAccountsForNumbers(
             resolvedUserId,
             accountNumbers,
             connectionForAccounts.id,
-            { reassignConnection: false, attachedNumbers },
+            { reassignConnection: false, attachedNumbers, client },
           )
         },
       })

@@ -13,57 +13,50 @@ export async function upsertAccountsForNumbers(
   userId: string,
   accountNumbers: string[],
   connectionId?: string | null,
-  options?: { reassignConnection?: boolean; attachedNumbers?: string[] },
+  options?: {
+    reassignConnection?: boolean
+    attachedNumbers?: string[]
+    client?: typeof prisma
+  },
 ): Promise<Map<string, string>> {
   const uniqueNumbers = [...new Set(accountNumbers.filter(Boolean))]
   const accountIdByNumber = new Map<string, string>()
   const reassignConnection = options?.reassignConnection !== false
+  const db = options?.client ?? prisma
 
   if (uniqueNumbers.length === 0) {
     return accountIdByNumber
   }
 
   // Lock each account in a stable order so overlapping upserts cannot
-  // mis-attribute a concurrent attach, and cannot deadlock each other.
+  // deadlock each other.
   uniqueNumbers.sort()
 
-  for (const number of uniqueNumbers) {
-    const result = await prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<
-        Array<{ id: string; connectionId: string | null }>
-      >`
-        SELECT id, "connectionId"
-        FROM "Account"
-        WHERE number = ${number} AND "userId" = ${userId}
-        FOR UPDATE
-      `
-      let existing = locked[0] ?? null
-      let previousConnectionId = existing?.connectionId ?? null
+  const upsertOne = async (tx: typeof prisma, number: string) => {
+    const locked = await tx.$queryRaw<
+      Array<{ id: string; connectionId: string | null }>
+    >`
+      SELECT id, "connectionId"
+      FROM "Account"
+      WHERE number = ${number} AND "userId" = ${userId}
+      FOR UPDATE
+    `
+    let account: { id: string; number: string; connectionId: string | null }
+    let previousConnectionId = locked[0]?.connectionId ?? null
+    let created = false
 
-      let account: { id: string; number: string; connectionId: string | null }
+    if (!locked[0]) {
       try {
-        account = await tx.account.upsert({
-          where: {
-            number_userId: {
-              number,
-              userId,
-            },
-          },
-          // Keep a non-empty update so Prisma emits INSERT ... ON CONFLICT.
-          // An in-flight sync can pass reassignConnection: false to avoid
-          // undoing a relink. OAuth / explicit link keep the default and
-          // may take over an account from an expired connection.
-          update:
-            reassignConnection && connectionId
-              ? { connectionId }
-              : { number },
-          create: {
+        account = await tx.account.create({
+          data: {
             number,
             userId,
             ...(connectionId ? { connectionId } : {}),
           },
           select: { id: true, number: true, connectionId: true },
         })
+        created = true
+        previousConnectionId = null
       } catch (error) {
         if ((error as { code?: string }).code !== "P2002") throw error
         const conflicted = await tx.$queryRaw<
@@ -77,32 +70,45 @@ export async function upsertAccountsForNumbers(
         const row = conflicted[0]
         if (!row) throw error
         account = row
-        existing = row
         previousConnectionId = row.connectionId
+        created = false
       }
+    } else {
+      account = { ...locked[0], number }
+      if (reassignConnection && connectionId && previousConnectionId !== connectionId) {
+        account = await tx.account.update({
+          where: { id: account.id },
+          data: { connectionId },
+          select: { id: true, number: true, connectionId: true },
+        })
+      }
+    }
 
-      let attached = false
-      if (connectionId) {
-        if (!reassignConnection && account.connectionId == null) {
-          // Only attach if the row is still unowned. A relink that commits
-          // between the upsert read and this write must not be overwritten.
-          const updated = await tx.account.updateMany({
-            where: { id: account.id, connectionId: null },
-            data: { connectionId },
-          })
-          attached = updated.count > 0
-        } else if (
-          reassignConnection
-            ? previousConnectionId !== connectionId
-            : !existing && account.connectionId === connectionId
-        ) {
-          attached = true
-        }
+    let attached = false
+    if (connectionId) {
+      if (created && account.connectionId === connectionId) {
+        attached = true
+      } else if (!reassignConnection && account.connectionId == null) {
+        const updated = await tx.account.updateMany({
+          where: { id: account.id, connectionId: null },
+          data: { connectionId },
+        })
+        attached = updated.count > 0
+      } else if (
+        reassignConnection &&
+        previousConnectionId !== connectionId &&
+        account.connectionId === connectionId
+      ) {
+        attached = true
       }
-      return { id: account.id, number: account.number, attached }
-    })
-    // Record immediately so a later account in this loop can fail and the
-    // caller can still roll back only the links this call created.
+    }
+    return { id: account.id, number: account.number, attached }
+  }
+
+  for (const number of uniqueNumbers) {
+    const result = options?.client
+      ? await upsertOne(db, number)
+      : await prisma.$transaction((tx) => upsertOne(tx as typeof prisma, number))
     if (result.attached) options?.attachedNumbers?.push(result.number)
     accountIdByNumber.set(result.number, result.id)
   }

@@ -355,9 +355,61 @@ async function backfillTradovateCommissions(
       latest = await readLatestIncludedFeeTypes(client)
     }
 
+    const incomingCoversLatest =
+      latest != null &&
+      group.feeBreakdown != null &&
+      fillFeeCoversIncludedTypes(group.feeBreakdown, latest)
+    const mayWriteCommission =
+      group.applyResolvedCommission || incomingCoversLatest
+    const shouldResolve =
+      mayWriteCommission &&
+      (Boolean(readLatestIncludedFeeTypes) ||
+        Boolean(resolveCommissionFromBreakdown) ||
+        group.commissionChanged ||
+        incomingCoversLatest)
+    if (!group.feeBreakdown && !shouldResolve) return 0
+
+    const rows = await client.trade.findMany({
+      where: { id: { in: chunk }, userId },
+      select: { id: true, commission: true, feeBreakdown: true },
+    })
+    const mergeIds: string[] = []
+    const idsByCommission = new Map<number, string[]>()
+    for (const row of rows) {
+      const stored = parseTradovateFeeBreakdown(row.feeBreakdown)
+      const merged = mergeTradovateFeeBreakdowns(stored, group.feeBreakdown)
+      if (
+        group.feeBreakdown &&
+        !tradovateFeeBreakdownsEqual(stored, merged)
+      ) {
+        mergeIds.push(row.id)
+      }
+      if (!shouldResolve) continue
+      const resolved =
+        latest != null
+          ? commissionFromFeeBreakdown(merged, latest)
+          : resolveCommissionFromBreakdown
+            ? resolveCommissionFromBreakdown(merged)
+            : null
+      // When the latest preference is known and the merged breakdown
+      // does not cover it, keep the stored commission.
+      const next =
+        resolved != null
+          ? resolved
+          : latest != null
+            ? null
+            : group.commissionChanged
+              ? group.commission
+              : null
+      if (next == null || next === row.commission) continue
+      const ids = idsByCommission.get(next)
+      if (ids) ids.push(row.id)
+      else idsByCommission.set(next, [row.id])
+    }
+
     let count = 0
-    if (group.mergeBreakdown && group.feeBreakdown) {
-      const idList = Prisma.join(chunk.map((id) => Prisma.sql`${id}`))
+    if (mergeIds.length > 0 && group.feeBreakdown) {
+      const idList = Prisma.join(mergeIds.map((id) => Prisma.sql`${id}`))
       const incomingBreakdown = JSON.stringify(group.feeBreakdown)
       const merged = connectionId
         ? await client.$executeRaw`
@@ -377,72 +429,24 @@ async function backfillTradovateCommissions(
           `
       count += Number(merged)
     }
-
-    // A mid-sync fee change can make an incoming breakdown cover the
-    // latest selection even when the precomputed key set was built under
-    // the previous (stricter) selection. Only use incoming coverage — a
-    // stored breakdown alone must not overwrite a manual commission.
-    const incomingCoversLatest =
-      latest != null &&
-      group.feeBreakdown != null &&
-      fillFeeCoversIncludedTypes(group.feeBreakdown, latest)
-    const mayWriteCommission =
-      group.applyResolvedCommission || incomingCoversLatest
-    const shouldResolve =
-      mayWriteCommission &&
-      (Boolean(readLatestIncludedFeeTypes) ||
-        Boolean(resolveCommissionFromBreakdown) ||
-        group.commissionChanged ||
-        incomingCoversLatest)
-    if (shouldResolve) {
-      const rows = await client.trade.findMany({
-        where: { id: { in: chunk }, userId },
-        select: { id: true, commission: true, feeBreakdown: true },
-      })
-      const idsByCommission = new Map<number, string[]>()
-      for (const row of rows) {
-        const resolved = resolveFromMerged(
-          row.feeBreakdown,
-          group.feeBreakdown,
-          latest,
-        )
-        // When the latest preference is known and the merged breakdown
-        // does not cover it, keep the stored commission. Falling back to
-        // a total planned before the lock would overwrite a preserved
-        // value (e.g. after a fee-settings recompute kept $9) with an
-        // older incomplete selection.
-        const next =
-          resolved != null
-            ? resolved
-            : latest != null
-              ? null
-              : group.commissionChanged
-                ? group.commission
-                : null
-        if (next == null || next === row.commission) continue
-        const ids = idsByCommission.get(next)
-        if (ids) ids.push(row.id)
-        else idsByCommission.set(next, [row.id])
-      }
-      for (const [commission, ids] of idsByCommission) {
-        if (connectionId) {
-          count += await updateTradovateCommissionsIfOwned(client, {
+    for (const [commission, ids] of idsByCommission) {
+      if (connectionId) {
+        count += await updateTradovateCommissionsIfOwned(client, {
+          userId,
+          connectionId,
+          ids,
+          commission,
+        })
+      } else {
+        const result = await client.trade.updateMany({
+          where: {
+            id: { in: ids },
             userId,
-            connectionId,
-            ids,
-            commission,
-          })
-        } else {
-          const result = await client.trade.updateMany({
-            where: {
-              id: { in: ids },
-              userId,
-              commission: { not: commission },
-            },
-            data: { commission },
-          })
-          count += result.count
-        }
+            commission: { not: commission },
+          },
+          data: { commission },
+        })
+        count += result.count
       }
     }
     return count
@@ -734,7 +738,7 @@ export async function saveTradesCore(
         userId,
         accountNumbers,
         connectionId: options.connectionId,
-        attach: async (attachedNumbers) => {
+        attach: async (attachedNumbers, client) => {
           accountIdByNumber = await upsertAccountsForNumbers(
             userId,
             accountNumbers,
@@ -742,6 +746,7 @@ export async function saveTradesCore(
             {
               reassignConnection: options.reassignAccountConnection,
               attachedNumbers,
+              client,
             },
           )
         },

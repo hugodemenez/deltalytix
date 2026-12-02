@@ -111,13 +111,19 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
   userId: string
   connectionId: string
   accountNumbers?: readonly string[]
+  client?: typeof prisma
+  deferCacheInvalidation?: boolean
 }): Promise<TradovateCommissionRecomputeResult> {
   const { userId, connectionId } = params
+  const db = params.client ?? prisma
+  const deferCacheInvalidation = Boolean(
+    params.deferCacheInvalidation || params.client,
+  )
 
-  const includedFeeTypes = await readFeePreference(userId, connectionId)
+  const includedFeeTypes = await readFeePreference(userId, connectionId, db)
   if (includedFeeTypes == null) return { ...EMPTY_RECOMPUTE }
 
-  const accounts = await prisma.account.findMany({
+  const accounts = await db.account.findMany({
     where: {
       userId,
       connectionId,
@@ -137,7 +143,7 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
     accountNumbers,
   })
 
-  const trades = await prisma.trade.findMany({
+  const trades = await db.trade.findMany({
     where: tradeScope,
     select: { id: true, commission: true, feeBreakdown: true },
   })
@@ -170,7 +176,7 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
     for (const [commission, ids] of idsByCommission) {
       for (let offset = 0; offset < ids.length; offset += UPDATE_CHUNK_SIZE) {
         const chunk = ids.slice(offset, offset + UPDATE_CHUNK_SIZE)
-        const wrote = await prisma.$transaction(async (tx) => {
+        const runChunk = async (tx: typeof prisma) => {
           await tx.$queryRaw`
             SELECT id
             FROM "Synchronization"
@@ -221,9 +227,14 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
             commission,
           })
           return { count, ids: count > 0 ? stillNeeded : [] }
-        })
+        }
+        const wrote = params.client
+          ? await runChunk(db)
+          : await prisma.$transaction((tx) => runChunk(tx as typeof prisma))
         if (wrote == null) {
-          if (updated > 0) await invalidateTradeCaches(userId)
+          if (updated > 0 && !deferCacheInvalidation) {
+            await invalidateTradeCaches(userId)
+          }
           return { updated, alreadyCorrect, keptCurrentFees }
         }
         updated += wrote.count
@@ -231,7 +242,7 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
       }
     }
   } catch (error) {
-    if (updated > 0) {
+    if (updated > 0 && !deferCacheInvalidation) {
       try {
         await invalidateTradeCaches(userId)
       } catch (cacheError) {
@@ -244,7 +255,7 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
     throw new TradovateCommissionRecomputePartialError(writtenIds, error)
   }
 
-  if (updated > 0) await invalidateTradeCaches(userId)
+  if (updated > 0 && !deferCacheInvalidation) await invalidateTradeCaches(userId)
 
   return { updated, alreadyCorrect, keptCurrentFees }
 }
@@ -413,36 +424,45 @@ export async function attachAndRecomputeMovedTradovateCommissions(params: {
   userId: string
   accountNumbers: string[]
   connectionId: string
-  attach: (attachedNumbers: string[]) => Promise<void>
+  attach: (
+    attachedNumbers: string[],
+    client: typeof prisma,
+  ) => Promise<void>
 }): Promise<void> {
   if (params.accountNumbers.length === 0) return
-  const before = await loadAccountConnectionIds(
-    params.userId,
-    params.accountNumbers,
-  )
-  const attachedNumbers: string[] = []
-  try {
-    await params.attach(attachedNumbers)
-    await recomputeCommissionsIfAccountsMovedToConnection({
+  let updated = 0
+  await prisma.$transaction(async (tx) => {
+    const client = tx as typeof prisma
+    await client.$queryRaw`
+      SELECT id
+      FROM "Synchronization"
+      WHERE id = ${params.connectionId}
+        AND "userId" = ${params.userId}
+        AND service = 'tradovate'
+      FOR UPDATE
+    `
+    const numbers = Prisma.join(
+      [...params.accountNumbers].sort().map((number) => Prisma.sql`${number}`),
+    )
+    await client.$queryRaw`
+      SELECT id
+      FROM "Account"
+      WHERE "userId" = ${params.userId}
+        AND number IN (${numbers})
+      ORDER BY number
+      FOR UPDATE
+    `
+    const attachedNumbers: string[] = []
+    await params.attach(attachedNumbers, client)
+    if (attachedNumbers.length === 0) return
+    const result = await recomputeTradovateCommissionsFromBreakdown({
       userId: params.userId,
       connectionId: params.connectionId,
-      attachedNumbers,
-      before,
+      accountNumbers: attachedNumbers,
+      client,
+      deferCacheInvalidation: true,
     })
-  } catch (error) {
-    try {
-      await revertMovedAccountLinks({
-        userId: params.userId,
-        connectionId: params.connectionId,
-        moved: attachedNumbers,
-        before,
-      })
-    } catch (revertError) {
-      console.error(
-        "[attachAndRecomputeMovedTradovateCommissions] failed to revert account links after attach/recompute failed:",
-        revertError,
-      )
-    }
-    throw error
-  }
+    updated = result.updated
+  }, { timeout: 60_000, maxWait: 10_000 })
+  if (updated > 0) await invalidateTradeCaches(params.userId)
 }
