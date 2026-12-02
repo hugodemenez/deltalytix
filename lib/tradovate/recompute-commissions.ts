@@ -28,6 +28,19 @@ const EMPTY_RECOMPUTE: TradovateCommissionRecomputeResult = {
   keptCurrentFees: 0,
 }
 
+export class TradovateCommissionRecomputePartialError extends Error {
+  writtenIds: string[]
+  override cause: unknown
+
+  constructor(writtenIds: string[], cause: unknown) {
+    super("Tradovate commission recompute failed after partial writes")
+    this.name = "TradovateCommissionRecomputePartialError"
+    this.writtenIds = writtenIds
+    this.cause = cause
+  }
+}
+
+
 export function tradovateRecomputeTradeScope(params: {
   userId: string
   accountIds: string[]
@@ -152,6 +165,7 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
   }
 
   let updated = 0
+  const writtenIds: string[] = []
   try {
     for (const [commission, ids] of idsByCommission) {
       for (let offset = 0; offset < ids.length; offset += UPDATE_CHUNK_SIZE) {
@@ -195,23 +209,25 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
               return next === commission && next !== row.commission
             })
             .map((row) => row.id)
-          if (stillNeeded.length === 0) return 0
+          if (stillNeeded.length === 0) return { count: 0, ids: [] as string[] }
           // Ownership is checked against live Account rows in this UPDATE
           // so a relink after the live-account read cannot let the previous
           // connection overwrite the new owner's commission, including
           // trades whose accountId is still null.
-          return updateTradovateCommissionsIfOwned(tx, {
+          const count = await updateTradovateCommissionsIfOwned(tx, {
             userId,
             connectionId,
             ids: stillNeeded,
             commission,
           })
+          return { count, ids: count > 0 ? stillNeeded : [] }
         })
         if (wrote == null) {
           if (updated > 0) await invalidateTradeCaches(userId)
           return { updated, alreadyCorrect, keptCurrentFees }
         }
-        updated += wrote
+        updated += wrote.count
+        writtenIds.push(...wrote.ids)
       }
     }
   } catch (error) {
@@ -225,7 +241,7 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
         )
       }
     }
-    throw error
+    throw new TradovateCommissionRecomputePartialError(writtenIds, error)
   }
 
   if (updated > 0) await invalidateTradeCaches(userId)
@@ -339,6 +355,7 @@ export async function recomputeCommissionsIfAccountsMovedToConnection(params: {
   attachedNumbers: readonly string[]
   before: ReadonlyMap<string, string | null>
 }): Promise<void> {
+  void params.before
   const movedNumbers = [...new Set(params.attachedNumbers)]
   if (movedNumbers.length === 0) return
   let previousCommissions: Array<{ id: string; commission: number }> = []
@@ -354,12 +371,25 @@ export async function recomputeCommissionsIfAccountsMovedToConnection(params: {
       accountNumbers: movedNumbers,
     })
   } catch (error) {
+    const writtenIds =
+      error instanceof TradovateCommissionRecomputePartialError
+        ? error.writtenIds
+        : []
+    const previousById = new Map(
+      previousCommissions.map((row) => [row.id, row.commission]),
+    )
+    const toRestore = writtenIds
+      .map((id) => {
+        const commission = previousById.get(id)
+        return commission == null ? null : { id, commission }
+      })
+      .filter((row): row is { id: string; commission: number } => row != null)
     try {
-      if (previousCommissions.length > 0) {
+      if (toRestore.length > 0) {
         await restoreTradovateCommissions({
           userId: params.userId,
           connectionId: params.connectionId,
-          rows: previousCommissions,
+          rows: toRestore,
         })
       }
     } catch (restoreError) {
@@ -368,19 +398,8 @@ export async function recomputeCommissionsIfAccountsMovedToConnection(params: {
         restoreError,
       )
     }
-    try {
-      await revertMovedAccountLinks({
-        userId: params.userId,
-        connectionId: params.connectionId,
-        moved: movedNumbers,
-        before: params.before,
-      })
-    } catch (revertError) {
-      console.error(
-        "[recomputeCommissionsIfAccountsMovedToConnection] failed to revert account links after a failed recompute:",
-        revertError,
-      )
-    }
+    // Link rollback stays in attachAndRecomputeMovedTradovateCommissions
+    // so a successful retry is not undone by a second revert.
     throw error
   }
 }

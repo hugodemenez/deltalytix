@@ -23,62 +23,88 @@ export async function upsertAccountsForNumbers(
     return accountIdByNumber
   }
 
-  for (const number of uniqueNumbers) {
-    const existing = await prisma.account.findUnique({
-      where: {
-        number_userId: {
-          number,
-          userId,
-        },
-      },
-      select: { id: true, connectionId: true },
-    })
-    const previousConnectionId = existing?.connectionId ?? null
+  // Lock each account in a stable order so overlapping upserts cannot
+  // mis-attribute a concurrent attach, and cannot deadlock each other.
+  uniqueNumbers.sort()
 
-    const account = await prisma.account.upsert({
-      where: {
-        number_userId: {
-          number,
-          userId,
-        },
-      },
-      // Keep a non-empty update so Prisma emits INSERT ... ON CONFLICT.
-      // An in-flight sync can pass reassignConnection: false to avoid
-      // undoing a relink. OAuth / explicit link keep the default and
-      // may take over an account from an expired connection.
-      update:
-        reassignConnection && connectionId
-          ? { connectionId }
-          : { number },
-      create: {
-        number,
-        userId,
-        ...(connectionId ? { connectionId } : {}),
-      },
-      select: { id: true, number: true, connectionId: true },
-    })
-    let attached = false
-    if (connectionId) {
-      if (!reassignConnection && account.connectionId == null) {
-        // Only attach if the row is still unowned. A relink that commits
-        // between the upsert read and this write must not be overwritten.
-        const updated = await prisma.account.updateMany({
-          where: { id: account.id, connectionId: null },
-          data: { connectionId },
+  for (const number of uniqueNumbers) {
+    const result = await prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<
+        Array<{ id: string; connectionId: string | null }>
+      >`
+        SELECT id, "connectionId"
+        FROM "Account"
+        WHERE number = ${number} AND "userId" = ${userId}
+        FOR UPDATE
+      `
+      let existing = locked[0] ?? null
+      let previousConnectionId = existing?.connectionId ?? null
+
+      let account: { id: string; number: string; connectionId: string | null }
+      try {
+        account = await tx.account.upsert({
+          where: {
+            number_userId: {
+              number,
+              userId,
+            },
+          },
+          // Keep a non-empty update so Prisma emits INSERT ... ON CONFLICT.
+          // An in-flight sync can pass reassignConnection: false to avoid
+          // undoing a relink. OAuth / explicit link keep the default and
+          // may take over an account from an expired connection.
+          update:
+            reassignConnection && connectionId
+              ? { connectionId }
+              : { number },
+          create: {
+            number,
+            userId,
+            ...(connectionId ? { connectionId } : {}),
+          },
+          select: { id: true, number: true, connectionId: true },
         })
-        attached = updated.count > 0
-      } else if (
-        reassignConnection
-          ? previousConnectionId !== connectionId
-          : !existing && account.connectionId === connectionId
-      ) {
-        attached = true
+      } catch (error) {
+        if ((error as { code?: string }).code !== "P2002") throw error
+        const conflicted = await tx.$queryRaw<
+          Array<{ id: string; number: string; connectionId: string | null }>
+        >`
+          SELECT id, number, "connectionId"
+          FROM "Account"
+          WHERE number = ${number} AND "userId" = ${userId}
+          FOR UPDATE
+        `
+        const row = conflicted[0]
+        if (!row) throw error
+        account = row
+        existing = row
+        previousConnectionId = row.connectionId
       }
-    }
+
+      let attached = false
+      if (connectionId) {
+        if (!reassignConnection && account.connectionId == null) {
+          // Only attach if the row is still unowned. A relink that commits
+          // between the upsert read and this write must not be overwritten.
+          const updated = await tx.account.updateMany({
+            where: { id: account.id, connectionId: null },
+            data: { connectionId },
+          })
+          attached = updated.count > 0
+        } else if (
+          reassignConnection
+            ? previousConnectionId !== connectionId
+            : !existing && account.connectionId === connectionId
+        ) {
+          attached = true
+        }
+      }
+      return { id: account.id, number: account.number, attached }
+    })
     // Record immediately so a later account in this loop can fail and the
     // caller can still roll back only the links this call created.
-    if (attached) options?.attachedNumbers?.push(account.number)
-    accountIdByNumber.set(account.number, account.id)
+    if (result.attached) options?.attachedNumbers?.push(result.number)
+    accountIdByNumber.set(result.number, result.id)
   }
 
   return accountIdByNumber

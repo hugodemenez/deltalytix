@@ -214,6 +214,7 @@ async function backfillTradovateCommissions(
     commission: number
     commissionChanged: boolean
     applyResolvedCommission: boolean
+    mergeBreakdown: boolean
     feeBreakdown: TradovateFeeBreakdown | null
   }
   const updates: CommissionBreakdownUpdate[] = []
@@ -268,6 +269,7 @@ async function backfillTradovateCommissions(
       commission: nextCommission,
       commissionChanged,
       applyResolvedCommission: canWriteCommission,
+      mergeBreakdown: breakdownChanged,
       feeBreakdown: incomingBreakdown,
     })
   }
@@ -279,6 +281,7 @@ async function backfillTradovateCommissions(
       commission: number
       commissionChanged: boolean
       applyResolvedCommission: boolean
+      mergeBreakdown: boolean
       feeBreakdown: TradovateFeeBreakdown | null
       ids: string[]
     }
@@ -286,7 +289,7 @@ async function backfillTradovateCommissions(
   for (const update of updates) {
     const groupKey = `${update.commissionChanged ? update.commission : "keep"}|${
       update.applyResolvedCommission ? "apply" : "keepFee"
-    }|${
+    }|${update.mergeBreakdown ? "merge" : "keepBreakdown"}|${
       update.feeBreakdown
         ? serializeTradovateFeeBreakdown(update.feeBreakdown)
         : ""
@@ -298,6 +301,7 @@ async function backfillTradovateCommissions(
         commission: update.commission,
         commissionChanged: update.commissionChanged,
         applyResolvedCommission: update.applyResolvedCommission,
+        mergeBreakdown: update.mergeBreakdown,
         feeBreakdown: update.feeBreakdown,
         ids: [update.id],
       })
@@ -325,6 +329,7 @@ async function backfillTradovateCommissions(
       commission: number
       commissionChanged: boolean
       applyResolvedCommission: boolean
+      mergeBreakdown: boolean
       feeBreakdown: TradovateFeeBreakdown | null
     },
     chunk: string[],
@@ -351,7 +356,7 @@ async function backfillTradovateCommissions(
     }
 
     let count = 0
-    if (group.feeBreakdown) {
+    if (group.mergeBreakdown && group.feeBreakdown) {
       const idList = Prisma.join(chunk.map((id) => Prisma.sql`${id}`))
       const incomingBreakdown = JSON.stringify(group.feeBreakdown)
       const merged = connectionId
