@@ -38,8 +38,31 @@ export async function deleteConnectionAction(
     return { error: 'NOT_FOUND' }
   }
 
-  await prisma.connection.delete({
-    where: { id: connectionId },
+  // Null Account.connectionId in a stable lock order before delete.
+  // The FK is ON DELETE SET NULL with no ORDER BY, which can deadlock
+  // with a relink that already holds one of the accounts FOR UPDATE.
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT id
+      FROM "Synchronization"
+      WHERE id = ${connectionId} AND "userId" = ${userId}
+      FOR UPDATE
+    `
+    await tx.$queryRaw`
+      SELECT a.id
+      FROM "Account" AS a
+      WHERE a."connectionId" = ${connectionId}
+        AND a."userId" = ${userId}
+      ORDER BY a.number COLLATE "C"
+      FOR UPDATE
+    `
+    await tx.account.updateMany({
+      where: { connectionId, userId },
+      data: { connectionId: null },
+    })
+    await tx.connection.delete({
+      where: { id: connectionId },
+    })
   })
   await invalidateConnectionsPageCache(userId)
 

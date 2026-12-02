@@ -1,4 +1,5 @@
 import { Prisma } from "@/prisma/generated/prisma/client"
+import { sortAccountNumbersForLock } from "@/lib/account-lock-order"
 
 type OwnedWriteClient = {
   $queryRaw: (
@@ -44,7 +45,7 @@ export async function lockTradovateConnectionAccounts(
   const numberFilter =
     accountNumbers && accountNumbers.length > 0
       ? Prisma.sql`AND a.number IN (${Prisma.join(
-          [...accountNumbers].sort().map((number) => Prisma.sql`${number}`),
+          sortAccountNumbersForLock(accountNumbers).map((number) => Prisma.sql`${number}`),
         )})`
       : Prisma.empty
   await client.$queryRaw`
@@ -53,7 +54,7 @@ export async function lockTradovateConnectionAccounts(
     WHERE a."userId" = ${userId}
       AND a."connectionId" = ${connectionId}
       ${numberFilter}
-    ORDER BY a.number
+    ORDER BY a.number COLLATE "C"
     FOR UPDATE
   `
 }

@@ -3,6 +3,7 @@
 import { encryptConnectionToken } from '@/lib/connection-token-crypto'
 import { defaultDailySyncTime } from '@/lib/daily-sync-schedule'
 import { prisma } from '@/lib/prisma'
+import { sortAccountNumbersForLock } from '@/lib/account-lock-order'
 import { supportsDailySync } from '@/app/[locale]/dashboard/connections/daily-sync-services'
 
 /**
@@ -30,7 +31,7 @@ export async function upsertAccountsForNumbers(
 
   // Lock each account in a stable order so overlapping upserts cannot
   // deadlock each other.
-  uniqueNumbers.sort()
+  const lockedNumbers = sortAccountNumbersForLock(uniqueNumbers)
 
   const upsertOne = async (tx: typeof prisma, number: string) => {
     const locked = await tx.$queryRaw<
@@ -114,7 +115,7 @@ export async function upsertAccountsForNumbers(
     return { id: account.id, number: account.number, attached }
   }
 
-  for (const number of uniqueNumbers) {
+  for (const number of lockedNumbers) {
     const result = options?.client
       ? await upsertOne(db, number)
       : await prisma.$transaction((tx) => upsertOne(tx as typeof prisma, number))

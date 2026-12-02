@@ -30,6 +30,7 @@ import {
   updateTradovateCommissionsIfOwned,
 } from "@/lib/tradovate/update-owned-commissions"
 import { attachAndRecomputeMovedTradovateCommissions } from "@/lib/tradovate/recompute-commissions"
+import { compareAccountNumbersForLock } from "@/lib/account-lock-order"
 import { normalizeTradeDates } from "@/lib/trades/normalize-trade-date"
 import {
   createManyTradesInChunks,
@@ -804,6 +805,15 @@ export async function saveTradesCore(
     // fail the whole import on timeout and hold row locks for the duration.
     // A later chunk can fail after earlier chunks are committed. That count
     // has to come back so the cache is dropped and the UI shows the rows.
+    // Acquire Account FOR KEY SHARE locks in the same C-collation number
+    // order as relink FOR UPDATE locks, so a multi-account insert cannot
+    // deadlock with a concurrent attach.
+    userAssignedTrades = [...userAssignedTrades].sort((left, right) =>
+      compareAccountNumbersForLock(
+        left.accountNumber ?? "",
+        right.accountNumber ?? "",
+      ) || compareAccountNumbersForLock(left.id, right.id),
+    )
     const allowFeeBreakdown = Boolean(options.backfillCommissions)
     const toInsertData = (trades: Trade[]) =>
       trades.map((trade) => ({
@@ -834,12 +844,19 @@ export async function saveTradesCore(
           const ownedNumbers = new Set(
             liveAccounts.map((account) => account.number),
           )
-          const insertable = latestTrades.filter((trade) =>
-            trade.accountId
-              ? ownedIds.has(trade.accountId)
-              : Boolean(trade.accountNumber) &&
-                ownedNumbers.has(trade.accountNumber),
-          )
+          const insertable = latestTrades
+            .filter((trade) =>
+              trade.accountId
+                ? ownedIds.has(trade.accountId)
+                : Boolean(trade.accountNumber) &&
+                  ownedNumbers.has(trade.accountNumber),
+            )
+            .sort((left, right) =>
+              compareAccountNumbersForLock(
+                left.accountNumber ?? "",
+                right.accountNumber ?? "",
+              ) || compareAccountNumbersForLock(left.id, right.id),
+            )
           for (const trade of insertable) tradesById.set(trade.id, trade)
           return tx.trade.createMany({
             data: toInsertData(insertable),
