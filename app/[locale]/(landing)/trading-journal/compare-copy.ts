@@ -11,6 +11,9 @@ export const COMPARE_COPY_BY_LOCALE = {
       viewMore: "View more →",
       afterHeading: "Start free, forever.",
       afterLede: "Unlimited from 19.99/month when you need more than 2 weeks. Or Lifetime.",
+      // Black Friday (Dec 1-14): swapped in by ComparePriceLede. Remove with the strip.
+      afterLedeSale: (price: string, until: string) =>
+        `Unlimited from ${price}/mo until ${until}, when you need more than 2 weeks. Or Lifetime.`,
       usOneLiner: "Import your futures. Read P&L in one journal.",
     },
     oneToOne: {
@@ -39,6 +42,9 @@ export const COMPARE_COPY_BY_LOCALE = {
       viewMore: "Voir plus →",
       afterHeading: "Commencez gratuitement, pour de bon.",
       afterLede: "Illimité à partir de 19,99 €/mois quand vous avez besoin de plus de 2 semaines. Ou Lifetime.",
+      // Black Friday (1er-14 déc.) : remplacé par ComparePriceLede. À retirer avec le bandeau.
+      afterLedeSale: (price: string, until: string) =>
+        `Illimité à partir de ${price}/mois jusqu'au ${until}, quand vous avez besoin de plus de 2 semaines. Ou Lifetime.`,
       usOneLiner: "Importez vos futures. Lisez le P&L dans un seul journal.",
     },
     oneToOne: {
