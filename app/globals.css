@@ -634,6 +634,19 @@
     display: block;
   }
 
+  /* Futures hub price line: sale copy only inside the window (boot script). */
+  .bf-lede-sale {
+    display: none;
+  }
+
+  html[data-bf-strip="1"] .bf-lede-sale {
+    display: inline;
+  }
+
+  html[data-bf-strip="1"] .bf-lede-regular {
+    display: none;
+  }
+
   html[data-bf-strip="1"] {
     --promo-banner-height: 28px;
   }
