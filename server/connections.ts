@@ -79,13 +79,18 @@ export async function upsertAccountsForNumbers(
       }
     } else {
       account = { ...locked[0], number }
-      if (reassignConnection && connectionId && previousConnectionId !== connectionId) {
-        account = await tx.account.update({
-          where: { id: account.id },
-          data: { connectionId },
-          select: { id: true, number: true, connectionId: true },
-        })
-      }
+    }
+    if (
+      !created &&
+      reassignConnection &&
+      connectionId &&
+      previousConnectionId !== connectionId
+    ) {
+      account = await tx.account.update({
+        where: { id: account.id },
+        data: { connectionId },
+        select: { id: true, number: true, connectionId: true },
+      })
     }
 
     let attached = false

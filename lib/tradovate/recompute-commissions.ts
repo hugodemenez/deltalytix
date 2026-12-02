@@ -185,7 +185,7 @@ export async function recomputeTradovateCommissionsFromBreakdown(params: {
               AND service = 'tradovate'
             FOR UPDATE
           `
-          await lockTradovateConnectionAccounts(tx, userId, connectionId)
+          await lockTradovateConnectionAccounts(tx, userId, connectionId, params.accountNumbers)
           const latest = await readFeePreference(userId, connectionId, tx)
           if (
             latest == null ||

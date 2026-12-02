@@ -39,12 +39,20 @@ export async function lockTradovateConnectionAccounts(
   client: Pick<OwnedWriteClient, "$queryRaw">,
   userId: string,
   connectionId: string,
+  accountNumbers?: readonly string[],
 ): Promise<void> {
+  const numberFilter =
+    accountNumbers && accountNumbers.length > 0
+      ? Prisma.sql`AND a.number IN (${Prisma.join(
+          [...accountNumbers].sort().map((number) => Prisma.sql`${number}`),
+        )})`
+      : Prisma.empty
   await client.$queryRaw`
     SELECT a.id
     FROM "Account" AS a
     WHERE a."userId" = ${userId}
       AND a."connectionId" = ${connectionId}
+      ${numberFilter}
     ORDER BY a.number
     FOR UPDATE
   `
