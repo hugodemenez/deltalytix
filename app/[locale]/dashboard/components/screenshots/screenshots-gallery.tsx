@@ -403,6 +403,7 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
                   const outcome = t(outcomeLabelKey(entry.outcome))
                   const { date, duration, accounts } = describe(tile)
                   const metadataId = `${titleId}-tile-${index}`
+                  const accountId = `${metadataId}-account`
 
                   return (
                     <li key={tile.key} className="min-w-0">
@@ -423,7 +424,7 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
                           outcome,
                           pnl,
                         })}
-                        aria-describedby={metadataId}
+                        aria-describedby={`${metadataId} ${accountId}`}
                         className="group flex w-full flex-col overflow-hidden rounded-lg border bg-background text-left transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-ring"
                       >
                         <div className="relative aspect-video w-full overflow-hidden bg-muted">
@@ -456,7 +457,7 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
                               </span>
                             )}
                           </div>
-                          <p className="text-xs break-words text-muted-foreground">{accounts}</p>
+                          <p id={accountId} className="text-xs break-words text-muted-foreground">{accounts}</p>
                         </div>
                       </button>
                     </li>
@@ -550,9 +551,9 @@ function TileImage({ src, enqueueThumbnail }: {
     let objectUrl: string | undefined
     // Fetch exposes rate-limit headers and keeps the browser from issuing a
     // second thumbnail request when the image is rendered.
-    const cancelQueuedLoad = enqueueThumbnail(async () => {
+    async function loadThumbnail() {
       try {
-        const blob = await fetchInlineThumbnail(url, controller.signal)
+        const blob = await fetchInlineThumbnail(url, controller.signal, enqueueThumbnail)
         if (controller.signal.aborted) return
         if (!blob) {
           setStatus('error')
@@ -563,10 +564,10 @@ function TileImage({ src, enqueueThumbnail }: {
       } catch {
         if (!controller.signal.aborted) setStatus('error')
       }
-    })
+    }
+    void loadThumbnail()
 
     return () => {
-      cancelQueuedLoad()
       controller.abort()
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }

@@ -208,6 +208,7 @@ describe('Screenshots gallery widget', () => {
     expect(gallery.getAllByRole('listitem')).toHaveLength(24)
     expect(gallery.getAllByText('Dec 8, 2026, 9:30 AM')).toHaveLength(24)
     expect(gallery.getAllByText('2m 5s')).toHaveLength(24)
+    expect(gallery.getAllByRole('button', { name: /Open screenshot of MNQ/, description: /ACC-1/ })).toHaveLength(24)
     expect(region.querySelectorAll('img')).toHaveLength(0)
     expect(fetchThumbnail).not.toHaveBeenCalled()
     await act(async () => reveal[0](false, true))
@@ -393,6 +394,48 @@ describe('Screenshots gallery widget', () => {
     expect(image.getAttribute('src')).toMatch(/^blob:/)
     fireEvent.load(image)
     expect(image.classList.contains('opacity-0')).toBe(false)
+  })
+
+  it('times out a stalled response body, releases the slot, and retries after backoff', async () => {
+    const reveal = mockIntersections()
+    const fetchThumbnail = vi.fn<typeof fetch>(async () => new Response('thumbnail'))
+      .mockImplementationOnce(async (_url, options) => {
+        const signal = options!.signal!
+        const response = new Response()
+        vi.spyOn(response, 'blob').mockImplementation(() => new Promise<Blob>((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        }))
+        return response
+      })
+    for (let index = 0; index < 3; index++) {
+      fetchThumbnail.mockImplementationOnce(async (_url, options) => new Promise<Response>((_resolve, reject) => {
+        const signal = options!.signal!
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      }))
+    }
+    vi.stubGlobal('fetch', fetchThumbnail)
+    trades = [trade('trade-1', ['first', 'second', 'third', 'fourth', 'fifth'])]
+    render(<ScreenshotsGallery />)
+    const tiles = await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
+
+    vi.useFakeTimers()
+    await act(async () => reveal.forEach((intersect) => intersect(true)))
+    await act(() => vi.advanceTimersByTimeAsync(14_999))
+    expect(fetchThumbnail).toHaveBeenCalledTimes(4)
+    expect(tiles[0].querySelector('img')).toBeNull()
+
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(fetchThumbnail.mock.calls[0][1]?.signal?.aborted).toBe(true)
+    expect(fetchThumbnail).toHaveBeenCalledTimes(5)
+    expect(fetchThumbnail.mock.calls[4][0]).toBe(`${trades[0].images[4]}&w=320`)
+
+    await act(() => vi.advanceTimersByTimeAsync(999))
+    expect(fetchThumbnail).toHaveBeenCalledTimes(5)
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(fetchThumbnail).toHaveBeenCalledTimes(9)
+    expect(fetchThumbnail.mock.calls[5][0]).toBe(fetchThumbnail.mock.calls[0][0])
+    expect(fetchThumbnail.mock.calls[5][1]?.signal?.aborted).toBe(false)
+    expect(tiles[0].querySelector('img')?.getAttribute('src')).toMatch(/^blob:/)
   })
 
   it('honors an HTTP-date Retry-After and shows the placeholder after three retries', async () => {
