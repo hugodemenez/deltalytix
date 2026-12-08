@@ -581,7 +581,7 @@ export const WIDGET_REGISTRY: Record<WidgetType, WidgetConfig> = {
     minWidth: 3,
     minHeight: 1,
     previewHeight: 200,
-    getComponent: () => <ScreenshotsGallery />,
+    getComponent: ({ size }) => <ScreenshotsGallery size={size} />,
     getPreview: () => <ScreenshotsGalleryPreview />,
     getMinimapPreview: () => <ScreenshotsGalleryPreview className="h-full" />
   },

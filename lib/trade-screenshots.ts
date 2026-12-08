@@ -354,9 +354,9 @@ export function parseInlineImage(
 const OPTIMIZABLE_IMAGE_HOSTS = new Set(["fhvmtnvjiotzztimdxbi.supabase.co"])
 
 /**
- * Same-origin static paths and the configured storage host go through the
- * image optimizer. Everything else (API-served inline images, other hosts) is
- * rendered as-is so an unknown host never breaks the grid.
+ * Same-origin static paths and public objects on the configured storage host
+ * go through the image optimizer. Signed URLs must be requested directly so
+ * the optimizer cannot serve them beyond their expiration.
  */
 export function isOptimizableScreenshotSource(src: string): boolean {
   if (src.startsWith("/")) {
@@ -370,7 +370,8 @@ export function isOptimizableScreenshotSource(src: string): boolean {
   try {
     const url = new URL(src)
     return (url.protocol === "https:" || url.protocol === "http:") &&
-      OPTIMIZABLE_IMAGE_HOSTS.has(url.hostname)
+      OPTIMIZABLE_IMAGE_HOSTS.has(url.hostname) &&
+      url.pathname.startsWith("/storage/v1/object/public/")
   } catch {
     return false
   }

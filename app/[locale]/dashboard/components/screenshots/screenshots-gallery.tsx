@@ -37,6 +37,7 @@ import {
 } from './screenshot-outcome'
 import { ScreenshotThumbnail } from './screenshot-thumbnail'
 import { ScreenshotsLightbox } from './screenshots-lightbox'
+import type { WidgetSize } from '../../types/dashboard'
 
 const FILTERS: ScreenshotOutcomeFilter[] = ['all', 'win', 'loss']
 const PAGE_SIZE = 24
@@ -81,7 +82,7 @@ function createScreenshotSignature() {
   }
 }
 
-export function ScreenshotsGallery() {
+export function ScreenshotsGallery({ size }: { size?: WidgetSize }) {
   const { isSharedView } = useData()
   const t = useI18n()
   if (isSharedView) {
@@ -96,19 +97,20 @@ export function ScreenshotsGallery() {
       </Card>
     )
   }
-  return <PrivateScreenshotsGallery />
+  return <PrivateScreenshotsGallery size={size} />
 }
 
-function PrivateScreenshotsGallery() {
+function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
   const t = useI18n()
   const locale = useCurrentLocale()
   const timezone = useUserStore((state) => state.timezone)
   const breakevenRange = useBreakevenStore((state) => state.range)
   const setActiveTab = useDashboardHomeTabsStore((state) => state.setActiveTab)
   const allTrades = useTradesStore((store) => store.trades)
-  const { formattedTrades, isLoading: isDataLoading } = useData()
+  const { formattedTrades, isLoading: isDataLoading, hasFinishedInitialTradeLoad } = useData()
   const accounts = useUserStore((state) => state.accounts)
   const titleId = useId()
+  const isTiny = size === 'tiny'
 
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [filter, setFilter] = useState<ScreenshotOutcomeFilter>('all')
@@ -125,6 +127,7 @@ function PrivateScreenshotsGallery() {
   const screenshotSignature = useMemo(() => getScreenshotSignature(allTrades), [getScreenshotSignature, allTrades])
 
   useEffect(() => {
+    if (!hasFinishedInitialTradeLoad) return
     let cancelled = false
     void (async () => {
       try {
@@ -138,7 +141,7 @@ function PrivateScreenshotsGallery() {
     return () => {
       cancelled = true
     }
-  }, [screenshotSignature, reloadToken])
+  }, [hasFinishedInitialTradeLoad, screenshotSignature, reloadToken])
 
   // Use the dashboard's visible trades and live details, including hidden accounts and edits.
   const visibleTrades = useMemo(() => {
@@ -170,7 +173,7 @@ function PrivateScreenshotsGallery() {
     [visibleTrades, breakevenRange]
   )
   const counts = useMemo(() => countScreenshotsByOutcome(entries), [entries])
-  const tiles = useMemo(() => buildScreenshotTiles(entries, filter), [entries, filter])
+  const tiles = useMemo(() => isTiny ? [] : buildScreenshotTiles(entries, filter), [entries, filter, isTiny])
   const openIndex = selection ? findScreenshotTileIndex(tiles, selection.tile) : -1
   const pageCount = Math.ceil(tiles.length / PAGE_SIZE)
   const currentPage = Math.min(page, Math.max(0, pageCount - 1))
@@ -242,6 +245,51 @@ function PrivateScreenshotsGallery() {
   const isLoading = state.status === 'loading' || (isDataLoading && visibleTrades.length === 0)
   const hasAnyScreenshots = state.status === 'ready' && state.trades.length > 0
 
+  function retry() {
+    setState({ status: 'loading' })
+    setReloadToken((token) => token + 1)
+  }
+
+  if (isTiny) {
+    const format = new Intl.NumberFormat(locale)
+    return (
+      <Card
+        role="region"
+        aria-labelledby={titleId}
+        aria-busy={isLoading}
+        className="flex h-full min-w-0 flex-col justify-center gap-2 overflow-hidden px-3 py-2.5"
+      >
+        <CardTitle id={titleId} className="truncate text-xs font-medium leading-tight tracking-[-0.02em] text-[#686D67] dark:text-muted-foreground">
+          {t('widgets.types.screenshotsGallery')}
+        </CardTitle>
+        {isLoading ? (
+          <Skeleton aria-hidden className="h-5 w-32 max-w-full" />
+        ) : state.status === 'error' ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label={`${t('dashboard.screenshots.loadError')} ${t('dashboard.screenshots.retry')}`}
+            className="h-6 self-start px-2"
+            onClick={retry}
+          >
+            {t('dashboard.screenshots.retry')}
+          </Button>
+        ) : (
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums">
+            <span className="text-xl font-semibold leading-none tracking-[-0.025em]">{format.format(counts.all)}</span>
+            <span className={cn('text-xs', OUTCOME_PNL_CLASSES.win)}>
+              {t('dashboard.screenshots.summary.wins', { count: format.format(counts.win) })}
+            </span>
+            <span className={cn('text-xs', OUTCOME_PNL_CLASSES.loss)}>
+              {t('dashboard.screenshots.summary.losses', { count: format.format(counts.loss) })}
+            </span>
+          </div>
+        )}
+      </Card>
+    )
+  }
+
   return (
     <Card className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
       <CardHeader className="shrink-0 p-3">
@@ -267,10 +315,7 @@ function PrivateScreenshotsGallery() {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => {
-                setState({ status: 'loading' })
-                setReloadToken((token) => token + 1)
-              }}
+              onClick={retry}
             >
               {t('dashboard.screenshots.retry')}
             </Button>

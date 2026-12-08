@@ -6,25 +6,25 @@ import type { ScreenshotThumbnailSource } from '@/lib/trade-screenshots'
 
 type ScreenshotThumbnailProps = Pick<
   ComponentProps<typeof Image>,
-  'alt' | 'sizes' | 'loading' | 'className' | 'onLoad' | 'onError'
+  'alt' | 'sizes' | 'loading' | 'fetchPriority' | 'className' | 'onLoad' | 'onError'
 > & {
   thumbnail: ScreenshotThumbnailSource
 }
 
 export function ScreenshotThumbnail({ thumbnail, alt, className, ...props }: ScreenshotThumbnailProps) {
-  if (thumbnail.kind === 'inline') {
-    // The browser selects a width from our authenticated route, without the Next optimizer.
+  if (thumbnail.kind !== 'optimized') {
+    // Let the browser load signed URLs and authenticated variants directly.
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
         {...props}
         alt={alt}
         src={thumbnail.src}
-        srcSet={thumbnail.srcSet}
+        srcSet={thumbnail.kind === 'inline' ? thumbnail.srcSet : undefined}
         className={`absolute inset-0 size-full ${className ?? ''}`}
       />
     )
   }
 
-  return <Image {...props} alt={alt} src={thumbnail.src} className={className} fill unoptimized={thumbnail.kind === 'original'} />
+  return <Image {...props} alt={alt} src={thumbnail.src} className={className} fill />
 }

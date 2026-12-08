@@ -227,11 +227,18 @@ describe("screenshot thumbnails", () => {
     })
   })
 
-  it("optimizes allowed stored sources and leaves other hosts untouched", () => {
+  it("optimizes static paths and public objects on the configured storage host", () => {
     for (const src of ["/shot.png", "https://fhvmtnvjiotzztimdxbi.supabase.co/storage/v1/object/public/trades/a.png"]) {
       expect(getScreenshotThumbnail(src)).toEqual({ kind: "optimized", src })
     }
-    for (const src of ["https://other.test/shot.png", "/shot.png?v=2", "/api/another-image"]) {
+    for (const src of [
+      "https://fhvmtnvjiotzztimdxbi.supabase.co/storage/v1/object/sign/trades/a.png?token=example",
+      "https://fhvmtnvjiotzztimdxbi.supabase.co/storage/v1/object/authenticated/trades/a.png",
+      "https://fhvmtnvjiotzztimdxbi.supabase.co/storage/v1/object/publicity/trades/a.png",
+      "https://other.test/storage/v1/object/public/trades/a.png",
+      "/shot.png?v=2",
+      "/api/another-image",
+    ]) {
       expect(getScreenshotThumbnail(src)).toEqual({ kind: "original", src })
     }
   })
@@ -321,13 +328,13 @@ describe("source safety", () => {
     expect(result?.images).toEqual(["https://cdn.test/ok.png"])
   })
 
-  it("optimizes only same-origin and the storage host", () => {
+  it("optimizes static same-origin paths and excludes other host paths", () => {
     expect(isOptimizableScreenshotSource("/a.png")).toBe(true)
     expect(isOptimizableScreenshotSource("/api/trade-screenshots/x/l1")).toBe(false)
     expect(isOptimizableScreenshotSource("/qa/../api/trade-screenshots/x/l1")).toBe(false)
     expect(
       isOptimizableScreenshotSource("https://fhvmtnvjiotzztimdxbi.supabase.co/x.png")
-    ).toBe(true)
+    ).toBe(false)
     expect(isOptimizableScreenshotSource("https://other.test/x.png")).toBe(false)
   })
 })

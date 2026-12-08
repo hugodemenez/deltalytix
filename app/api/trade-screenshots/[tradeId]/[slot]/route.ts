@@ -17,38 +17,69 @@ import { getSubscriptionDetails } from '@/server/subscription'
 // Allow older uploads above the editor's 5 MB limit. A 14 MB base64 data URL
 // can decode to at most 10.5 MB, even without padding.
 const MAX_SCREENSHOT_DATA_URL_BYTES = 14_000_000
+const MAX_SCREENSHOT_WORKERS = 4
 const MAX_SCREENSHOT_WAITERS = 12
-let availableScreenshotWorkers = 4
-const screenshotWaiters: Array<() => void> = []
+const MAX_USER_SCREENSHOT_WORKERS = 2
+const MAX_USER_SCREENSHOT_WAITERS = 6
+let activeScreenshotWorkers = 0
+
+type UserScreenshotRequests = { active: number; waiting: number }
+const screenshotRequestsByUser = new Map<string, UserScreenshotRequests>()
+const screenshotWaiters: Array<{ user: UserScreenshotRequests; grant: () => void }> = []
 
 type ScreenshotAdmission = 'acquired' | 'aborted' | 'full'
 
-async function acquireScreenshotWorker(signal: AbortSignal): Promise<ScreenshotAdmission> {
-  if (signal.aborted) return 'aborted'
-  if (availableScreenshotWorkers > 0) {
-    availableScreenshotWorkers--
-    return 'acquired'
-  }
-  if (screenshotWaiters.length >= MAX_SCREENSHOT_WAITERS) return 'full'
+function removeIdleScreenshotUser(userId: string, user: UserScreenshotRequests) {
+  if (user.active === 0 && user.waiting === 0) screenshotRequestsByUser.delete(userId)
+}
 
+async function acquireScreenshotWorker(userId: string, signal: AbortSignal): Promise<ScreenshotAdmission> {
+  if (signal.aborted) return 'aborted'
+  const user = screenshotRequestsByUser.get(userId) ?? { active: 0, waiting: 0 }
+  const start = () => {
+    activeScreenshotWorkers++
+    user.active++
+    return 'acquired' as const
+  }
+  if (activeScreenshotWorkers < MAX_SCREENSHOT_WORKERS && user.active < MAX_USER_SCREENSHOT_WORKERS) {
+    screenshotRequestsByUser.set(userId, user)
+    return start()
+  }
+  if (screenshotWaiters.length >= MAX_SCREENSHOT_WAITERS || user.waiting >= MAX_USER_SCREENSHOT_WAITERS) {
+    return 'full'
+  }
+
+  screenshotRequestsByUser.set(userId, user)
+  user.waiting++
   return new Promise((resolve) => {
-    const grant = () => {
-      signal.removeEventListener('abort', abort)
-      resolve('acquired')
+    const waiter = {
+      user,
+      grant: () => {
+        signal.removeEventListener('abort', abort)
+        user.waiting--
+        resolve(start())
+      },
     }
     const abort = () => {
-      screenshotWaiters.splice(screenshotWaiters.indexOf(grant), 1)
+      screenshotWaiters.splice(screenshotWaiters.indexOf(waiter), 1)
+      user.waiting--
+      removeIdleScreenshotUser(userId, user)
       resolve('aborted')
     }
-    screenshotWaiters.push(grant)
+    screenshotWaiters.push(waiter)
     signal.addEventListener('abort', abort, { once: true })
   })
 }
 
-function releaseScreenshotWorker() {
-  const next = screenshotWaiters.shift()
-  if (next) next()
-  else availableScreenshotWorkers++
+function releaseScreenshotWorker(userId: string) {
+  const user = screenshotRequestsByUser.get(userId)!
+  activeScreenshotWorkers--
+  user.active--
+  removeIdleScreenshotUser(userId, user)
+
+  // Skip requests from users already at their active limit.
+  const next = screenshotWaiters.findIndex(({ user }) => user.active < MAX_USER_SCREENSHOT_WORKERS)
+  if (next !== -1) screenshotWaiters.splice(next, 1)[0].grant()
 }
 
 async function resizeThumbnail(bytes: Buffer, width: number, signal: AbortSignal) {
@@ -108,7 +139,16 @@ export async function GET(
 
   const { searchParams } = new URL(request.url)
   const revision = searchParams.get('v')
-  const width = parseScreenshotThumbnailWidth(searchParams.get('w'))
+  const requestedWidth = searchParams.get('w')
+  const width = parseScreenshotThumbnailWidth(requestedWidth)
+  if (requestedWidth !== null && width === null) {
+    return jsonError({
+      code: 'bad_request',
+      message: 'Unsupported screenshot thumbnail width.',
+      hint: 'Use w=320 or w=640 for a thumbnail, or omit w for the original.',
+      request,
+    })
+  }
   const aborted = () => jsonError({
     code: 'bad_request',
     status: 499,
@@ -117,7 +157,7 @@ export async function GET(
     request,
   })
 
-  const admission = await acquireScreenshotWorker(request.signal)
+  const admission = await acquireScreenshotWorker(userId, request.signal)
   if (admission === 'aborted') return aborted()
   if (admission === 'full') {
     return jsonError({
@@ -190,15 +230,20 @@ export async function GET(
     const unchanged = (etag: string) =>
       new NextResponse(null, { status: 304, headers: { ...cacheHeaders, 'ETag': etag } })
 
-    const originalEtag = `"${contentRevision}"`
-    const preferredEtag = width ? `"${contentRevision}-webp-${width}"` : originalEtag
-    if (matchesEtag(preferredEtag)) return unchanged(preferredEtag)
+    const etag = width ? `"${contentRevision}-webp-${width}"` : `"${contentRevision}"`
+    if (matchesEtag(etag)) return unchanged(etag)
 
     const thumbnail = width ? await resizeThumbnail(image.bytes, width, request.signal) : null
     if (request.signal.aborted) return aborted()
+    if (width && !thumbnail) {
+      return jsonError({
+        code: 'unprocessable_entity',
+        message: 'The screenshot thumbnail could not be generated.',
+        hint: 'Open the full screenshot or replace it with a smaller image.',
+        request,
+      })
+    }
     const bytes = thumbnail ?? image.bytes
-    const etag = thumbnail ? preferredEtag : originalEtag
-    if (etag !== preferredEtag && matchesEtag(etag)) return unchanged(etag)
 
     return new NextResponse(new Uint8Array(bytes), {
       headers: {
@@ -217,6 +262,6 @@ export async function GET(
       request,
     })
   } finally {
-    releaseScreenshotWorker()
+    releaseScreenshotWorker(userId)
   }
 }

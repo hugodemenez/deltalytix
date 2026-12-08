@@ -2,11 +2,12 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { hashContent, type TradeScreenshotTrade } from '@/lib/trade-screenshots'
+import { getScreenshotThumbnail, hashContent, type TradeScreenshotTrade } from '@/lib/trade-screenshots'
 import { DEFAULT_BREAKEVEN_RANGE } from '@/types/breakeven'
 import en from '@/locales/en'
 import fr from '@/locales/fr'
 import { getTradeScreenshotsAction } from '@/server/trade-screenshots'
+import { ScreenshotThumbnail } from './screenshot-thumbnail'
 import { ScreenshotsGallery } from './screenshots-gallery'
 
 let trades: TradeScreenshotTrade[]
@@ -16,6 +17,8 @@ let sourceTrades: Array<Pick<TradeScreenshotTrade, 'id' | 'images'> & {
   tags?: string[]
 }> | undefined
 let locale: 'en' | 'fr' = 'en'
+let isDataLoading = false
+let hasFinishedInitialTradeLoad = true
 const user = { timezone: 'America/New_York', accounts: [] }
 const breakeven = { range: DEFAULT_BREAKEVEN_RANGE }
 
@@ -24,7 +27,7 @@ vi.mock('@/lib/trade-screenshots', async (importOriginal) => {
   return { ...original, hashContent: vi.fn(original.hashContent) }
 })
 vi.mock('@/context/data-provider', () => ({
-  useData: () => ({ formattedTrades: trades, isLoading: false, isSharedView: false }),
+  useData: () => ({ formattedTrades: trades, isLoading: isDataLoading, isSharedView: false, hasFinishedInitialTradeLoad }),
 }))
 vi.mock('@/server/trade-screenshots', () => ({
   getTradeScreenshotsAction: vi.fn(async () => ({ trades })),
@@ -67,12 +70,69 @@ afterEach(() => {
   cleanup()
   sourceTrades = undefined
   locale = 'en'
+  isDataLoading = false
+  hasFinishedInitialTradeLoad = true
   vi.clearAllMocks()
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
 describe('Screenshots gallery widget', () => {
+  it.each([false, true])('waits for the initial trade load before fetching (has trades: %s)', async (hasTrades) => {
+    trades = []
+    hasFinishedInitialTradeLoad = false
+    const { rerender } = render(<ScreenshotsGallery />)
+    const region = screen.getByRole('region', { name: 'Screenshots', busy: true })
+    expect(region.querySelector('.animate-pulse')).toBeTruthy()
+    expect(getTradeScreenshotsAction).not.toHaveBeenCalled()
+
+    isDataLoading = true
+    rerender(<ScreenshotsGallery />)
+    expect(getTradeScreenshotsAction).not.toHaveBeenCalled()
+
+    trades = hasTrades ? [trade('trade-1', ['first'])] : []
+    hasFinishedInitialTradeLoad = true
+    rerender(<ScreenshotsGallery />)
+    if (hasTrades) await screen.findByRole('button', { name: /Open screenshot of MNQ/ })
+    isDataLoading = false
+    rerender(<ScreenshotsGallery />)
+    if (!hasTrades) await screen.findByText('No screenshots yet')
+    expect(getTradeScreenshotsAction).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { language: 'en', name: 'Screenshots', wins: 'Wins: 2', losses: 'Losses: 1' },
+    { language: 'fr', name: "Captures d'écran", wins: 'Gagnants : 2', losses: 'Perdants : 1' },
+  ] as const)('shows localized screenshot counts in the tiny widget in $language', async ({ language, name, wins, losses }) => {
+    locale = language
+    trades = [
+      trade('trade-1', ['first', 'second']),
+      { ...trade('trade-2', ['third']), pnl: -30 },
+      { ...trade('trade-3', ['fourth']), pnl: 2 },
+    ]
+    const { rerender } = render(<ScreenshotsGallery size="tiny" />)
+    const widget = within(screen.getByRole('region', { name }))
+    await widget.findByText('4')
+    expect(widget.getByText(wins)).toBeTruthy()
+    expect(widget.getByText(losses)).toBeTruthy()
+    expect(widget.queryByRole('list')).toBeNull()
+    expect(widget.queryByRole('img')).toBeNull()
+
+    rerender(<ScreenshotsGallery size="small" />)
+    expect(screen.getAllByRole('listitem')).toHaveLength(4)
+    expect(getTradeScreenshotsAction).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders a signed storage URL directly in a plain image', () => {
+    const src = 'https://fhvmtnvjiotzztimdxbi.supabase.co/storage/v1/object/sign/trades/a.png?token=example'
+    render(<ScreenshotThumbnail thumbnail={getScreenshotThumbnail(src)} alt="Signed screenshot" />)
+
+    const image = screen.getByRole('img', { name: 'Signed screenshot' })
+    expect(image.getAttribute('src')).toBe(src)
+    expect(image.getAttribute('srcset')).toBeNull()
+    expect(image.getAttribute('data-nimg')).toBeNull()
+  })
+
   it('reuses unchanged screenshot hashes across tag edits and refetches only when images change', async () => {
     const first = 'data:image/png;base64,AAAA'
     const second = 'data:image/png;base64,BBBB'
@@ -208,6 +268,35 @@ describe('Screenshots gallery widget', () => {
     const livePosition = dialog.getByText(first, { selector: '[aria-live="polite"][aria-atomic="true"]' })
     fireEvent.click(dialog.getByRole('button', { name: next }))
     expect(livePosition.textContent).toBe(second)
+  })
+
+  it.each([
+    { language: 'en', alt: 'Trade screenshot, MNQ', error: "Couldn't load the full image.", retry: 'Retry' },
+    { language: 'fr', alt: "Capture d'écran du trade, MNQ", error: 'Impossible de charger l’image en taille réelle.', retry: 'Réessayer' },
+  ] as const)('announces a failed original and lets the user retry in $language', async ({ language, alt, error, retry }) => {
+    locale = language
+    trades = [trade('trade-1', ['first'])]
+    render(<ScreenshotsGallery />)
+    fireEvent.click(await screen.findByRole('button', { name: /MNQ/ }))
+
+    const dialog = within(screen.getByRole('dialog'))
+    const original = dialog.getByRole('img', { name: alt })
+    const originalUrl = trades[0].images[0]
+    expect(original.getAttribute('src')).toBe(originalUrl)
+    fireEvent.error(original)
+
+    const retryButton = dialog.getByRole('button', { name: retry })
+    expect(retryButton.tagName).toBe('BUTTON')
+    expect(retryButton.closest('[aria-live="polite"][aria-atomic="true"]')?.textContent).toContain(error)
+    expect(dialog.getByRole('img', { name: alt }).getAttribute('src')).toBe(`${originalUrl}&w=320`)
+
+    fireEvent.click(retryButton)
+    const reloaded = dialog.getByRole('img', { name: alt })
+    expect(reloaded).not.toBe(original)
+    expect(reloaded.getAttribute('src')).toBe(originalUrl)
+    fireEvent.load(reloaded)
+    expect(dialog.queryByText(error)).toBeNull()
+    expect(reloaded.classList.contains('opacity-0')).toBe(false)
   })
 
   it('retries a failed inline thumbnail once after a delay and keeps the existing fallback', async () => {

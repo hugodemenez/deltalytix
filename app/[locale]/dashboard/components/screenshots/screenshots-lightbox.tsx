@@ -1,7 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
-import Image from 'next/image'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, ImageIcon } from 'lucide-react'
 import {
   Dialog,
@@ -209,6 +208,8 @@ function LightboxImage({
   previousSrc?: string
   nextSrc?: string
 }) {
+  const t = useI18n()
+  const imageArea = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [thumbnailFailed, setThumbnailFailed] = useState(false)
   const thumbnail = thumbnailSrc
@@ -230,7 +231,7 @@ function LightboxImage({
   }, [status, src, previousSrc, nextSrc])
 
   return (
-    <div className="absolute inset-0">
+    <div ref={imageArea} tabIndex={-1} className="absolute inset-0">
       {showThumbnail && (
         <ScreenshotThumbnail
           thumbnail={thumbnail}
@@ -247,18 +248,35 @@ function LightboxImage({
         </div>
       )}
       {status !== 'error' && (
-        <Image
-          src={src}
+        <ScreenshotThumbnail
+          thumbnail={{ kind: 'original', src }}
           alt={alt}
-          fill
           className={cn('object-contain', status !== 'ready' && 'opacity-0')}
           loading="eager"
           fetchPriority="high"
-          unoptimized
           onLoad={() => setStatus('ready')}
           onError={() => setStatus('error')}
         />
       )}
+      <div aria-live="polite" aria-atomic="true" className="absolute inset-x-2 bottom-2 flex justify-center">
+        {status === 'error' && (
+          <div className="flex flex-wrap items-center justify-center gap-x-2 rounded-md border bg-background px-2 py-1 text-sm shadow-sm">
+            <span>{t('dashboard.screenshots.lightbox.loadError')}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-6 px-2"
+              onClick={() => {
+                imageArea.current?.focus({ preventScroll: true })
+                setStatus('loading')
+              }}
+            >
+              {t('dashboard.screenshots.lightbox.retry')}
+            </Button>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
