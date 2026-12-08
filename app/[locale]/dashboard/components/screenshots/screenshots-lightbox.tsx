@@ -37,7 +37,7 @@ interface ScreenshotsLightboxProps {
   describe: (tile: ScreenshotTile) => ScreenshotDetails
   onIndexChange: (index: number | null) => void
   /** Called when the dialog closes so focus can return to the opening tile. */
-  onCloseFocus?: () => void
+  onCloseFocus?: () => boolean
 }
 
 export function ScreenshotsLightbox({
@@ -84,9 +84,8 @@ export function ScreenshotsLightbox({
         className="flex max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-6xl flex-col gap-0 overflow-y-auto p-0 sm:rounded-lg"
         closeLabel={t('dashboard.screenshots.lightbox.close')}
         onCloseAutoFocus={(event) => {
-          if (!onCloseFocus) return
-          event.preventDefault()
-          onCloseFocus()
+          // Only override Radix's default when we actually moved focus.
+          if (onCloseFocus?.()) event.preventDefault()
         }}
         onKeyDown={(event) => {
           if (event.key === 'ArrowLeft') {

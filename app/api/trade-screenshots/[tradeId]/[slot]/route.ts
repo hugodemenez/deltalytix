@@ -5,6 +5,7 @@ import { Prisma } from '@/prisma/generated/prisma/client'
 import {
   freePlanEntryDateCutoff,
   parseInlineImage,
+  hashContent,
   parseInlineScreenshotSlot,
 } from '@/lib/trade-screenshots'
 import { getUserId } from '@/server/auth'
@@ -84,7 +85,11 @@ export async function GET(
       `)
       value = rows[0]?.value ?? null
     }
-    const image = value ? parseInlineImage(value) : null
+    // `?v=` pins the URL to the content the gallery listed; if the slot was
+    // replaced or shifted since, answer 404 instead of serving different bytes.
+    const revision = new URL(request.url).searchParams.get('v')
+    const stale = value && revision ? hashContent(value) !== revision : false
+    const image = value && !stale ? parseInlineImage(value) : null
 
     if (!image) {
       return jsonError({

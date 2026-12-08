@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils'
 import {
   buildScreenshotEntries,
   buildScreenshotTiles,
+  hashContent,
   isOptimizableScreenshotSource,
   countScreenshotsByOutcome,
   type ScreenshotOutcomeFilter,
@@ -69,9 +70,9 @@ export function ScreenshotsGallery() {
       parts.push(
         `${trade.id}:${hashString(
           [
-            images.map(sampleContent).join('\n'),
-            sampleContent(trade.imageBase64),
-            sampleContent(trade.imageBase64Second),
+            images.map(hashContent).join('\n'),
+            hashContent(trade.imageBase64 ?? ''),
+            hashContent(trade.imageBase64Second ?? ''),
           ].join('\u0000')
         )}`
       )
@@ -381,12 +382,13 @@ export function ScreenshotsGallery() {
           setOpenKey(index === null ? null : (tiles[index]?.key ?? null))
         }
         onCloseFocus={() => {
-          const opener = openerRef.current
-          if (opener?.isConnected) {
-            opener.focus()
-          } else {
-            filterRefs.current[FILTERS.indexOf(filter)]?.focus()
-          }
+          const target =
+            openerRef.current?.isConnected
+              ? openerRef.current
+              : filterRefs.current[FILTERS.indexOf(filter)]
+          if (!target?.isConnected) return false
+          target.focus()
+          return true
         }}
       />
     </section>
@@ -414,14 +416,6 @@ function TileImage({ src, alt }: { src: string; alt: string }) {
       onError={() => setFailed(true)}
     />
   )
-}
-
-/** Length plus head and tail: cheap even for multi-megabyte inline images. */
-function sampleContent(value: string | null | undefined): string {
-  if (!value) return ''
-  return value.length <= 160
-    ? value
-    : `${value.length}:${value.slice(0, 80)}:${value.slice(-80)}`
 }
 
 function hashString(value: string): string {

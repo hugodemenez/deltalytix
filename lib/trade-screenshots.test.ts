@@ -295,3 +295,26 @@ describe("slots and free plan window", () => {
     expect(cutoff.getTime()).toBe(new Date(2026, 10, 24, 0, 0, 0, 0).getTime())
   })
 })
+
+describe("tile keys and local URLs with a query", () => {
+  it("keeps a surviving image's key stable when a sibling is removed", () => {
+    const before = buildScreenshotTiles(
+      buildScreenshotEntries([trade({ id: "a", images: ["1.png", "2.png"] })])
+    )
+    const after = buildScreenshotTiles(
+      buildScreenshotEntries([trade({ id: "a", images: ["2.png"] })])
+    )
+    expect(after[0].key).toBe(before[1].key)
+  })
+
+  it("distinguishes repeated identical images", () => {
+    const tiles = buildScreenshotTiles(
+      buildScreenshotEntries([trade({ images: ["s.png", "s.png"] })])
+    )
+    expect(new Set(tiles.map((tile) => tile.key)).size).toBe(2)
+  })
+
+  it("never optimizes a local URL that carries a query string", () => {
+    expect(isOptimizableScreenshotSource("/shots/a.png?v=2")).toBe(false)
+  })
+})

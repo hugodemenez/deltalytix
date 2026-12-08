@@ -217,6 +217,7 @@ export type ScreenshotEntry = {
   accountNumbers: string[]
   accountIds: Array<string | null>
   images: string[]
+  imageKeys: string[]
 }
 
 export type ScreenshotTile = {
@@ -261,6 +262,7 @@ export function buildScreenshotEntries(
         accountNumbers: [trade.accountNumber],
         accountIds: [trade.accountId],
         images: trade.images,
+        imageKeys: trade.imageKeys,
       })
       continue
     }
@@ -297,8 +299,19 @@ export function buildScreenshotTiles(
   const tiles: ScreenshotTile[] = []
   for (const entry of entries) {
     if (filter !== "all" && entry.outcome !== filter) continue
+    // Key by image identity (plus an occurrence counter for repeats) so a
+    // removed or reordered screenshot never shifts onto another tile's key.
+    const seen = new Map<string, number>()
     entry.images.forEach((src, imageIndex) => {
-      tiles.push({ key: `${entry.key}#${imageIndex}`, entry, src, imageIndex })
+      const identity = entry.imageKeys[imageIndex] ?? src
+      const occurrence = seen.get(identity) ?? 0
+      seen.set(identity, occurrence + 1)
+      tiles.push({
+        key: `${entry.key}#${identity}#${occurrence}`,
+        entry,
+        src,
+        imageIndex,
+      })
     })
   }
   return tiles
@@ -342,7 +355,11 @@ const OPTIMIZABLE_IMAGE_HOSTS = new Set(["fhvmtnvjiotzztimdxbi.supabase.co"])
 export function isOptimizableScreenshotSource(src: string): boolean {
   if (src.startsWith("/")) {
     const local = parseLocalPath(src)
-    return local !== null && !local.pathname.startsWith("/api/")
+    return (
+      local !== null &&
+      local.search === "" &&
+      !local.pathname.startsWith("/api/")
+    )
   }
   try {
     return OPTIMIZABLE_IMAGE_HOSTS.has(new URL(src).hostname)
