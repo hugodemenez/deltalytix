@@ -14,21 +14,22 @@ import {
 import { getUserId } from '@/server/auth'
 import { getSubscriptionDetails } from '@/server/subscription'
 
-// Allow older uploads above the editor's 5 MB limit while bounding thumbnail work.
-const MAX_THUMBNAIL_DATA_URL_LENGTH = 14_000_000
-const MAX_THUMBNAIL_WAITERS = 12
-let availableThumbnailWorkers = 4
-const thumbnailWaiters: Array<() => void> = []
+// Allow older uploads above the editor's 5 MB limit. A 14 MB base64 data URL
+// can decode to at most 10.5 MB, even without padding.
+const MAX_SCREENSHOT_DATA_URL_BYTES = 14_000_000
+const MAX_SCREENSHOT_WAITERS = 12
+let availableScreenshotWorkers = 4
+const screenshotWaiters: Array<() => void> = []
 
-type ThumbnailAdmission = 'acquired' | 'aborted' | 'full'
+type ScreenshotAdmission = 'acquired' | 'aborted' | 'full'
 
-async function acquireThumbnailWorker(signal: AbortSignal): Promise<ThumbnailAdmission> {
+async function acquireScreenshotWorker(signal: AbortSignal): Promise<ScreenshotAdmission> {
   if (signal.aborted) return 'aborted'
-  if (availableThumbnailWorkers > 0) {
-    availableThumbnailWorkers--
+  if (availableScreenshotWorkers > 0) {
+    availableScreenshotWorkers--
     return 'acquired'
   }
-  if (thumbnailWaiters.length >= MAX_THUMBNAIL_WAITERS) return 'full'
+  if (screenshotWaiters.length >= MAX_SCREENSHOT_WAITERS) return 'full'
 
   return new Promise((resolve) => {
     const grant = () => {
@@ -36,18 +37,18 @@ async function acquireThumbnailWorker(signal: AbortSignal): Promise<ThumbnailAdm
       resolve('acquired')
     }
     const abort = () => {
-      thumbnailWaiters.splice(thumbnailWaiters.indexOf(grant), 1)
+      screenshotWaiters.splice(screenshotWaiters.indexOf(grant), 1)
       resolve('aborted')
     }
-    thumbnailWaiters.push(grant)
+    screenshotWaiters.push(grant)
     signal.addEventListener('abort', abort, { once: true })
   })
 }
 
-function releaseThumbnailWorker() {
-  const next = thumbnailWaiters.shift()
+function releaseScreenshotWorker() {
+  const next = screenshotWaiters.shift()
   if (next) next()
-  else availableThumbnailWorkers++
+  else availableScreenshotWorkers++
 }
 
 async function resizeThumbnail(bytes: Buffer, width: number, signal: AbortSignal) {
@@ -116,18 +117,16 @@ export async function GET(
     request,
   })
 
-  if (width) {
-    const admission = await acquireThumbnailWorker(request.signal)
-    if (admission === 'aborted') return aborted()
-    if (admission === 'full') {
-      return jsonError({
-        code: 'rate_limited',
-        message: 'Too many screenshot thumbnails are loading.',
-        hint: 'Retry the thumbnail after the indicated delay.',
-        request,
-        headers: { 'Retry-After': String(THUMBNAIL_RETRY_SECONDS) },
-      })
-    }
+  const admission = await acquireScreenshotWorker(request.signal)
+  if (admission === 'aborted') return aborted()
+  if (admission === 'full') {
+    return jsonError({
+      code: 'rate_limited',
+      message: 'Too many screenshots are loading.',
+      hint: 'Retry the screenshot after the indicated delay.',
+      request,
+      headers: { 'Retry-After': String(THUMBNAIL_RETRY_SECONDS) },
+    })
   }
 
   try {
@@ -136,43 +135,37 @@ export async function GET(
     if (request.signal.aborted) return aborted()
     const isSubscribed = subscription?.isActive || false
 
-    // Project only the requested image so a page of inline screenshots never
-    // re-reads every blob of the trade for each request. Ownership and the
-    // free-plan cutoff are part of the same query.
+    // Project only the requested image and leave oversized values in PostgreSQL.
     const cutoff = isSubscribed ? null : freePlanEntryDateCutoff()
-    const ownedTrade = {
-      id: tradeId,
-      userId,
-      ...(cutoff ? { entryDate: { gte: cutoff } } : {}),
-    }
-    let value: string | null = null
-    if (slot === 'l1') {
-      const trade = await prisma.trade.findFirst({
-        where: ownedTrade,
-        select: { imageBase64: true },
-      })
-      value = trade?.imageBase64 ?? null
-    } else if (slot === 'l2') {
-      const trade = await prisma.trade.findFirst({
-        where: ownedTrade,
-        select: { imageBase64Second: true },
-      })
-      value = trade?.imageBase64Second ?? null
-    } else {
-      const rows = await prisma.$queryRaw<Array<{ value: string | null }>>(Prisma.sql`
-        SELECT "images"[${Number(slot.slice(1)) + 1}] AS "value"
+    const imageSlot = slot === 'l1' ? Prisma.sql`"imageBase64"`
+      : slot === 'l2' ? Prisma.sql`"imageBase64Second"`
+      : Prisma.sql`"images"[${Number(slot.slice(1)) + 1}]`
+    const [row] = await prisma.$queryRaw<Array<{ value: string | null; tooLarge: boolean | null }>>(Prisma.sql`
+      SELECT
+        CASE WHEN octet_length(value) <= ${MAX_SCREENSHOT_DATA_URL_BYTES} THEN value END AS value,
+        octet_length(value) > ${MAX_SCREENSHOT_DATA_URL_BYTES} AS "tooLarge"
+      FROM (
+        SELECT ${imageSlot} AS value
         FROM "public"."Trade"
         WHERE "id" = ${tradeId}
           AND "userId" = ${userId}
           ${cutoff ? Prisma.sql`AND "entryDate" >= ${cutoff}` : Prisma.empty}
         LIMIT 1
-      `)
-      value = rows[0]?.value ?? null
-    }
-    // `?v=` pins the URL to the content the gallery listed; if the slot was
-    // replaced or shifted since, answer 404 instead of serving different bytes.
+      ) AS screenshot
+    `)
     if (request.signal.aborted) return aborted()
-    // Match PostgreSQL md5(text) in the gallery list query.
+    if (row?.tooLarge) {
+      return jsonError({
+        code: 'bad_request',
+        status: 413,
+        message: 'The screenshot exceeds the size limit.',
+        hint: 'Replace the screenshot with a smaller image.',
+        request,
+      })
+    }
+    const value = row?.value
+    // Match PostgreSQL md5(text) in the gallery list query so `?v=` pins the
+    // URL to the listed content even if the slot has since changed.
     const contentRevision = value ? createHash('md5').update(value, 'utf8').digest('hex') : null
     const stale = revision !== null && contentRevision !== revision
     const image = value && !stale ? parseInlineImage(value) : null
@@ -197,12 +190,11 @@ export async function GET(
     const unchanged = (etag: string) =>
       new NextResponse(null, { status: 304, headers: { ...cacheHeaders, 'ETag': etag } })
 
-    const thumbnailWidth = value.length <= MAX_THUMBNAIL_DATA_URL_LENGTH ? width : null
     const originalEtag = `"${contentRevision}"`
-    const preferredEtag = thumbnailWidth ? `"${contentRevision}-webp-${thumbnailWidth}"` : originalEtag
+    const preferredEtag = width ? `"${contentRevision}-webp-${width}"` : originalEtag
     if (matchesEtag(preferredEtag)) return unchanged(preferredEtag)
 
-    const thumbnail = thumbnailWidth ? await resizeThumbnail(image.bytes, thumbnailWidth, request.signal) : null
+    const thumbnail = width ? await resizeThumbnail(image.bytes, width, request.signal) : null
     if (request.signal.aborted) return aborted()
     const bytes = thumbnail ?? image.bytes
     const etag = thumbnail ? preferredEtag : originalEtag
@@ -225,6 +217,6 @@ export async function GET(
       request,
     })
   } finally {
-    if (width) releaseThumbnailWorker()
+    releaseScreenshotWorker()
   }
 }

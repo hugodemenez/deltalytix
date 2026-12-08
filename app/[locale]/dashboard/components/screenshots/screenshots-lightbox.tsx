@@ -92,7 +92,7 @@ export function ScreenshotsLightbox({
         }}
       >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-3 pr-12">
-          <DialogTitle className="text-base font-semibold">
+          <DialogTitle className="min-w-0 wrap-anywhere text-base font-semibold">
             {instrument}
           </DialogTitle>
           <Badge className={cn(OUTCOME_BADGE_CLASSES[entry.outcome])}>
@@ -106,7 +106,7 @@ export function ScreenshotsLightbox({
           >
             {pnl}
           </span>
-          <DialogDescription className="ml-auto text-xs text-muted-foreground">
+          <DialogDescription className="ml-auto text-xs text-muted-foreground" aria-live="polite" aria-atomic="true">
             {t('dashboard.screenshots.lightbox.description', {
               current: index + 1,
               total,

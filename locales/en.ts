@@ -540,6 +540,7 @@ export default {
   "dashboard.screenshots.emptyFiltered.description": "Try another result filter, or adjust the account, date and other dashboard filters.",
   "dashboard.screenshots.tile.open": "Open screenshot of {instrument}, {outcome}, {pnl}",
   "dashboard.screenshots.tile.alt": "Trade screenshot, {instrument}",
+  "dashboard.screenshots.tile.position": "Image {current} of {total}",
   "dashboard.screenshots.pagination.previous": "Previous page",
   "dashboard.screenshots.pagination.next": "Next page",
   "dashboard.screenshots.pagination.page": "Page {current} of {total}",

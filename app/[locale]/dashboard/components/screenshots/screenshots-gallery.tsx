@@ -15,6 +15,7 @@ import { useUserStore } from '@/store/user-store'
 import { useTradesStore } from '@/store/trades-store'
 import { useBreakevenStore } from '@/store/widgets/breakeven-store'
 import { useDashboardHomeTabsStore } from '@/store/dashboard-home-tabs-store'
+import type { Trade } from '@/prisma/generated/prisma/browser'
 import { cn, parsePositionTime } from '@/lib/utils'
 import {
   buildScreenshotEntries,
@@ -45,6 +46,40 @@ type LoadState =
   | { status: 'loading' }
   | { status: 'error' }
   | { status: 'ready'; trades: TradeScreenshotTrade[] }
+
+type ScreenshotSourceTrade = Pick<Trade, 'id' | 'images' | 'imageBase64' | 'imageBase64Second'>
+type ScreenshotSignatureEntry = { images: string[]; first: string; second: string; hash: string }
+
+function createScreenshotSignature() {
+  let previous = new Map<string, ScreenshotSignatureEntry>()
+
+  return (trades: ScreenshotSourceTrade[]) => {
+    const current = new Map<string, ScreenshotSignatureEntry>()
+    const parts: string[] = []
+    for (const trade of trades) {
+      const images = trade.images ?? []
+      const first = trade.imageBase64 ?? ''
+      const second = trade.imageBase64Second ?? ''
+      if (images.length === 0 && !first && !second) continue
+
+      const cached = previous.get(trade.id)
+      const unchanged = cached && cached.first === first && cached.second === second &&
+        cached.images.length === images.length && images.every((image, index) => image === cached.images[index])
+      const entry = unchanged ? cached : {
+        images: [...images],
+        first,
+        second,
+        hash: hashContent(
+          [images.map(hashContent).join('\n'), hashContent(first), hashContent(second)].join('\u0000')
+        ),
+      }
+      current.set(trade.id, entry)
+      parts.push(`${trade.id}:${entry.hash}`)
+    }
+    previous = current // Drop references to images of trades no longer in the store.
+    return parts.join('|')
+  }
+}
 
 export function ScreenshotsGallery() {
   const { isSharedView } = useData()
@@ -86,21 +121,8 @@ function PrivateScreenshotsGallery() {
   const [reloadToken, setReloadToken] = useState(0)
 
   // Key the request by the unfiltered images so dashboard filters never refetch.
-  const screenshotSignature = useMemo(() => {
-    const parts: string[] = []
-    for (const trade of allTrades) {
-      const images = trade.images ?? []
-      if (images.length === 0 && !trade.imageBase64 && !trade.imageBase64Second) continue
-      parts.push(`${trade.id}:${hashContent(
-        [
-          images.map(hashContent).join('\n'),
-          hashContent(trade.imageBase64 ?? ''),
-          hashContent(trade.imageBase64Second ?? ''),
-        ].join('\u0000')
-      )}`)
-    }
-    return parts.join('|')
-  }, [allTrades])
+  const [getScreenshotSignature] = useState(createScreenshotSignature)
+  const screenshotSignature = useMemo(() => getScreenshotSignature(allTrades), [getScreenshotSignature, allTrades])
 
   useEffect(() => {
     let cancelled = false
@@ -357,7 +379,7 @@ function PrivateScreenshotsGallery() {
                             {outcome}
                           </Badge>
                           {entry.images.length > 1 && (
-                            <span className="absolute right-2 bottom-2 rounded bg-black/60 px-1.5 py-0.5 text-xs text-white tabular-nums">
+                            <span aria-hidden className="absolute right-2 bottom-2 rounded bg-black/60 px-1.5 py-0.5 text-xs text-white tabular-nums">
                               {tile.imageIndex + 1}/{entry.images.length}
                             </span>
                           )}
@@ -372,6 +394,14 @@ function PrivateScreenshotsGallery() {
                           <div id={metadataId} className="flex flex-wrap gap-x-1.5 text-xs text-muted-foreground">
                             <time dateTime={entry.entryDate}>{date}</time>
                             {duration && <span><span aria-hidden>· </span>{duration}</span>}
+                            {entry.images.length > 1 && (
+                              <span className="sr-only">
+                                {t('dashboard.screenshots.tile.position', {
+                                  current: tile.imageIndex + 1,
+                                  total: entry.images.length,
+                                })}
+                              </span>
+                            )}
                           </div>
                           <p className="text-xs break-words text-muted-foreground">{accounts}</p>
                         </div>
