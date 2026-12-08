@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma'
 import { Prisma } from '@/prisma/generated/prisma/client'
 import {
   freePlanEntryDateCutoff,
+  MAX_SCREENSHOT_DATA_URL_BYTES,
   parseInlineImage,
   parseInlineScreenshotSlot,
   parseScreenshotThumbnailWidth,
@@ -14,13 +15,11 @@ import {
 import { getUserId } from '@/server/auth'
 import { getSubscriptionDetails } from '@/server/subscription'
 
-// Allow older uploads above the editor's 5 MB limit. A 14 MB base64 data URL
-// can decode to at most 10.5 MB, even without padding.
-const MAX_SCREENSHOT_DATA_URL_BYTES = 14_000_000
 const MAX_SCREENSHOT_WORKERS = 4
 const MAX_SCREENSHOT_WAITERS = 12
 const MAX_USER_SCREENSHOT_WORKERS = 2
 const MAX_USER_SCREENSHOT_WAITERS = 6
+const THUMBNAIL_TIMEOUT_SECONDS = 8
 let activeScreenshotWorkers = 0
 
 type UserScreenshotRequests = { active: number; waiting: number }
@@ -82,22 +81,45 @@ function releaseScreenshotWorker(userId: string) {
   if (next !== -1) screenshotWaiters.splice(next, 1)[0].grant()
 }
 
-async function resizeThumbnail(bytes: Buffer, width: number, signal: AbortSignal) {
+function matchesRasterSignature(bytes: Buffer, format: string) {
+  const header = bytes.toString('latin1', 0, 12)
+  switch (format) {
+    case 'png': return header.startsWith('\x89PNG\r\n\x1a\n')
+    case 'jpeg': return header.startsWith('\xff\xd8\xff')
+    case 'webp': return header.startsWith('RIFF') && header.slice(8) === 'WEBP'
+    case 'gif': return header.startsWith('GIF87a') || header.startsWith('GIF89a')
+    default: return false
+  }
+}
+
+async function resizeThumbnail(bytes: Buffer, format: string, width: number, signal: AbortSignal) {
   try {
     const image = sharp(bytes, { limitInputPixels: 40_000_000 })
-    const { format } = await image.metadata()
-    if (signal.aborted) return null
-    if (format !== 'png' && format !== 'jpeg' && format !== 'webp' && format !== 'gif') {
-      return null
-    }
+    const metadata = await image.metadata()
+    if (signal.aborted || metadata.format !== format) return null
     return await image
       .rotate()
       .resize({ width, height: width, fit: 'inside', withoutEnlargement: true })
       .webp()
+      .timeout({ seconds: THUMBNAIL_TIMEOUT_SECONDS })
       .toBuffer()
   } catch {
     return null
   }
+}
+
+function startThumbnailResize(bytes: Buffer, format: string, width: number, signal: AbortSignal) {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      resolve(null)
+    }, THUMBNAIL_TIMEOUT_SECONDS * 1000)
+  })
+  const work = resizeThumbnail(bytes, format, width, AbortSignal.any([signal, controller.signal]))
+    .finally(() => clearTimeout(timer))
+  return { work, result: Promise.race([work, deadline]) }
 }
 
 /**
@@ -169,6 +191,7 @@ export async function GET(
     })
   }
 
+  let resize: ReturnType<typeof startThumbnailResize> | undefined
   try {
     if (request.signal.aborted) return aborted()
     const subscription = await getSubscriptionDetails()
@@ -218,6 +241,15 @@ export async function GET(
     })
     if (!image || !value) return notFound()
 
+    const thumbnailError = () => jsonError({
+      code: 'unprocessable_entity',
+      message: 'The screenshot thumbnail could not be generated.',
+      hint: 'Open the full screenshot or replace it with a smaller image.',
+      request,
+    })
+    const format = image.contentType === 'image/jpg' ? 'jpeg' : image.contentType.slice('image/'.length)
+    if (width && !matchesRasterSignature(image.bytes, format)) return thumbnailError()
+
     const cacheHeaders = {
       'Cache-Control': revision ? 'private, max-age=3600, must-revalidate' : 'private, no-store',
       'Vary': 'Cookie',
@@ -233,16 +265,10 @@ export async function GET(
     const etag = width ? `"${contentRevision}-webp-${width}"` : `"${contentRevision}"`
     if (matchesEtag(etag)) return unchanged(etag)
 
-    const thumbnail = width ? await resizeThumbnail(image.bytes, width, request.signal) : null
+    if (width) resize = startThumbnailResize(image.bytes, format, width, request.signal)
+    const thumbnail = resize ? await resize.result : null
     if (request.signal.aborted) return aborted()
-    if (width && !thumbnail) {
-      return jsonError({
-        code: 'unprocessable_entity',
-        message: 'The screenshot thumbnail could not be generated.',
-        hint: 'Open the full screenshot or replace it with a smaller image.',
-        request,
-      })
-    }
+    if (width && !thumbnail) return thumbnailError()
     const bytes = thumbnail ?? image.bytes
 
     return new NextResponse(new Uint8Array(bytes), {
@@ -262,6 +288,9 @@ export async function GET(
       request,
     })
   } finally {
-    releaseScreenshotWorker(userId)
+    // A response deadline can expire while Sharp is still running. Keep that
+    // work counted against the limit until the native operation settles.
+    if (resize) void resize.work.finally(() => releaseScreenshotWorker(userId))
+    else releaseScreenshotWorker(userId)
   }
 }

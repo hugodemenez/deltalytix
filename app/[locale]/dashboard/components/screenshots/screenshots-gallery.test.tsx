@@ -7,6 +7,9 @@ import { DEFAULT_BREAKEVEN_RANGE } from '@/types/breakeven'
 import en from '@/locales/en'
 import fr from '@/locales/fr'
 import { getTradeScreenshotsAction } from '@/server/trade-screenshots'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
+import { useDashboardHomeTabsStore } from '@/store/dashboard-home-tabs-store'
+import { DASHBOARD_VIEW_PANEL_IDS } from '../dashboard-view-tabs'
 import { ScreenshotThumbnail } from './screenshot-thumbnail'
 import { ScreenshotsGallery } from './screenshots-gallery'
 
@@ -66,12 +69,35 @@ function trade(id: string, imageKeys: string[], groupId: string | null = null): 
   }
 }
 
+function mockIntersections() {
+  const reveal: Array<(...isIntersecting: boolean[]) => void> = []
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private intersect: IntersectionObserverCallback) {}
+    observe() {
+      reveal.push((...isIntersecting) => this.intersect(
+        isIntersecting.map((value) => ({ isIntersecting: value, intersectionRatio: value ? 1 : 0 }) as IntersectionObserverEntry),
+        this as unknown as IntersectionObserver,
+      ))
+    }
+    disconnect() {}
+  })
+  return reveal
+}
+
+function rateLimited(retryAfter?: string) {
+  return new Response(null, {
+    status: 429,
+    headers: retryAfter ? { 'Retry-After': retryAfter } : undefined,
+  })
+}
+
 afterEach(() => {
   cleanup()
   sourceTrades = undefined
   locale = 'en'
   isDataLoading = false
   hasFinishedInitialTradeLoad = true
+  useDashboardHomeTabsStore.getState().setActiveTab('widgets')
   vi.clearAllMocks()
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -170,17 +196,9 @@ describe('Screenshots gallery widget', () => {
   })
 
   it('mounts a page of tiles and waits for intersection before attaching thumbnail sources', async () => {
-    const reveal: Array<() => void> = []
-    vi.stubGlobal('IntersectionObserver', class {
-      constructor(private intersect: IntersectionObserverCallback) {}
-      observe() {
-        reveal.push(() => this.intersect(
-          [{ intersectionRatio: 1 } as IntersectionObserverEntry],
-          this as unknown as IntersectionObserver,
-        ))
-      }
-      disconnect() {}
-    })
+    const reveal = mockIntersections()
+    const fetchThumbnail = vi.fn<typeof fetch>().mockResolvedValue(new Response('thumbnail'))
+    vi.stubGlobal('fetch', fetchThumbnail)
     trades = Array.from({ length: 205 }, (_, i) => trade(`trade-${i}`, [`image-${i}`]))
 
     render(<ScreenshotsGallery />)
@@ -191,10 +209,34 @@ describe('Screenshots gallery widget', () => {
     expect(gallery.getAllByText('Dec 8, 2026, 9:30 AM')).toHaveLength(24)
     expect(gallery.getAllByText('2m 5s')).toHaveLength(24)
     expect(region.querySelectorAll('img')).toHaveLength(0)
-    act(() => reveal[0]())
+    expect(fetchThumbnail).not.toHaveBeenCalled()
+    await act(async () => reveal[0](false, true))
     const thumbnails = region.querySelectorAll('img')
     expect(thumbnails).toHaveLength(1)
-    expect(thumbnails[0].getAttribute('srcset')).toMatch(/&w=320 320w, .*&w=640 640w/)
+    expect(thumbnails[0].getAttribute('src')).toMatch(/^blob:/)
+    expect(fetchThumbnail).toHaveBeenCalledWith(`${trades[0].images[0]}&w=320`, expect.anything())
+  })
+
+  it('switches the empty gallery to the Table panel and moves focus there', async () => {
+    trades = []
+
+    function DashboardTabs() {
+      const activeTab = useDashboardHomeTabsStore((state) => state.activeTab)
+      return (
+        <Tabs value={activeTab}>
+          <TabsContent value="widgets"><ScreenshotsGallery /></TabsContent>
+          <TabsContent value="table" id={DASHBOARD_VIEW_PANEL_IDS.table}>Trades</TabsContent>
+        </Tabs>
+      )
+    }
+
+    render(<DashboardTabs />)
+    const button = await screen.findByRole('button', { name: 'Go to the Table view' })
+    button.focus()
+    fireEvent.click(button)
+
+    expect(screen.getByRole('tabpanel').textContent).toBe('Trades')
+    expect(document.activeElement).toBe(screen.getByRole('tabpanel'))
   })
 
   it('keeps a surviving grouped image open and focuses the scroller when the gallery empties', async () => {
@@ -299,39 +341,79 @@ describe('Screenshots gallery widget', () => {
     expect(reloaded.classList.contains('opacity-0')).toBe(false)
   })
 
-  it('retries a failed inline thumbnail once after a delay and keeps the existing fallback', async () => {
-    vi.stubGlobal('IntersectionObserver', class {
-      constructor(private intersect: IntersectionObserverCallback) {}
-      observe() {
-        this.intersect(
-          [{ intersectionRatio: 1 } as IntersectionObserverEntry],
-          this as unknown as IntersectionObserver,
-        )
-      }
-      disconnect() {}
-    })
-    trades = [trade('trade-1', ['first', 'second'])]
+  it('loads inline thumbnails four at a time in intersection order and cancels work on unmount', async () => {
+    const reveal = mockIntersections()
+    const requests = Array.from({ length: 5 }, () => Promise.withResolvers<Response>())
+    const fetchThumbnail = vi.fn<typeof fetch>()
+    for (const { promise } of requests) fetchThumbnail.mockReturnValueOnce(promise)
+    vi.stubGlobal('fetch', fetchThumbnail)
+    trades = [trade('trade-1', ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'])]
+
+    const { unmount } = render(<ScreenshotsGallery />)
+    await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
+    act(() => reveal.forEach((intersect) => intersect(true)))
+    const requested = () => fetchThumbnail.mock.calls.map(([url]) => url)
+    const expected = trades[0].images.map((url) => `${url}&w=320`)
+    expect(requested()).toEqual(expected.slice(0, 4))
+
+    await act(async () => requests[1].resolve(new Response('thumbnail')))
+    expect(requested()).toEqual(expected.slice(0, 5))
+
+    unmount()
+    const signals = fetchThumbnail.mock.calls.map(([, options]) => options?.signal)
+    expect(signals.every((signal) => signal?.aborted)).toBe(true)
+    await act(async () => requests.forEach(({ resolve }) => resolve(new Response('thumbnail'))))
+    expect(requested()).toEqual(expected.slice(0, 5))
+  })
+
+  it('honors Retry-After and retries again with backoff after a second 429', async () => {
+    const reveal = mockIntersections()
+    const fetchThumbnail = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(rateLimited('3'))
+      .mockResolvedValueOnce(rateLimited())
+      .mockResolvedValueOnce(new Response('thumbnail'))
+    vi.stubGlobal('fetch', fetchThumbnail)
+    trades = [trade('trade-1', ['first'])]
     render(<ScreenshotsGallery />)
-    const tiles = await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
-    await waitFor(() => tiles.forEach((tile) => expect(tile.querySelector('img')).toBeTruthy()))
-    const initial = tiles.map((tile) => tile.querySelector('img')!)
-    expect(initial[0].getAttribute('srcset')).not.toContain('retry')
+    const tile = await screen.findByRole('button', { name: /Open screenshot of MNQ/ })
 
     vi.useFakeTimers()
-    initial.forEach((image) => fireEvent.error(image))
-    act(() => vi.advanceTimersByTime(999))
-    expect(tiles[0].querySelector('img')).toBe(initial[0])
+    await act(async () => reveal[0](true))
+    await act(() => vi.advanceTimersByTimeAsync(2999))
+    expect(fetchThumbnail).toHaveBeenCalledTimes(1)
+    expect(tile.querySelector('img')).toBeNull()
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(fetchThumbnail).toHaveBeenCalledTimes(2)
+    await act(() => vi.advanceTimersByTimeAsync(1999))
+    expect(fetchThumbnail).toHaveBeenCalledTimes(2)
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(fetchThumbnail).toHaveBeenCalledTimes(3)
 
-    act(() => vi.advanceTimersByTime(251))
-    const retried = tiles.map((tile) => tile.querySelector('img')!)
-    expect(retried[0]).not.toBe(initial[0])
-    expect(retried[0].getAttribute('srcset')).toMatch(/retry=1&w=320 320w, .*retry=1&w=640 640w/)
+    const image = tile.querySelector('img')!
+    expect(image.getAttribute('src')).toMatch(/^blob:/)
+    fireEvent.load(image)
+    expect(image.classList.contains('opacity-0')).toBe(false)
+  })
 
-    fireEvent.load(retried[0])
-    fireEvent.error(retried[1])
-    act(() => vi.advanceTimersByTime(1500))
-    expect(tiles[0].querySelector('img')).toBe(retried[0])
-    expect(tiles[1].querySelector('img')).toBeNull()
-    expect(tiles[1].querySelector('svg.lucide-image')).toBeTruthy()
+  it('honors an HTTP-date Retry-After and shows the placeholder after three retries', async () => {
+    const reveal = mockIntersections()
+    const fetchThumbnail = vi.fn<typeof fetch>().mockImplementation(async () => rateLimited())
+    vi.stubGlobal('fetch', fetchThumbnail)
+    trades = [trade('trade-1', ['first'])]
+    render(<ScreenshotsGallery />)
+    const tile = await screen.findByRole('button', { name: /Open screenshot of MNQ/ })
+
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-08T14:30:00Z'))
+    fetchThumbnail.mockResolvedValueOnce(rateLimited(new Date(Date.now() + 3000).toUTCString()))
+    await act(async () => reveal[0](true))
+    await act(() => vi.advanceTimersByTimeAsync(2999))
+    expect(fetchThumbnail).toHaveBeenCalledTimes(1)
+    await act(() => vi.advanceTimersByTimeAsync(6001))
+    expect(fetchThumbnail).toHaveBeenCalledTimes(4)
+    expect(tile.querySelector('img')).toBeNull()
+    expect(tile.querySelector('svg.lucide-image')).toBeTruthy()
+    await act(() => vi.advanceTimersByTimeAsync(8000))
+    expect(fetchThumbnail).toHaveBeenCalledTimes(4)
   })
 })

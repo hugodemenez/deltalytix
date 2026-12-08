@@ -3,15 +3,27 @@ import sharp from 'sharp'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GET } from './route'
 
-const { queryRaw, getUserId, getSubscriptionDetails } = vi.hoisted(() => ({
+const { queryRaw, getUserId, getSubscriptionDetails, sharpCalled } = vi.hoisted(() => ({
   queryRaw: vi.fn(),
   getUserId: vi.fn(),
   getSubscriptionDetails: vi.fn(),
+  sharpCalled: vi.fn(),
 }))
 
 vi.mock('@/lib/prisma', () => ({ prisma: { $queryRaw: queryRaw } }))
 vi.mock('@/server/auth', () => ({ getUserId }))
 vi.mock('@/server/subscription', () => ({ getSubscriptionDetails }))
+vi.mock('sharp', async (importOriginal) => {
+  const { default: actual } = await importOriginal<{ default: typeof sharp }>()
+  return {
+    default: new Proxy(actual, {
+      apply(target, thisArg, args) {
+        sharpCalled(...args)
+        return Reflect.apply(target, thisArg, args)
+      },
+    }),
+  }
+})
 
 function screenshotContext(slot = 'l1') {
   return { params: Promise.resolve({ tradeId: 'trade-1', slot }) }
@@ -115,6 +127,26 @@ describe('GET trade screenshot', () => {
     await expect(response.json()).resolves.toMatchObject({ error: { code: 'not_found' } })
   })
 
+  it.each(['jpeg', 'jpg', 'webp', 'gif'] as const)('resizes a declared %s with matching magic bytes', async (format) => {
+    const bytes = await sharp(original).toFormat(format === 'jpg' ? 'jpeg' : format).toBuffer()
+    const value = `data:image/${format};base64,${bytes.toString('base64')}`
+    queryRaw.mockResolvedValueOnce([{ value, tooLarge: false }])
+
+    const response = await GET(request('w=320'), context)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('image/webp')
+  })
+
+  it.each(['png', 'jpeg', 'webp', 'gif'])('rejects mismatched %s bytes before calling Sharp', async (format) => {
+    const bytes = format === 'png' ? Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') : original
+    const value = `data:image/${format};base64,${bytes.toString('base64')}`
+    queryRaw.mockResolvedValueOnce([{ value, tooLarge: false }])
+
+    const response = await GET(request('w=320'), context)
+    expect(response.status).toBe(422)
+    expect(sharpCalled).not.toHaveBeenCalled()
+  })
+
   it.each([
     { slot: 'l1', query: '', column: '"imageBase64"', slotParams: [] },
     { slot: 'l2', query: '&w=640', column: '"imageBase64Second"', slotParams: [] },
@@ -156,6 +188,62 @@ describe('GET trade screenshot', () => {
       expect(recovered.status).toBe(200)
       expect(recovered.headers.get('content-type')).toBe('image/webp')
     } finally {
+      resize.mockRestore()
+    }
+  })
+
+  it('returns 422 when resizing exceeds the deadline and retains capacity until the jobs settle', async () => {
+    const job = Promise.withResolvers<Buffer>()
+    const png = { format: 'png' } as sharp.Metadata
+    const metadata = vi.spyOn(sharp.prototype as sharp.Sharp, 'metadata')
+      .mockResolvedValueOnce(png).mockResolvedValueOnce(png)
+    const resize = vi.spyOn(sharp.prototype as { toBuffer: () => Promise<Buffer> }, 'toBuffer')
+      .mockReturnValueOnce(job.promise).mockReturnValueOnce(job.promise)
+    vi.useFakeTimers()
+    try {
+      const pending = ['w=320', 'w=640'].map((query) => GET(request(query), context))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(resize).toHaveBeenCalledTimes(2)
+
+      await vi.advanceTimersByTimeAsync(8000)
+      for (const response of await Promise.all(pending)) {
+        expect(response.status).toBe(422)
+        expect(response.headers.get('cache-control')).toBe('no-store')
+        await expect(response.json()).resolves.toMatchObject({ error: { code: 'unprocessable_entity', status: 422 } })
+      }
+
+      const originalRequest = GET(request(''), context)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(queryRaw).toHaveBeenCalledTimes(2)
+      job.resolve(Buffer.alloc(0))
+      expect((await originalRequest).status).toBe(200)
+      expect(queryRaw).toHaveBeenCalledTimes(3)
+    } finally {
+      job.resolve(Buffer.alloc(0))
+      await vi.advanceTimersByTimeAsync(0)
+      vi.useRealTimers()
+      metadata.mockRestore()
+      resize.mockRestore()
+    }
+  })
+
+  it('does not start resizing if metadata arrives after the deadline', async () => {
+    const job = Promise.withResolvers<sharp.Metadata>()
+    const metadata = vi.spyOn(sharp.prototype as sharp.Sharp, 'metadata').mockReturnValueOnce(job.promise)
+    const resize = vi.spyOn(sharp.prototype as sharp.Sharp, 'toBuffer')
+    vi.useFakeTimers()
+    try {
+      const pending = GET(request('w=320'), context)
+      await vi.advanceTimersByTimeAsync(8000)
+      expect((await pending).status).toBe(422)
+      job.resolve({ format: 'png' } as sharp.Metadata)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(resize).not.toHaveBeenCalled()
+    } finally {
+      job.resolve({ format: 'png' } as sharp.Metadata)
+      await vi.advanceTimersByTimeAsync(0)
+      vi.useRealTimers()
+      metadata.mockRestore()
       resize.mockRestore()
     }
   })

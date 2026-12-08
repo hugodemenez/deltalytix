@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { formatInTimeZone } from 'date-fns-tz'
 import { enUS, fr } from 'date-fns/locale'
 import { ChevronLeft, ChevronRight, ImageIcon } from 'lucide-react'
@@ -24,11 +25,12 @@ import {
   findScreenshotTileIndex,
   getScreenshotThumbnail,
   hashContent,
-  THUMBNAIL_RETRY_SECONDS,
   type ScreenshotOutcomeFilter,
   type ScreenshotTile,
   type TradeScreenshotTrade,
 } from '@/lib/trade-screenshots'
+import { DASHBOARD_VIEW_PANEL_IDS } from '../dashboard-view-tabs'
+import { createInlineThumbnailQueue, fetchInlineThumbnail } from './inline-thumbnail-loader'
 import {
   OUTCOME_BADGE_CLASSES,
   OUTCOME_PNL_CLASSES,
@@ -121,6 +123,7 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const filterRefs = useRef<Array<HTMLButtonElement | null>>([])
   const [reloadToken, setReloadToken] = useState(0)
+  const [enqueueThumbnail] = useState(createInlineThumbnailQueue)
 
   // Key the request by the unfiltered images so dashboard filters never refetch.
   const [getScreenshotSignature] = useState(createScreenshotSignature)
@@ -250,6 +253,11 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
     setReloadToken((token) => token + 1)
   }
 
+  function openTable() {
+    flushSync(() => setActiveTab('table'))
+    document.getElementById(DASHBOARD_VIEW_PANEL_IDS.table)?.focus()
+  }
+
   if (isTiny) {
     const format = new Intl.NumberFormat(locale)
     return (
@@ -325,7 +333,7 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
             title={t('dashboard.screenshots.empty.title')}
             description={t('dashboard.screenshots.empty.description')}
           >
-            <Button type="button" variant="outline" size="sm" onClick={() => setActiveTab('table')}>
+            <Button type="button" variant="outline" size="sm" onClick={openTable}>
               {t('dashboard.screenshots.empty.cta')}
             </Button>
           </EmptyState>
@@ -419,7 +427,7 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
                         className="group flex w-full flex-col overflow-hidden rounded-lg border bg-background text-left transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-ring"
                       >
                         <div className="relative aspect-video w-full overflow-hidden bg-muted">
-                          <TileImage key={tile.src} src={tile.src} />
+                          <TileImage key={tile.src} src={tile.src} enqueueThumbnail={enqueueThumbnail} />
                           <Badge className={cn('absolute top-2 left-2 shadow-xs', OUTCOME_BADGE_CLASSES[entry.outcome])}>
                             {outcome}
                           </Badge>
@@ -493,7 +501,7 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
         index={openIndex === -1 ? null : openIndex}
         locale={locale}
         describe={describe}
-        thumbnailSrc={selection?.thumbnailSrc}
+        thumbnailSrc={selection && selection.tile.src === tiles[openIndex]?.src ? selection.thumbnailSrc : undefined}
         onIndexChange={(index) => {
           const tile = index === null ? undefined : tiles[index]
           setSelection(tile ? { tile } : null)
@@ -504,33 +512,15 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
   )
 }
 
-function TileImage({ src }: { src: string }) {
+function TileImage({ src, enqueueThumbnail }: {
+  src: string
+  enqueueThumbnail: ReturnType<typeof createInlineThumbnailQueue>
+}) {
   const imageArea = useRef<HTMLDivElement>(null)
-  const retryTimer = useRef<number | null>(null)
   const [visible, setVisible] = useState(false)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [retried, setRetried] = useState(false)
-  const thumbnail = useMemo(() => getScreenshotThumbnail(src, retried), [src, retried])
-
-  useEffect(() => () => {
-    if (retryTimer.current !== null) window.clearTimeout(retryTimer.current)
-  }, [])
-
-  function onThumbnailError() {
-    if (thumbnail.kind !== 'inline' || retried) {
-      setStatus('error')
-      return
-    }
-
-    // Image errors have no HTTP status. Retry the inline route once, including
-    // on 429, using a fresh URL and staggering tiles that failed together.
-    if (retryTimer.current !== null) return
-    setStatus('loading')
-    retryTimer.current = window.setTimeout(
-      () => setRetried(true),
-      THUMBNAIL_RETRY_SECONDS * 1000 + Math.random() * 250
-    )
-  }
+  const [inlineSrc, setInlineSrc] = useState<string>()
+  const thumbnail = useMemo(() => getScreenshotThumbnail(src), [src])
 
   useEffect(() => {
     const target = imageArea.current
@@ -542,14 +532,49 @@ function TileImage({ src }: { src: string }) {
     }
 
     // The viewport observer also clips to the widget scroller and mobile carousel.
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.intersectionRatio <= 0) return
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return
       setVisible(true)
       observer.disconnect()
     }, { threshold: 0.01 })
     observer.observe(target)
     return () => observer.disconnect()
   }, [])
+
+  useEffect(() => {
+    if (!visible || thumbnail.kind !== 'inline') return
+
+    const controller = new AbortController()
+    const pixelWidth = (imageArea.current?.clientWidth ?? 0) * window.devicePixelRatio
+    const url = pixelWidth > 320 ? thumbnail.largeSrc : thumbnail.src
+    let objectUrl: string | undefined
+    // Fetch exposes rate-limit headers and keeps the browser from issuing a
+    // second thumbnail request when the image is rendered.
+    const cancelQueuedLoad = enqueueThumbnail(async () => {
+      try {
+        const blob = await fetchInlineThumbnail(url, controller.signal)
+        if (controller.signal.aborted) return
+        if (!blob) {
+          setStatus('error')
+          return
+        }
+        objectUrl = URL.createObjectURL(blob)
+        setInlineSrc(objectUrl)
+      } catch {
+        if (!controller.signal.aborted) setStatus('error')
+      }
+    })
+
+    return () => {
+      cancelQueuedLoad()
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [enqueueThumbnail, thumbnail, visible])
+
+  const image = thumbnail.kind === 'inline'
+    ? inlineSrc && { kind: 'original' as const, src: inlineSrc }
+    : thumbnail
 
   return (
     <div ref={imageArea} className="absolute inset-0">
@@ -558,19 +583,18 @@ function TileImage({ src }: { src: string }) {
         <div className="flex size-full items-center justify-center text-muted-foreground">
           <ImageIcon className="size-6" aria-hidden />
         </div>
-      ) : visible && (
+      ) : visible && image && (
         <ScreenshotThumbnail
-          key={thumbnail.src}
-          thumbnail={thumbnail}
+          thumbnail={image}
           alt=""
           sizes="auto, 320px"
-          loading="lazy"
+          loading={thumbnail.kind === 'inline' ? 'eager' : 'lazy'}
           className={cn(
             'object-cover transition-transform duration-200 group-hover:scale-[1.02] motion-reduce:transition-none',
             status === 'loading' && 'opacity-0'
           )}
           onLoad={() => setStatus('ready')}
-          onError={onThumbnailError}
+          onError={() => setStatus('error')}
         />
       )}
     </div>

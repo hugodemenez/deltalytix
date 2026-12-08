@@ -70,6 +70,9 @@ export type InlineScreenshotSlot = `a${number}` | "l1" | "l2"
 
 const THUMBNAIL_WIDTHS = [320, 640] as const
 export const THUMBNAIL_RETRY_SECONDS = 1
+// Allow older uploads above the editor's 5 MB limit. A 14 MB base64 data URL
+// can decode to at most 10.5 MB, even without padding.
+export const MAX_SCREENSHOT_DATA_URL_BYTES = 14_000_000
 type ScreenshotThumbnailWidth = (typeof THUMBNAIL_WIDTHS)[number]
 
 export function parseScreenshotThumbnailWidth(value: string | null): ScreenshotThumbnailWidth | null {
@@ -378,13 +381,12 @@ export function isOptimizableScreenshotSource(src: string): boolean {
 }
 
 export type ScreenshotThumbnailSource =
-  | { kind: "inline"; src: string; srcSet: string }
+  | { kind: "inline"; src: string; largeSrc: string; srcSet: string }
   | { kind: "optimized" | "original"; src: string }
 
-export function getScreenshotThumbnail(src: string, retry = false): ScreenshotThumbnailSource {
+export function getScreenshotThumbnail(src: string): ScreenshotThumbnailSource {
   const url = parseLocalPath(src)
   if (url && /^\/api\/trade-screenshots\/[^/]+\/(?:l[12]|a\d{1,3})$/.test(url.pathname)) {
-    if (retry) url.searchParams.set("retry", "1")
     const variants = THUMBNAIL_WIDTHS.map((width) => {
       url.searchParams.set("w", String(width))
       return { src: url.pathname + url.search, width }
@@ -392,6 +394,7 @@ export function getScreenshotThumbnail(src: string, retry = false): ScreenshotTh
     return {
       kind: "inline",
       src: variants[0].src,
+      largeSrc: variants[1].src,
       srcSet: variants.map(({ src, width }) => `${src} ${width}w`).join(", "),
     }
   }

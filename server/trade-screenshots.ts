@@ -5,6 +5,7 @@ import { Prisma } from '@/prisma/generated/prisma/client'
 import {
   freePlanEntryDateCutoff,
   INLINE_SCREENSHOT_DATA_URL_PATTERN,
+  MAX_SCREENSHOT_DATA_URL_BYTES,
   toTradeScreenshotTrade,
   type TradeScreenshotSourceRow,
   type TradeScreenshotsResult,
@@ -20,6 +21,7 @@ export async function getTradeScreenshotsAction(): Promise<TradeScreenshotsResul
 
   // Use the images array when present, preserving its slot indices. Legacy
   // columns apply only to empty or NULL arrays. Inline data stays in PostgreSQL.
+  // The nested CASE keeps oversized payloads out of regex validation and hashing.
   const rows = await prisma.$queryRaw<TradeScreenshotSourceRow[]>(Prisma.sql`
     SELECT
       t."id", t."groupId", t."instrument", t."entryDate", t."timeInPosition",
@@ -31,8 +33,10 @@ export async function getTradeScreenshotsAction(): Promise<TradeScreenshotsResul
         'slot', candidate.slot,
         'source', CASE WHEN NOT kind.is_inline THEN candidate.value END,
         'revision', CASE
-          WHEN kind.is_inline AND candidate.value COLLATE "C" ~* ${INLINE_SCREENSHOT_DATA_URL_PATTERN}
-          THEN md5(candidate.value)
+          WHEN kind.is_inline AND octet_length(candidate.value) <= ${MAX_SCREENSHOT_DATA_URL_BYTES}
+          THEN CASE WHEN candidate.value COLLATE "C" ~* ${INLINE_SCREENSHOT_DATA_URL_PATTERN}
+            THEN md5(candidate.value)
+          END
         END
       ) ORDER BY candidate.position) AS screenshots
       FROM (

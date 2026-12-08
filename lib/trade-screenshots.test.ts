@@ -223,6 +223,7 @@ describe("screenshot thumbnails", () => {
     expect(getScreenshotThumbnail(`${src}&w=other`)).toEqual({
       kind: "inline",
       src: `${path}?v=abc&w=320`,
+      largeSrc: `${path}?v=abc&w=640`,
       srcSet: `${path}?v=abc&w=320 320w, ${path}?v=abc&w=640 640w`,
     })
   })
