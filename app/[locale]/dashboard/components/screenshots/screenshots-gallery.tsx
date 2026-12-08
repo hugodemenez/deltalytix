@@ -1,12 +1,12 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import Image from 'next/image'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { formatInTimeZone } from 'date-fns-tz'
 import { enUS, fr } from 'date-fns/locale'
-import { ImageIcon } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ImageIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useData } from '@/context/data-provider'
 import { getTradeScreenshotsAction } from '@/server/trade-screenshots'
@@ -15,13 +15,14 @@ import { useUserStore } from '@/store/user-store'
 import { useTradesStore } from '@/store/trades-store'
 import { useBreakevenStore } from '@/store/widgets/breakeven-store'
 import { useDashboardHomeTabsStore } from '@/store/dashboard-home-tabs-store'
-import { cn } from '@/lib/utils'
+import { cn, parsePositionTime } from '@/lib/utils'
 import {
   buildScreenshotEntries,
   buildScreenshotTiles,
-  hashContent,
-  isOptimizableScreenshotSource,
   countScreenshotsByOutcome,
+  findScreenshotTileIndex,
+  getScreenshotThumbnail,
+  hashContent,
   type ScreenshotOutcomeFilter,
   type ScreenshotTile,
   type TradeScreenshotTrade,
@@ -32,9 +33,12 @@ import {
   formatNetPnl,
   outcomeLabelKey,
 } from './screenshot-outcome'
+import { ScreenshotThumbnail } from './screenshot-thumbnail'
 import { ScreenshotsLightbox } from './screenshots-lightbox'
 
 const FILTERS: ScreenshotOutcomeFilter[] = ['all', 'win', 'loss']
+const PAGE_SIZE = 24
+const GRID_CLASS = 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))] gap-3'
 
 type LoadState =
   | { status: 'loading' }
@@ -42,6 +46,24 @@ type LoadState =
   | { status: 'ready'; trades: TradeScreenshotTrade[] }
 
 export function ScreenshotsGallery() {
+  const { isSharedView } = useData()
+  const t = useI18n()
+  if (isSharedView) {
+    return (
+      <Card className="flex h-full flex-col overflow-y-auto">
+        <CardHeader className="p-3">
+          <CardTitle className="text-sm font-medium">{t('widgets.types.screenshotsGallery')}</CardTitle>
+        </CardHeader>
+        <CardContent className="px-3 pb-3 text-sm text-muted-foreground">
+          {t('widgets.shared.unavailableDescription')}
+        </CardContent>
+      </Card>
+    )
+  }
+  return <PrivateScreenshotsGallery />
+}
+
+function PrivateScreenshotsGallery() {
   const t = useI18n()
   const locale = useCurrentLocale()
   const timezone = useUserStore((state) => state.timezone)
@@ -50,32 +72,30 @@ export function ScreenshotsGallery() {
   const allTrades = useTradesStore((store) => store.trades)
   const { formattedTrades, isLoading: isDataLoading } = useData()
   const accounts = useUserStore((state) => state.accounts)
+  const titleId = useId()
 
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [filter, setFilter] = useState<ScreenshotOutcomeFilter>('all')
-  const [openKey, setOpenKey] = useState<string | null>(null)
-  const openerRef = useRef<HTMLElement | null>(null)
+  const [page, setPage] = useState(0)
+  const [selection, setSelection] = useState<{ tile: ScreenshotTile; thumbnailSrc?: string } | null>(null)
+  const openerRef = useRef<HTMLButtonElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const filterRefs = useRef<Array<HTMLButtonElement | null>>([])
   const [reloadToken, setReloadToken] = useState(0)
 
-  // Re-query only when a trade gains, loses or swaps a screenshot. Keyed off
-  // the unfiltered trade list so changing dashboard filters never refetches.
+  // Key the request by the unfiltered images so dashboard filters never refetch.
   const screenshotSignature = useMemo(() => {
     const parts: string[] = []
     for (const trade of allTrades) {
       const images = trade.images ?? []
-      if (images.length === 0 && !trade.imageBase64 && !trade.imageBase64Second) {
-        continue
-      }
-      parts.push(
-        `${trade.id}:${hashString(
-          [
-            images.map(hashContent).join('\n'),
-            hashContent(trade.imageBase64 ?? ''),
-            hashContent(trade.imageBase64Second ?? ''),
-          ].join('\u0000')
-        )}`
-      )
+      if (images.length === 0 && !trade.imageBase64 && !trade.imageBase64Second) continue
+      parts.push(`${trade.id}:${hashContent(
+        [
+          images.map(hashContent).join('\n'),
+          hashContent(trade.imageBase64 ?? ''),
+          hashContent(trade.imageBase64Second ?? ''),
+        ].join('\u0000')
+      )}`)
     }
     return parts.join('|')
   }, [allTrades])
@@ -94,12 +114,9 @@ export function ScreenshotsGallery() {
     return () => {
       cancelled = true
     }
-    // `screenshotSignature` is the cache key: refetch when images change.
   }, [screenshotSignature, reloadToken])
 
-  // Respect the dashboard's account / date / instrument / tag filters (and
-  // hidden accounts) by only keeping trades the dashboard currently shows, and
-  // read P&L and trade details from the live trade so edits show immediately.
+  // Use the dashboard's visible trades and live details, including hidden accounts and edits.
   const visibleTrades = useMemo(() => {
     if (state.status !== 'ready') return []
     const liveById = new Map(formattedTrades.map((trade) => [trade.id, trade]))
@@ -112,6 +129,7 @@ export function ScreenshotsGallery() {
         groupId: live.groupId || null,
         instrument: live.instrument,
         entryDate: live.entryDate,
+        timeInPosition: live.timeInPosition ?? trade.timeInPosition,
         pnl: live.pnl,
         commission: live.commission,
         quantity: live.quantity,
@@ -128,24 +146,15 @@ export function ScreenshotsGallery() {
     [visibleTrades, breakevenRange]
   )
   const counts = useMemo(() => countScreenshotsByOutcome(entries), [entries])
-  const tiles = useMemo(
-    () => buildScreenshotTiles(entries, filter),
-    [entries, filter]
-  )
+  const tiles = useMemo(() => buildScreenshotTiles(entries, filter), [entries, filter])
+  const openIndex = selection ? findScreenshotTileIndex(tiles, selection.tile) : -1
+  const pageCount = Math.ceil(tiles.length / PAGE_SIZE)
+  const currentPage = Math.min(page, Math.max(0, pageCount - 1))
 
-  const openIndex = useMemo(() => {
-    if (openKey === null) return null
-    const index = tiles.findIndex((tile) => tile.key === openKey)
-    return index === -1 ? null : index
-  }, [openKey, tiles])
+  // Drop a removed selection so it cannot reopen when its tile comes back later.
+  if (selection && openIndex === -1) setSelection(null)
+  if (page !== currentPage) setPage(currentPage)
 
-  // A tile that disappears (live update, filter change) must not reopen the
-  // dialog if it comes back later: drop the stale key while rendering.
-  if (openKey !== null && openIndex === null) {
-    setOpenKey(null)
-  }
-
-  const dateLocale = locale === 'fr' ? fr : enUS
   const accountLabelByKey = useMemo(() => {
     const labels = new Map<string, string>()
     for (const account of accounts) {
@@ -160,316 +169,340 @@ export function ScreenshotsGallery() {
     return labels
   }, [accounts])
 
-  const accountLabels = useCallback(
-    (tile: ScreenshotTile) =>
-      tile.entry.accountNumbers.map((number, index) => {
-        const id = tile.entry.accountIds[index]
+  const describe = useCallback((tile: ScreenshotTile) => {
+    const { entry } = tile
+    const date = new Date(entry.entryDate)
+    const dateLocale = locale === 'fr' ? fr : enUS
+    const seconds = entry.timeInPosition
+    return {
+      date: Number.isNaN(date.getTime())
+        ? entry.entryDate
+        : formatInTimeZone(date, timezone, 'PPp', { locale: dateLocale }),
+      duration: Number.isFinite(seconds) && seconds > 0 ? parsePositionTime(seconds) : null,
+      accounts: entry.accountNumbers.map((number, index) => {
+        const id = entry.accountIds[index]
         return (
           (id ? accountLabelByKey.get(`id:${id}`) : undefined) ??
           accountLabelByKey.get(`number:${number}`) ??
           number
         )
-      }),
-    [accountLabelByKey]
-  )
+      }).join(', '),
+    }
+  }, [accountLabelByKey, locale, timezone])
 
-  const formatDate = useCallback(
-    (entryDate: string) => {
-      const date = new Date(entryDate)
-      if (Number.isNaN(date.getTime())) return entryDate
-      return formatInTimeZone(date, timezone, 'PP', { locale: dateLocale })
-    },
-    [timezone, dateLocale]
-  )
-
-  const describe = useCallback(
-    (tile: ScreenshotTile) => ({
-      date: formatInTimeZone(
-        new Date(tile.entry.entryDate),
-        timezone,
-        'PPp',
-        { locale: dateLocale }
-      ),
-      accounts: accountLabels(tile).join(', '),
-    }),
-    [accountLabels, timezone, dateLocale]
-  )
-
-  const hasAnyScreenshots =
-    state.status === 'ready' && state.trades.length > 0
-
-  if (
-    state.status === 'loading' ||
-    (isDataLoading && visibleTrades.length === 0)
-  ) {
-    return <GallerySkeleton />
+  function changeFilter(value: ScreenshotOutcomeFilter) {
+    setFilter(value)
+    setPage(0)
+    setSelection(null)
+    scrollRef.current?.scrollTo({ top: 0 })
   }
 
-  if (state.status === 'error') {
-    return (
-      <div className="flex flex-col items-center justify-center gap-3 px-4 py-20 text-center">
-        <p className="text-sm text-muted-foreground">
-          {t('dashboard.screenshots.loadError')}
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            setState({ status: 'loading' })
-            setReloadToken((token) => token + 1)
-          }}
-        >
-          {t('dashboard.screenshots.retry')}
-        </Button>
-      </div>
-    )
+  function changePage(next: number) {
+    setPage(next)
+    scrollRef.current?.scrollTo({ top: 0 })
+    scrollRef.current?.focus({ preventScroll: true })
   }
 
-  if (!hasAnyScreenshots) {
-    return (
-      <EmptyState
-        title={t('dashboard.screenshots.empty.title')}
-        description={t('dashboard.screenshots.empty.description')}
-        actionLabel={t('dashboard.screenshots.empty.cta')}
-        onAction={() => setActiveTab('table')}
-      />
-    )
+  function restoreFocus() {
+    for (const target of [openerRef.current, filterRefs.current[FILTERS.indexOf(filter)], scrollRef.current]) {
+      if (!target?.isConnected) continue
+      target.focus()
+      if (document.activeElement === target) return true
+    }
+    return false
   }
+
+  const isLoading = state.status === 'loading' || (isDataLoading && visibleTrades.length === 0)
+  const hasAnyScreenshots = state.status === 'ready' && state.trades.length > 0
 
   return (
-    <section className="flex flex-col gap-4 p-3 sm:p-6 lg:px-10">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="radiogroup"
-          aria-label={t('dashboard.screenshots.filter.ariaLabel')}
-          className="inline-flex items-center gap-1 rounded-[10px] bg-[#F5F5F5] p-[3px] dark:bg-muted"
-        >
-          {FILTERS.map((value, filterIndex) => {
-            const selected = filter === value
-            return (
-              <button
-                key={value}
-                ref={(node) => {
-                  filterRefs.current[filterIndex] = node
-                }}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                tabIndex={selected ? 0 : -1}
-                onKeyDown={(event) => {
-                  const step =
-                    event.key === 'ArrowRight' || event.key === 'ArrowDown'
-                      ? 1
-                      : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
-                        ? -1
-                        : 0
-                  if (step === 0) return
-                  event.preventDefault()
-                  const next =
-                    (filterIndex + step + FILTERS.length) % FILTERS.length
-                  setFilter(FILTERS[next])
-                  setOpenKey(null)
-                  filterRefs.current[next]?.focus()
-                }}
-                onClick={() => {
-                  setFilter(value)
-                  setOpenKey(null)
-                }}
-                className={cn(
-                  'whitespace-nowrap rounded-lg px-3 py-1.5 text-[13px] font-medium leading-4 transition-colors',
-                  'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-                  selected
-                    ? 'bg-white text-[#171717] shadow-[0_1px_2px_#0000000A] dark:bg-background dark:text-foreground'
-                    : 'text-[#686D67] hover:text-[#171717] dark:text-muted-foreground dark:hover:text-foreground'
-                )}
+    <Card className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+      <CardHeader className="shrink-0 p-3">
+        <CardTitle id={titleId} className="text-sm font-medium">
+          {t('widgets.types.screenshotsGallery')}
+        </CardTitle>
+      </CardHeader>
+      <CardContent
+        ref={scrollRef}
+        role="region"
+        aria-labelledby={titleId}
+        tabIndex={0}
+        data-scrollable="true"
+        className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        aria-busy={isLoading}
+      >
+        {isLoading ? (
+          <GallerySkeleton />
+        ) : state.status === 'error' ? (
+          <div className="flex flex-col items-center gap-2 py-2 text-center">
+            <p className="text-sm text-muted-foreground">{t('dashboard.screenshots.loadError')}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setState({ status: 'loading' })
+                setReloadToken((token) => token + 1)
+              }}
+            >
+              {t('dashboard.screenshots.retry')}
+            </Button>
+          </div>
+        ) : !hasAnyScreenshots ? (
+          <EmptyState
+            title={t('dashboard.screenshots.empty.title')}
+            description={t('dashboard.screenshots.empty.description')}
+          >
+            <Button type="button" variant="outline" size="sm" onClick={() => setActiveTab('table')}>
+              {t('dashboard.screenshots.empty.cta')}
+            </Button>
+          </EmptyState>
+        ) : (
+          <>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="radiogroup"
+                aria-label={t('dashboard.screenshots.filter.ariaLabel')}
+                className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5"
               >
-                {t(`dashboard.screenshots.filter.${value}`)}
-                <span className="ml-1.5 tabular-nums text-[#A3A3A3] dark:text-muted-foreground">
-                  {value === 'all' ? counts.all : counts[value]}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-        <p className="text-[13px] text-[#686D67] dark:text-muted-foreground">
-          {t('dashboard.screenshots.count', { count: tiles.length })}
-        </p>
-      </div>
+                {FILTERS.map((value, filterIndex) => {
+                  const selected = filter === value
+                  return (
+                    <button
+                      key={value}
+                      ref={(node) => {
+                        filterRefs.current[filterIndex] = node
+                      }}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      tabIndex={selected ? 0 : -1}
+                      onKeyDown={(event) => {
+                        const step =
+                          event.key === 'ArrowRight' || event.key === 'ArrowDown'
+                            ? 1
+                            : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+                              ? -1
+                              : 0
+                        if (step === 0) return
+                        event.preventDefault()
+                        const next = (filterIndex + step + FILTERS.length) % FILTERS.length
+                        changeFilter(FILTERS[next])
+                        filterRefs.current[next]?.focus()
+                      }}
+                      onClick={() => changeFilter(value)}
+                      className={cn(
+                        'whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium',
+                        'focus-visible:outline-2 focus-visible:outline-ring',
+                        selected
+                          ? 'bg-background text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      {t(`dashboard.screenshots.filter.${value}`)}
+                      <span className="ml-1 tabular-nums text-muted-foreground">{counts[value]}</span>
+                    </button>
+                  )
+                })}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {t('dashboard.screenshots.count', { count: tiles.length })}
+              </p>
+            </div>
 
-      {tiles.length === 0 ? (
-        <EmptyState
-          title={t('dashboard.screenshots.emptyFiltered.title')}
-          description={t('dashboard.screenshots.emptyFiltered.description')}
-        />
-      ) : (
-        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {tiles.map((tile) => {
-            const { entry } = tile
-            const pnl = formatNetPnl(entry.netPnl, locale)
-            const outcome = t(outcomeLabelKey(entry.outcome))
-            return (
-              <li key={tile.key}>
-                <button
+            {tiles.length === 0 ? (
+              <EmptyState
+                title={t('dashboard.screenshots.emptyFiltered.title')}
+                description={t('dashboard.screenshots.emptyFiltered.description')}
+              />
+            ) : (
+              <ul className={GRID_CLASS}>
+                {tiles.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map((tile) => {
+                  const { entry } = tile
+                  const pnl = formatNetPnl(entry.netPnl, locale)
+                  const outcome = t(outcomeLabelKey(entry.outcome))
+                  const { date, duration, accounts } = describe(tile)
+
+                  return (
+                    <li key={tile.key} className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          openerRef.current = event.currentTarget
+                          const image = event.currentTarget.querySelector('img')
+                          const thumbnailSrc = image?.complete && image.naturalWidth ? image.currentSrc : undefined
+                          setSelection({ tile, thumbnailSrc })
+                        }}
+                        aria-label={t('dashboard.screenshots.tile.open', {
+                          instrument: entry.instrument,
+                          outcome,
+                          pnl,
+                        })}
+                        className="group flex w-full flex-col overflow-hidden rounded-lg border bg-background text-left transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-ring"
+                      >
+                        <div className="relative aspect-video w-full overflow-hidden bg-muted">
+                          <TileImage key={tile.src} src={tile.src} />
+                          <Badge className={cn('absolute top-2 left-2 shadow-xs', OUTCOME_BADGE_CLASSES[entry.outcome])}>
+                            {outcome}
+                          </Badge>
+                          {entry.images.length > 1 && (
+                            <span className="absolute right-2 bottom-2 rounded bg-black/60 px-1.5 py-0.5 text-xs text-white tabular-nums">
+                              {tile.imageIndex + 1}/{entry.images.length}
+                            </span>
+                          )}
+                        </div>
+                        <div className="w-full space-y-0.5 p-2.5">
+                          <div className="flex items-start justify-between gap-3">
+                            <p className="truncate text-sm font-semibold">{entry.instrument}</p>
+                            <p className={cn('shrink-0 text-sm font-semibold tabular-nums', OUTCOME_PNL_CLASSES[entry.outcome])}>
+                              {pnl}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap gap-x-1.5 text-xs text-muted-foreground">
+                            <time dateTime={entry.entryDate}>{date}</time>
+                            {duration && <span><span aria-hidden>· </span>{duration}</span>}
+                          </div>
+                          <p className="text-xs break-words text-muted-foreground">{accounts}</p>
+                        </div>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+
+            {pageCount > 1 && (
+              <div className="mt-3 flex items-center justify-center gap-2">
+                <Button
                   type="button"
-                  onClick={(event) => {
-                    openerRef.current = event.currentTarget
-                    setOpenKey(tile.key)
-                  }}
-                  aria-label={t('dashboard.screenshots.tile.open', {
-                    instrument: entry.instrument,
-                    outcome,
-                    pnl,
-                  })}
-                  className="group flex w-full flex-col overflow-hidden rounded-lg border border-[#E5E5E5] bg-white text-left transition-colors hover:border-primary/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 dark:border-border dark:bg-background"
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label={t('dashboard.screenshots.pagination.previous')}
+                  disabled={currentPage === 0}
+                  onClick={() => changePage(currentPage - 1)}
                 >
-                  <div className="relative aspect-video w-full overflow-hidden bg-muted">
-                    <TileImage
-                      key={tile.src}
-                      src={tile.src}
-                      alt={t('dashboard.screenshots.tile.alt', {
-                        instrument: entry.instrument,
-                      })}
-                    />
-                    <Badge
-                      className={cn(
-                        'absolute left-2 top-2 shadow-xs',
-                        OUTCOME_BADGE_CLASSES[entry.outcome]
-                      )}
-                    >
-                      {outcome}
-                    </Badge>
-                    {entry.images.length > 1 ? (
-                      <span className="absolute bottom-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-xs text-white tabular-nums">
-                        {tile.imageIndex + 1}/{entry.images.length}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="flex items-start justify-between gap-3 p-3">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-[#171717] dark:text-foreground">
-                        {entry.instrument}
-                      </p>
-                      <p className="truncate text-xs text-[#686D67] dark:text-muted-foreground">
-                        {formatDate(entry.entryDate)}
-                      </p>
-                      <p className="truncate text-xs text-[#686D67] dark:text-muted-foreground">
-                        {accountLabels(tile).join(', ')}
-                      </p>
-                    </div>
-                    <p
-                      className={cn(
-                        'shrink-0 text-sm font-semibold tabular-nums',
-                        OUTCOME_PNL_CLASSES[entry.outcome]
-                      )}
-                    >
-                      {pnl}
-                    </p>
-                  </div>
-                </button>
-              </li>
-            )
-          })}
-        </ul>
-      )}
+                  <ChevronLeft aria-hidden />
+                </Button>
+                <span className="text-xs text-muted-foreground" aria-live="polite">
+                  {t('dashboard.screenshots.pagination.page', { current: currentPage + 1, total: pageCount })}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label={t('dashboard.screenshots.pagination.next')}
+                  disabled={currentPage === pageCount - 1}
+                  onClick={() => changePage(currentPage + 1)}
+                >
+                  <ChevronRight aria-hidden />
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </CardContent>
 
       <ScreenshotsLightbox
         tiles={tiles}
-        index={openIndex}
+        index={openIndex === -1 ? null : openIndex}
         locale={locale}
         describe={describe}
-        onIndexChange={(index) =>
-          setOpenKey(index === null ? null : (tiles[index]?.key ?? null))
-        }
-        onCloseFocus={() => {
-          const target =
-            openerRef.current?.isConnected
-              ? openerRef.current
-              : filterRefs.current[FILTERS.indexOf(filter)]
-          if (!target?.isConnected) return false
-          target.focus()
-          return true
+        thumbnailSrc={selection?.thumbnailSrc}
+        onIndexChange={(index) => {
+          const tile = index === null ? undefined : tiles[index]
+          setSelection(tile ? { tile } : null)
         }}
+        onCloseFocus={restoreFocus}
       />
-    </section>
+    </Card>
   )
 }
 
-function TileImage({ src, alt }: { src: string; alt: string }) {
-  const [failed, setFailed] = useState(false)
-  if (failed) {
-    return (
-      <div className="flex h-full w-full items-center justify-center text-muted-foreground">
-        <ImageIcon className="h-6 w-6" aria-hidden />
-      </div>
-    )
-  }
+function TileImage({ src }: { src: string }) {
+  const imageArea = useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = useState(false)
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+
+  useEffect(() => {
+    const target = imageArea.current
+    if (!target) return
+
+    if (typeof IntersectionObserver === 'undefined') {
+      const frame = requestAnimationFrame(() => setVisible(true))
+      return () => cancelAnimationFrame(frame)
+    }
+
+    // The viewport observer also clips to the widget scroller and mobile carousel.
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.intersectionRatio <= 0) return
+      setVisible(true)
+      observer.disconnect()
+    }, { threshold: 0.01 })
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [])
+
   return (
-    <Image
-      src={src}
-      alt={alt}
-      fill
-      sizes="(min-width: 1280px) 25vw, (min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
-      className="object-cover transition-transform duration-200 group-hover:scale-[1.02] motion-reduce:transition-none"
-      loading="lazy"
-      unoptimized={!isOptimizableScreenshotSource(src)}
-      onError={() => setFailed(true)}
-    />
+    <div ref={imageArea} className="absolute inset-0">
+      {status === 'loading' && <Skeleton className="size-full rounded-none" />}
+      {status === 'error' ? (
+        <div className="flex size-full items-center justify-center text-muted-foreground">
+          <ImageIcon className="size-6" aria-hidden />
+        </div>
+      ) : visible && (
+        <ScreenshotThumbnail
+          thumbnail={getScreenshotThumbnail(src)}
+          alt=""
+          sizes="auto, 320px"
+          loading="lazy"
+          className="object-cover transition-transform duration-200 group-hover:scale-[1.02] motion-reduce:transition-none"
+          onLoad={() => setStatus('ready')}
+          onError={() => setStatus('error')}
+        />
+      )}
+    </div>
   )
 }
 
-function hashString(value: string): string {
-  let hash = 5381
-  for (let index = 0; index < value.length; index++) {
-    hash = ((hash << 5) + hash + value.charCodeAt(index)) | 0
-  }
-  return (hash >>> 0).toString(36)
-}
-
-function EmptyState({
-  title,
-  description,
-  actionLabel,
-  onAction,
-}: {
-  title: string
-  description: string
-  actionLabel?: string
-  onAction?: () => void
-}) {
+function EmptyState({ title, description, children }: { title: string; description: string; children?: React.ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-3 px-4 py-16 text-center">
-      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-        <ImageIcon className="h-5 w-5" aria-hidden />
-      </div>
-      <h2 className="text-base font-semibold text-[#171717] dark:text-foreground">
-        {title}
-      </h2>
-      <p className="max-w-md text-sm text-[#686D67] dark:text-muted-foreground">
-        {description}
-      </p>
-      {actionLabel && onAction ? (
-        <Button type="button" variant="outline" size="sm" onClick={onAction}>
-          {actionLabel}
-        </Button>
-      ) : null}
+    <div className="flex flex-col items-center gap-2 py-2 text-center">
+      <p className="text-sm font-medium">{title}</p>
+      <p className="max-w-sm text-xs text-muted-foreground">{description}</p>
+      {children}
     </div>
   )
 }
 
 function GallerySkeleton() {
   return (
-    <div
-      className="flex flex-col gap-4 p-3 sm:p-6 lg:px-10"
-      aria-busy="true"
-      aria-live="polite"
-    >
-      <Skeleton className="h-9 w-56 rounded-[10px]" />
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {Array.from({ length: 8 }).map((_, index) => (
-          <Skeleton key={index} className="aspect-[4/3] w-full rounded-lg" />
+    <div className="space-y-3" aria-hidden>
+      <Skeleton className="h-7 w-48 max-w-full rounded-lg" />
+      <div className={GRID_CLASS}>
+        {Array.from({ length: 4 }).map((_, index) => (
+          <Skeleton key={index} className="aspect-video w-full rounded-lg" />
         ))}
       </div>
     </div>
+  )
+}
+
+export function ScreenshotsGalleryPreview({ className }: { className?: string }) {
+  const t = useI18n()
+
+  return (
+    <Card className={cn("h-[200px] overflow-hidden", className)}>
+      <CardHeader className="px-4 pt-4 pb-3">
+        <CardTitle className="text-sm font-medium">{t('widgets.types.screenshotsGallery')}</CardTitle>
+        <CardDescription>{t('widgets.screenshotsGallery.description')}</CardDescription>
+      </CardHeader>
+      <CardContent className="grid grid-cols-2 gap-3 px-4" aria-hidden>
+        {[0, 1].map((index) => (
+          <div key={index} className="flex h-24 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
+            <ImageIcon className="size-5" />
+          </div>
+        ))}
+      </CardContent>
+    </Card>
   )
 }

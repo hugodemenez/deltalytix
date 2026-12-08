@@ -20,17 +20,15 @@ export const DASHBOARD_VIEW_TAB_IDS = {
   widgets: 'dashboard-view-tab-widgets',
   table: 'dashboard-view-tab-table',
   accounts: 'dashboard-view-tab-accounts',
-  screenshots: 'dashboard-view-tab-screenshots',
 } as const
 
 export const DASHBOARD_VIEW_PANEL_IDS = {
   widgets: 'dashboard-view-panel-widgets',
   table: 'dashboard-view-panel-table',
   accounts: 'dashboard-view-panel-accounts',
-  screenshots: 'dashboard-view-panel-screenshots',
 } as const
 
-const VIEWS: DashboardHomeTab[] = ['widgets', 'table', 'accounts', 'screenshots']
+const VIEWS: DashboardHomeTab[] = ['widgets', 'table', 'accounts']
 
 function viewLabel(
   view: DashboardHomeTab,
@@ -38,7 +36,6 @@ function viewLabel(
 ) {
   if (view === 'table') return t('dashboard.tabs.table')
   if (view === 'accounts') return t('dashboard.tabs.accounts')
-  if (view === 'screenshots') return t('dashboard.tabs.screenshots')
   return t('dashboard.tabs.widgets')
 }
 

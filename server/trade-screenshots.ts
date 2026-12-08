@@ -16,6 +16,7 @@ const LIGHT_TRADE_SELECT = {
   groupId: true,
   instrument: true,
   entryDate: true,
+  timeInPosition: true,
   pnl: true,
   commission: true,
   quantity: true,
@@ -57,8 +58,7 @@ async function findLegacyOnlyTrades(userId: string, cutoff: string | null) {
  *
  * - Scoped to the authenticated user, never to a client-provided id.
  * - Applies the same free-plan window as `getTradesAction`.
- * - Legacy inline base64 screenshots are not sent: they are only read for
- *   trades that have no `images` URLs, and they are replaced by a same-origin
+ * - Inline base64 in either storage format is replaced by a same-origin
  *   URL that loads the bytes lazily (`/api/trade-screenshots/...`).
  */
 export async function getTradeScreenshotsAction(): Promise<TradeScreenshotsResult> {

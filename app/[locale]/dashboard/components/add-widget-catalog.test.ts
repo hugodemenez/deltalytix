@@ -53,19 +53,20 @@ describe('placedTypesForViewport', () => {
 })
 
 describe('Other catalog widgets', () => {
-  it('keeps Chat and Mindset in the add sheet unless they are already placed', () => {
+  it('offers Screenshots, Chat and Mindset until each is placed', () => {
     const otherCatalog: { type: WidgetType }[] = [
       { type: 'chatWidget' },
       { type: 'mindsetWidget' },
+      { type: 'screenshotsGallery' },
       { type: 'calendarWidget' },
     ]
 
     expect(
       omitPlacedWidgets(otherCatalog, []).map((item) => item.type)
-    ).toEqual(['chatWidget', 'mindsetWidget', 'calendarWidget'])
+    ).toEqual(['chatWidget', 'mindsetWidget', 'screenshotsGallery', 'calendarWidget'])
 
     expect(
-      omitPlacedWidgets(otherCatalog, ['calendarWidget']).map((item) => item.type)
+      omitPlacedWidgets(otherCatalog, ['calendarWidget', 'screenshotsGallery']).map((item) => item.type)
     ).toEqual(['chatWidget', 'mindsetWidget'])
   })
 })

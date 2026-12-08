@@ -29,6 +29,7 @@ const WIDGET_TYPE_LABEL_KEYS: Record<WidgetType, string> = {
   tagWidget: "widgets.types.tagWidget",
   riskRewardRatio: "widgets.types.riskRewardRatio",
   mindsetWidget: "widgets.types.mindsetWidget",
+  screenshotsGallery: "widgets.types.screenshotsGallery",
 }
 
 export function getWidgetDisplayName(t: Parameters<typeof safeTranslate>[0], type: WidgetType): string {

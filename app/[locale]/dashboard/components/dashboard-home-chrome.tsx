@@ -5,10 +5,7 @@ import { Tabs } from '@/components/ui/tabs'
 import { useI18n } from '@/locales/client'
 import { WidgetToolbarHostProvider } from './widget-toolbar-host'
 import { ConnectionsStrip } from './connections-strip'
-import {
-  useDashboardHomeTabsStore,
-  type DashboardHomeTab,
-} from '@/store/dashboard-home-tabs-store'
+import { useDashboardHomeTabsStore } from '@/store/dashboard-home-tabs-store'
 
 /**
  * Instant shell chrome for Dashboard home: real tab labels + layout math.
@@ -144,7 +141,7 @@ export function DashboardHomeChrome({ children }: { children: ReactNode }) {
       <Tabs
         value={tab}
         onValueChange={(value) =>
-          setTab(value as DashboardHomeTab)
+          setTab(value as 'widgets' | 'table' | 'accounts')
         }
         className="w-full h-full pt-(--tabs-height,3rem)"
       >

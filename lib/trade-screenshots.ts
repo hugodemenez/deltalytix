@@ -29,6 +29,7 @@ export type TradeScreenshotTrade = {
   groupId: string | null
   instrument: string
   entryDate: string
+  timeInPosition: number
   pnl: number
   commission: number
   quantity: number
@@ -65,13 +66,20 @@ export type TradeScreenshotsResult = {
  */
 export type InlineScreenshotSlot = `a${number}` | "l1" | "l2"
 
+const THUMBNAIL_WIDTHS = [320, 640] as const
+type ScreenshotThumbnailWidth = (typeof THUMBNAIL_WIDTHS)[number]
+
+export function parseScreenshotThumbnailWidth(value: string | null): ScreenshotThumbnailWidth | null {
+  return THUMBNAIL_WIDTHS.find((width) => String(width) === value) ?? null
+}
+
 export function inlineScreenshotPath(
   tradeId: string,
   slot: InlineScreenshotSlot,
   revision?: string
 ): string {
   const path = `/api/trade-screenshots/${encodeURIComponent(tradeId)}/${slot}`
-  return revision ? `${path}?v=${revision}` : path
+  return revision ? `${path}?v=${encodeURIComponent(revision)}` : path
 }
 
 /**
@@ -193,6 +201,7 @@ export function toTradeScreenshotTrade(
     groupId: row.groupId || null,
     instrument: row.instrument,
     entryDate: row.entryDate,
+    timeInPosition: row.timeInPosition,
     pnl: row.pnl,
     commission: row.commission,
     quantity: row.quantity,
@@ -215,9 +224,11 @@ export function tradeNetPnl(trade: { pnl: number; commission: number }): number 
  */
 export type ScreenshotEntry = {
   key: string
+  groupId: string | null
   tradeIds: string[]
   instrument: string
   entryDate: string
+  timeInPosition: number
   netPnl: number
   outcome: TradeOutcome
   accountNumbers: string[]
@@ -230,6 +241,8 @@ export type ScreenshotTile = {
   key: string
   entry: ScreenshotEntry
   src: string
+  imageIdentity: string
+  occurrence: number
   /** Index of this image within its entry. */
   imageIndex: number
 }
@@ -239,7 +252,7 @@ function groupKey(trade: TradeScreenshotTrade): string {
   // group carries the same images; show those once. Ungrouped trades are never
   // merged, even when they share an image file.
   return trade.groupId
-    ? `group:${trade.groupId}|${trade.imageKeys.join("\n")}`
+    ? JSON.stringify([trade.groupId, trade.imageKeys])
     : `trade:${trade.id}`
 }
 
@@ -260,9 +273,11 @@ export function buildScreenshotEntries(
     if (!existing) {
       byKey.set(key, {
         key,
+        groupId: trade.groupId,
         tradeIds: [trade.id],
         instrument: trade.instrument,
         entryDate: trade.entryDate,
+        timeInPosition: trade.timeInPosition,
         netPnl: tradeNetPnl(trade),
         outcome: "breakeven",
         accountNumbers: [trade.accountNumber],
@@ -275,6 +290,8 @@ export function buildScreenshotEntries(
     existing.tradeIds.push(trade.id)
     existing.netPnl += tradeNetPnl(trade)
     if (trade.entryDate < existing.entryDate) existing.entryDate = trade.entryDate
+    // Match the trade table's duration for grouped trades.
+    existing.timeInPosition = Math.max(existing.timeInPosition, trade.timeInPosition)
     if (!existing.accountNumbers.includes(trade.accountNumber)) {
       existing.accountNumbers.push(trade.accountNumber)
       existing.accountIds.push(trade.accountId)
@@ -313,14 +330,36 @@ export function buildScreenshotTiles(
       const occurrence = seen.get(identity) ?? 0
       seen.set(identity, occurrence + 1)
       tiles.push({
-        key: `${entry.key}#${identity}#${occurrence}`,
+        key: JSON.stringify([entry.key, identity, occurrence]),
         entry,
         src,
+        imageIdentity: identity,
+        occurrence,
         imageIndex,
       })
     })
   }
   return tiles
+}
+
+export function findScreenshotTileIndex(tiles: ScreenshotTile[], selected: ScreenshotTile): number {
+  const exact = tiles.findIndex((tile) => tile.key === selected.key)
+  if (exact !== -1) return exact
+  if (!selected.entry.groupId) return -1
+
+  // A group can temporarily have multiple entries with different image lists.
+  // Prefer one that still contains a trade from the selected entry.
+  const candidates = tiles.flatMap((tile, index) =>
+    tile.entry.groupId === selected.entry.groupId &&
+    tile.imageIdentity === selected.imageIdentity &&
+    tile.occurrence === selected.occurrence
+      ? [index]
+      : []
+  )
+  const sameTrade = candidates.find((index) =>
+    tiles[index].entry.tradeIds.some((id) => selected.entry.tradeIds.includes(id))
+  )
+  return sameTrade ?? (candidates.length === 1 ? candidates[0] : -1)
 }
 
 export function countScreenshotsByOutcome(entries: ScreenshotEntry[]) {
@@ -368,8 +407,30 @@ export function isOptimizableScreenshotSource(src: string): boolean {
     )
   }
   try {
-    return OPTIMIZABLE_IMAGE_HOSTS.has(new URL(src).hostname)
+    const url = new URL(src)
+    return (url.protocol === "https:" || url.protocol === "http:") &&
+      OPTIMIZABLE_IMAGE_HOSTS.has(url.hostname)
   } catch {
     return false
   }
+}
+
+export type ScreenshotThumbnailSource =
+  | { kind: "inline"; src: string; srcSet: string }
+  | { kind: "optimized" | "original"; src: string }
+
+export function getScreenshotThumbnail(src: string): ScreenshotThumbnailSource {
+  const url = parseLocalPath(src)
+  if (url && /^\/api\/trade-screenshots\/[^/]+\/(?:l[12]|a\d{1,3})$/.test(url.pathname)) {
+    const variants = THUMBNAIL_WIDTHS.map((width) => {
+      url.searchParams.set("w", String(width))
+      return { src: url.pathname + url.search, width }
+    })
+    return {
+      kind: "inline",
+      src: variants[0].src,
+      srcSet: variants.map(({ src, width }) => `${src} ${width}w`).join(", "),
+    }
+  }
+  return { kind: isOptimizableScreenshotSource(src) ? "optimized" : "original", src }
 }

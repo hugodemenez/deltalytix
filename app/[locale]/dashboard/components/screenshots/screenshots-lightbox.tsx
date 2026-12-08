@@ -1,8 +1,8 @@
 'use client'
 
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Image from 'next/image'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ImageIcon } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { useI18n } from '@/locales/client'
 import { cn } from '@/lib/utils'
 import {
-  isOptimizableScreenshotSource,
+  getScreenshotThumbnail,
   type ScreenshotTile,
 } from '@/lib/trade-screenshots'
 import {
@@ -23,9 +23,11 @@ import {
   formatNetPnl,
   outcomeLabelKey,
 } from './screenshot-outcome'
+import { ScreenshotThumbnail } from './screenshot-thumbnail'
 
 export type ScreenshotDetails = {
   date: string
+  duration: string | null
   accounts: string
 }
 
@@ -35,6 +37,7 @@ interface ScreenshotsLightboxProps {
   index: number | null
   locale: string
   describe: (tile: ScreenshotTile) => ScreenshotDetails
+  thumbnailSrc?: string
   onIndexChange: (index: number | null) => void
   /** Called when the dialog closes so focus can return to the opening tile. */
   onCloseFocus?: () => boolean
@@ -45,6 +48,7 @@ export function ScreenshotsLightbox({
   index,
   locale,
   describe,
+  thumbnailSrc,
   onIndexChange,
   onCloseFocus,
 }: ScreenshotsLightboxProps) {
@@ -61,17 +65,7 @@ export function ScreenshotsLightbox({
     [index, total, onIndexChange]
   )
 
-  // Warm the neighbouring screenshots so next/previous feel instant.
-  useEffect(() => {
-    if (index === null) return
-    for (const neighbour of [tiles[index - 1], tiles[index + 1]]) {
-      if (!neighbour) continue
-      const preload = new window.Image()
-      preload.src = neighbour.src
-    }
-  }, [index, tiles])
-
-  if (!tile) return null
+  if (!tile || index === null) return null
 
   const { entry } = tile
   const details = describe(tile)
@@ -114,25 +108,21 @@ export function ScreenshotsLightbox({
           </span>
           <DialogDescription className="ml-auto text-xs text-muted-foreground">
             {t('dashboard.screenshots.lightbox.description', {
-              current: (index ?? 0) + 1,
+              current: index + 1,
               total,
             })}
           </DialogDescription>
         </div>
 
         <div className="relative min-h-[30dvh] flex-1 basis-[55dvh] bg-muted/40">
-          <div className="absolute inset-0">
-            <Image
-              key={tile.src}
-              src={tile.src}
-              alt={t('dashboard.screenshots.tile.alt', { instrument })}
-              fill
-              sizes="(min-width: 1280px) 1152px, 100vw"
-              className="object-contain"
-              unoptimized={!isOptimizableScreenshotSource(tile.src)}
-              priority
-            />
-          </div>
+          <LightboxImage
+            key={tile.src}
+            src={tile.src}
+            thumbnailSrc={thumbnailSrc}
+            alt={t('dashboard.screenshots.tile.alt', { instrument })}
+            previousSrc={total > 1 ? tiles[(index - 1 + total) % total].src : undefined}
+            nextSrc={total > 1 ? tiles[(index + 1) % total].src : undefined}
+          />
           {total > 1 ? (
             <>
               <Button
@@ -168,6 +158,12 @@ export function ScreenshotsLightbox({
             label={t('dashboard.screenshots.details.date')}
             value={details.date}
           />
+          {details.duration && (
+            <Detail
+              label={t('dashboard.screenshots.details.duration')}
+              value={details.duration}
+            />
+          )}
           <Detail
             label={t('dashboard.screenshots.details.netPnl')}
             value={pnl}
@@ -200,6 +196,73 @@ export function ScreenshotsLightbox({
   )
 }
 
+function LightboxImage({
+  src,
+  thumbnailSrc,
+  alt,
+  previousSrc,
+  nextSrc,
+}: {
+  src: string
+  thumbnailSrc?: string
+  alt: string
+  previousSrc?: string
+  nextSrc?: string
+}) {
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [thumbnailFailed, setThumbnailFailed] = useState(false)
+  const thumbnail = thumbnailSrc
+    ? { kind: 'original' as const, src: thumbnailSrc }
+    : getScreenshotThumbnail(src)
+  const showThumbnail = status !== 'ready' && !thumbnailFailed &&
+    (thumbnail.kind !== 'original' || thumbnail.src !== src)
+
+  // Give the selected original the network first. Only the two neighbours
+  // are warmed, at low priority, after the current image has finished loading.
+  useEffect(() => {
+    if (status !== 'ready') return
+    for (const neighbour of new Set([previousSrc, nextSrc])) {
+      if (!neighbour || neighbour === src) continue
+      const preload = new window.Image()
+      preload.fetchPriority = 'low'
+      preload.src = neighbour
+    }
+  }, [status, src, previousSrc, nextSrc])
+
+  return (
+    <div className="absolute inset-0">
+      {showThumbnail && (
+        <ScreenshotThumbnail
+          thumbnail={thumbnail}
+          alt={status === 'error' ? alt : ''}
+          sizes="320px"
+          loading="eager"
+          className="object-contain"
+          onError={() => setThumbnailFailed(true)}
+        />
+      )}
+      {status === 'error' && !showThumbnail && (
+        <div className="flex size-full items-center justify-center text-muted-foreground" role="img" aria-label={alt}>
+          <ImageIcon className="size-8" aria-hidden />
+        </div>
+      )}
+      {status !== 'error' && (
+        <Image
+          src={src}
+          alt={alt}
+          fill
+          className={cn('object-contain', status !== 'ready' && 'opacity-0')}
+          loading="eager"
+          fetchPriority="high"
+          unoptimized
+          onLoad={() => setStatus('ready')}
+          onError={() => setStatus('error')}
+        />
+      )}
+    </div>
+  )
+}
+
 function Detail({
   label,
   value,
@@ -214,7 +277,7 @@ function Detail({
   return (
     <div className={cn('min-w-0', className)}>
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className={cn('truncate', valueClassName)}>{value}</dd>
+      <dd className={cn('break-words', valueClassName)}>{value}</dd>
     </div>
   )
 }

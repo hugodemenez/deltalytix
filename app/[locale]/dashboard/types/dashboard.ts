@@ -26,6 +26,7 @@ export type WidgetType =
   | 'tagWidget'
   | 'riskRewardRatio'
   | 'mindsetWidget'
+  | 'screenshotsGallery'
   // | 'marketChart'
 export type WidgetSize = 'tiny' | 'small' | 'small-long' | 'medium' | 'large' | 'extra-large'
 
@@ -53,4 +54,4 @@ export interface Layouts {
 export interface LayoutState {
   layouts: Layouts
   activeLayout: 'desktop' | 'mobile'
-} 
+}

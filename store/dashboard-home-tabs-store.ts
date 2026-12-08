@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-export type DashboardHomeTab = 'widgets' | 'table' | 'accounts' | 'screenshots'
+export type DashboardHomeTab = 'widgets' | 'table' | 'accounts'
 
 interface DashboardHomeTabsState {
   activeTab: DashboardHomeTab

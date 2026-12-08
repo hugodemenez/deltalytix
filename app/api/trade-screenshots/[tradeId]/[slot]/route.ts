@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import sharp from 'sharp'
 import { jsonError } from '@/lib/api/json-error'
 import { prisma } from '@/lib/prisma'
 import { Prisma } from '@/prisma/generated/prisma/client'
@@ -7,9 +8,43 @@ import {
   parseInlineImage,
   hashContent,
   parseInlineScreenshotSlot,
+  parseScreenshotThumbnailWidth,
 } from '@/lib/trade-screenshots'
 import { getUserId } from '@/server/auth'
 import { getSubscriptionDetails } from '@/server/subscription'
+
+// Allow older uploads above the editor's 5 MB limit while bounding thumbnail work.
+const MAX_THUMBNAIL_DATA_URL_LENGTH = 14_000_000
+let availableThumbnailWorkers = 4
+const thumbnailWaiters: Array<() => void> = []
+
+async function resizeThumbnail(bytes: Buffer, width: number, signal: AbortSignal) {
+  if (availableThumbnailWorkers > 0) {
+    availableThumbnailWorkers--
+  } else {
+    await new Promise<void>((resolve) => thumbnailWaiters.push(resolve))
+  }
+
+  try {
+    if (signal.aborted) return null
+    const image = sharp(bytes, { limitInputPixels: 40_000_000 })
+    const { format } = await image.metadata()
+    if (format !== 'png' && format !== 'jpeg' && format !== 'webp' && format !== 'gif') {
+      return null
+    }
+    return await image
+      .rotate()
+      .resize({ width, height: width, fit: 'inside', withoutEnlargement: true })
+      .webp()
+      .toBuffer()
+  } catch {
+    return null
+  } finally {
+    const next = thumbnailWaiters.shift()
+    if (next) next()
+    else availableThumbnailWorkers++
+  }
+}
 
 /**
  * Serves one inline (base64) trade screenshot as a real image so the
@@ -87,25 +122,44 @@ export async function GET(
     }
     // `?v=` pins the URL to the content the gallery listed; if the slot was
     // replaced or shifted since, answer 404 instead of serving different bytes.
-    const revision = new URL(request.url).searchParams.get('v')
-    const stale = value && revision ? hashContent(value) !== revision : false
-    const image = value && !stale ? parseInlineImage(value) : null
+    const { searchParams } = new URL(request.url)
+    const revision = searchParams.get('v')
+    const width = parseScreenshotThumbnailWidth(searchParams.get('w'))
+    const contentRevision = value ? hashContent(value) : null
+    const stale = revision !== null && contentRevision !== revision
+    const image = value && !stale && (!width || value.length <= MAX_THUMBNAIL_DATA_URL_LENGTH)
+      ? parseInlineImage(value)
+      : null
 
-    if (!image) {
-      return jsonError({
-        code: 'not_found',
-        message: 'No inline screenshot was found for this trade.',
-        hint: 'The screenshot may have been removed from the trade.',
-        request,
-      })
+    const notFound = () => jsonError({
+      code: 'not_found',
+      message: 'No inline screenshot was found for this trade.',
+      hint: 'The screenshot may have been removed from the trade.',
+      request,
+    })
+    if (!image) return notFound()
+
+    const etag = `"${contentRevision}${width ? `-webp-${width}` : ''}"`
+    const cacheHeaders = {
+      'Cache-Control': revision ? 'private, max-age=31536000, immutable' : 'private, no-store',
+      'ETag': etag,
+      'Vary': 'Cookie',
+      'X-Content-Type-Options': 'nosniff',
+    }
+    if (request.headers.get('if-none-match')?.split(',').some((tag) => {
+      const candidate = tag.trim()
+      return candidate === '*' || candidate.replace(/^W\//, '') === etag
+    })) {
+      return new NextResponse(null, { status: 304, headers: cacheHeaders })
     }
 
-    return new NextResponse(new Uint8Array(image.bytes), {
+    const bytes = width ? await resizeThumbnail(image.bytes, width, request.signal) : image.bytes
+    if (!bytes) return notFound()
+    return new NextResponse(new Uint8Array(bytes), {
       headers: {
-        'Content-Type': image.contentType,
-        'Content-Length': String(image.bytes.length),
-        'Cache-Control': 'private, no-store',
-        'X-Content-Type-Options': 'nosniff',
+        ...cacheHeaders,
+        'Content-Type': width ? 'image/webp' : image.contentType,
+        'Content-Length': String(bytes.length),
       },
     })
   } catch (error) {

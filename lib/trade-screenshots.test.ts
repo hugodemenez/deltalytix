@@ -3,11 +3,15 @@ import {
   buildScreenshotEntries,
   buildScreenshotTiles,
   countScreenshotsByOutcome,
+  findScreenshotTileIndex,
   freePlanEntryDateCutoff,
+  getScreenshotThumbnail,
+  inlineScreenshotPath,
   isOptimizableScreenshotSource,
   isRenderableScreenshotSource,
   parseInlineScreenshotSlot,
   parseInlineImage,
+  parseScreenshotThumbnailWidth,
   resolveTradeScreenshotSources,
   toTradeScreenshotTrade,
   tradeNetPnl,
@@ -22,6 +26,7 @@ const sourceRow = (
   groupId: null,
   instrument: "MNQ",
   entryDate: "2026-12-01T14:30:00.000Z",
+  timeInPosition: 0,
   pnl: 100,
   commission: 4,
   quantity: 1,
@@ -43,6 +48,7 @@ const trade = (
     groupId: null,
     instrument: "MNQ",
     entryDate: "2026-12-01T14:30:00.000Z",
+    timeInPosition: 0,
     pnl: 100,
     commission: 4,
     quantity: 1,
@@ -102,11 +108,12 @@ describe("toTradeScreenshotTrade", () => {
 
   it("keeps only the light fields", () => {
     const result = toTradeScreenshotTrade(
-      sourceRow({ images: ["https://cdn.test/a.png"], imageBase64: "data:..." })
+      sourceRow({ images: ["https://cdn.test/a.png"], imageBase64: "data:...", timeInPosition: 65 })
     )
     expect(result).not.toBeNull()
     expect(result).not.toHaveProperty("imageBase64")
     expect(result?.images).toEqual(["https://cdn.test/a.png"])
+    expect(result?.timeInPosition).toBe(65)
   })
 })
 
@@ -141,12 +148,13 @@ describe("buildScreenshotEntries", () => {
 
   it("merges trades of one explicit group that share the same screenshots", () => {
     const entries = buildScreenshotEntries([
-      trade({ id: "a", groupId: "g", pnl: 50, commission: 1, images: ["s.png"] }),
-      trade({ id: "b", groupId: "g", pnl: -20, commission: 1, images: ["s.png"] }),
+      trade({ id: "a", groupId: "g", pnl: 50, commission: 1, images: ["s.png"], timeInPosition: 30 }),
+      trade({ id: "b", groupId: "g", pnl: -20, commission: 1, images: ["s.png"], timeInPosition: 90 }),
     ])
     expect(entries).toHaveLength(1)
     expect(entries[0].tradeIds).toEqual(["a", "b"])
     expect(entries[0].netPnl).toBe(28)
+    expect(entries[0].timeInPosition).toBe(90)
     expect(entries[0].outcome).toBe("win")
   })
 
@@ -197,6 +205,64 @@ describe("tiles and counts", () => {
       loss: 1,
       breakeven: 0,
     })
+  })
+})
+
+describe("lightbox selection", () => {
+  it("finds the same occurrence when grouped images are added, removed or reordered", () => {
+    const before = buildScreenshotTiles(buildScreenshotEntries([
+      trade({ groupId: "g", images: ["a.png", "b.png", "b.png", "c.png"] }),
+    ]))
+    const after = buildScreenshotTiles(buildScreenshotEntries([
+      trade({ groupId: "g", images: ["b.png", "c.png", "b.png", "d.png"] }),
+    ]))
+
+    expect(findScreenshotTileIndex(after, before[2])).toBe(2)
+    expect(findScreenshotTileIndex(after, before[3])).toBe(1)
+    expect(findScreenshotTileIndex(after, before[0])).toBe(-1)
+    expect(findScreenshotTileIndex([], before[2])).toBe(-1)
+  })
+
+  it("prefers the surviving trades when a group has different image lists", () => {
+    const [selected] = buildScreenshotTiles(buildScreenshotEntries([
+      trade({ id: "original", groupId: "g", images: ["a.png", "b.png"] }),
+    ]))
+    const tiles = buildScreenshotTiles(buildScreenshotEntries([
+      trade({ id: "other", groupId: "g", images: ["a.png", "c.png"] }),
+      trade({ id: "original", groupId: "g", images: ["a.png", "d.png"] }),
+    ]))
+
+    expect(tiles[findScreenshotTileIndex(tiles, selected)].entry.tradeIds).toEqual(["original"])
+  })
+})
+
+describe("screenshot thumbnails", () => {
+  it("allows exactly the supported widths", () => {
+    expect(parseScreenshotThumbnailWidth("320")).toBe(320)
+    expect(parseScreenshotThumbnailWidth("640")).toBe(640)
+    for (const width of [null, "", "0", "319", "1280", "0320", "320.0", "320px"]) {
+      expect(parseScreenshotThumbnailWidth(width)).toBeNull()
+    }
+  })
+
+  it("builds inline variants with the original content revision and encoded trade ID", () => {
+    const src = inlineScreenshotPath("trade/1", "a0", "abc")
+    const path = "/api/trade-screenshots/trade%2F1/a0"
+    expect(src).toBe(`${path}?v=abc`)
+    expect(getScreenshotThumbnail(`${src}&w=other`)).toEqual({
+      kind: "inline",
+      src: `${path}?v=abc&w=320`,
+      srcSet: `${path}?v=abc&w=320 320w, ${path}?v=abc&w=640 640w`,
+    })
+  })
+
+  it("optimizes allowed stored sources and leaves other hosts untouched", () => {
+    for (const src of ["/shot.png", "https://fhvmtnvjiotzztimdxbi.supabase.co/storage/v1/object/public/trades/a.png"]) {
+      expect(getScreenshotThumbnail(src)).toEqual({ kind: "optimized", src })
+    }
+    for (const src of ["https://other.test/shot.png", "/shot.png?v=2", "/api/another-image"]) {
+      expect(getScreenshotThumbnail(src)).toEqual({ kind: "original", src })
+    }
   })
 })
 
