@@ -52,6 +52,7 @@ function trade(id: string, imageKeys: string[], groupId: string | null = null): 
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -107,5 +108,66 @@ describe('Screenshots gallery widget', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Screenshots' })))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByRole('radiogroup')).toBeNull()
+  })
+
+  it('restores focus to a remounted opener after a sibling screenshot edit', async () => {
+    trades = [trade('trade-1', ['first', 'selected'], 'group-1')]
+    const { rerender } = render(<ScreenshotsGallery />)
+    const [, opener] = await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
+    fireEvent.click(opener)
+
+    trades = [trade('trade-1', ['selected', 'replacement'], 'group-1')]
+    rerender(<ScreenshotsGallery />)
+    await waitFor(() => expect(opener.isConnected).toBe(false))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+
+    const [remountedOpener] = await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
+    await waitFor(() => expect(document.activeElement).toBe(remountedOpener))
+  })
+
+  it('describes the entry date and zero-second duration on the tile button', async () => {
+    trades = [{ ...trade('trade-1', ['selected']), timeInPosition: 0 }]
+    render(<ScreenshotsGallery />)
+    const tile = await screen.findByRole('button', {
+      name: /Open screenshot of MNQ/,
+      description: /Dec 8, 2026, 9:30 AM.*0m 0s/,
+    })
+    expect(within(tile).getByText('0m 0s')).toBeTruthy()
+  })
+
+  it('retries a failed inline thumbnail once after a delay and keeps the existing fallback', async () => {
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private intersect: IntersectionObserverCallback) {}
+      observe() {
+        this.intersect(
+          [{ intersectionRatio: 1 } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        )
+      }
+      disconnect() {}
+    })
+    trades = [trade('trade-1', ['first', 'second'])]
+    render(<ScreenshotsGallery />)
+    const tiles = await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
+    const initial = tiles.map((tile) => tile.querySelector('img')!)
+    expect(initial[0].getAttribute('srcset')).not.toContain('retry')
+
+    vi.useFakeTimers()
+    initial.forEach((image) => fireEvent.error(image))
+    act(() => vi.advanceTimersByTime(999))
+    expect(tiles[0].querySelector('img')).toBe(initial[0])
+
+    act(() => vi.advanceTimersByTime(251))
+    const retried = tiles.map((tile) => tile.querySelector('img')!)
+    expect(retried[0]).not.toBe(initial[0])
+    expect(retried[0].getAttribute('srcset')).toMatch(/retry=1&w=320 320w, .*retry=1&w=640 640w/)
+
+    fireEvent.load(retried[0])
+    fireEvent.error(retried[1])
+    act(() => vi.advanceTimersByTime(1500))
+    expect(tiles[0].querySelector('img')).toBe(retried[0])
+    expect(tiles[1].querySelector('img')).toBeNull()
+    expect(tiles[1].querySelector('svg.lucide-image')).toBeTruthy()
   })
 })

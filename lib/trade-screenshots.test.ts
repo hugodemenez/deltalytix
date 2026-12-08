@@ -12,7 +12,6 @@ import {
   parseInlineScreenshotSlot,
   parseInlineImage,
   parseScreenshotThumbnailWidth,
-  resolveTradeScreenshotSources,
   toTradeScreenshotTrade,
   tradeNetPnl,
   type TradeScreenshotSourceRow,
@@ -33,9 +32,7 @@ const sourceRow = (
   side: "long",
   accountNumber: "ACC-1",
   accountId: "acc-1",
-  images: [],
-  imageBase64: null,
-  imageBase64Second: null,
+  screenshots: [],
   ...overrides,
 })
 
@@ -61,45 +58,10 @@ const trade = (
   }
 }
 
-describe("resolveTradeScreenshotSources", () => {
-  it("prefers the images array over legacy fields", () => {
-    expect(
-      resolveTradeScreenshotSources(
-        sourceRow({
-          images: ["https://cdn.test/a.png", "https://cdn.test/b.png"],
-          imageBase64: "https://cdn.test/legacy.png",
-        })
-      )
-    ).toEqual(["https://cdn.test/a.png", "https://cdn.test/b.png"])
-  })
-
-  it("falls back to legacy URLs and never ships inline base64", () => {
-    const sources = resolveTradeScreenshotSources(
-      sourceRow({
-        id: "abc",
-        imageBase64: "https://cdn.test/legacy.png",
-        imageBase64Second: "data:image/png;base64,AAAA",
-      })
-    )
-    expect(sources[0]).toBe("https://cdn.test/legacy.png")
-    expect(sources[1]).toMatch(/^\/api\/trade-screenshots\/abc\/l2\?v=[a-z0-9]+$/)
-    expect(sources.join("")).not.toContain("base64")
-  })
-
-  it("keeps the legacy slot number when only the second field is set", () => {
-    expect(
-      resolveTradeScreenshotSources(
-        sourceRow({ id: "x", imageBase64Second: "data:image/jpeg;base64,AAAA" })
-      )
-    ).toEqual([expect.stringMatching(/^\/api\/trade-screenshots\/x\/l2\?v=/)])
-  })
-
-  it("ignores empty values", () => {
-    expect(
-      resolveTradeScreenshotSources(sourceRow({ images: [""], imageBase64: " " }))
-    ).toEqual([])
-  })
-})
+const listedInline = (
+  slot: TradeScreenshotSourceRow["screenshots"][number]["slot"],
+  revision = "7293daec7866e4cd0327ee7d9de4bc62"
+) => ({ slot, revision, source: null })
 
 describe("toTradeScreenshotTrade", () => {
   it("returns null when a trade has no usable screenshot", () => {
@@ -108,12 +70,21 @@ describe("toTradeScreenshotTrade", () => {
 
   it("keeps only the light fields", () => {
     const result = toTradeScreenshotTrade(
-      sourceRow({ images: ["https://cdn.test/a.png"], imageBase64: "data:...", timeInPosition: 65 })
+      sourceRow({
+        timeInPosition: 65,
+        screenshots: [{ slot: "a0", source: "https://cdn.test/a.png", revision: null }],
+      })
     )
     expect(result).not.toBeNull()
-    expect(result).not.toHaveProperty("imageBase64")
+    expect(result).not.toHaveProperty("screenshots")
     expect(result?.images).toEqual(["https://cdn.test/a.png"])
     expect(result?.timeInPosition).toBe(65)
+  })
+
+  it("keeps the legacy slot number when only the second field is set", () => {
+    const inline = listedInline("l2")
+    expect(toTradeScreenshotTrade(sourceRow({ id: "x", screenshots: [inline] }))?.images)
+      .toEqual([`/api/trade-screenshots/x/l2?v=${inline.revision}`])
   })
 })
 
@@ -278,19 +249,29 @@ describe("parseInlineImage", () => {
     expect(parseInlineImage("data:text/html;base64,PGgxPg==")).toBeNull()
     expect(parseInlineImage("https://cdn.test/a.png")).toBeNull()
   })
+
+  it("validates the entire payload, including trailing characters and padding", () => {
+    for (const payload of ["AAAA!", "AA=AA", "==", "A ==", "AAAA==="]) {
+      expect(parseInlineImage(`data:image/png;base64,${payload}`)).toBeNull()
+    }
+    expect(parseInlineImage("DATA:IMAGE/PNG;BASE64,\n iVBO Rw0K Ggo = \r\n")?.bytes)
+      .toEqual(parseInlineImage("data:image/png;base64,iVBORw0KGgo=")?.bytes)
+  })
 })
 
 describe("inline images inside the images array", () => {
   it("keeps them, in order, as authenticated slot URLs", () => {
-    expect(
-      resolveTradeScreenshotSources(
-        sourceRow({
-          id: "z",
-          images: ["data:image/png;base64,AAAA", "https://cdn.test/b.png"],
-        })
-      )
-    ).toEqual([
-      expect.stringMatching(/^\/api\/trade-screenshots\/z\/a0\?v=/),
+    const inline = listedInline("a1")
+    const result = toTradeScreenshotTrade(sourceRow({
+      id: "z",
+      screenshots: [
+        { slot: "a0", source: null, revision: null },
+        inline,
+        { slot: "a2", source: "https://cdn.test/b.png", revision: null },
+      ],
+    }))
+    expect(result?.images).toEqual([
+      `/api/trade-screenshots/z/a1?v=${inline.revision}`,
       "https://cdn.test/b.png",
     ])
   })
@@ -298,12 +279,12 @@ describe("inline images inside the images array", () => {
 
 describe("inline image identity", () => {
   it("versions the URL by content and groups identical inline images", () => {
-    const inline = "data:image/png;base64,AAAA"
+    const inline = listedInline("a0")
     const a = toTradeScreenshotTrade(
-      sourceRow({ id: "a", groupId: "g", images: [inline] })
+      sourceRow({ id: "a", groupId: "g", screenshots: [inline] })
     )
     const b = toTradeScreenshotTrade(
-      sourceRow({ id: "b", groupId: "g", images: [inline], pnl: -10 })
+      sourceRow({ id: "b", groupId: "g", screenshots: [inline], pnl: -10 })
     )
     expect(a?.images[0]).not.toBe(b?.images[0])
     expect(a?.imageKeys).toEqual(b?.imageKeys)
@@ -312,7 +293,7 @@ describe("inline image identity", () => {
     expect(entries[0].tradeIds).toEqual(["a", "b"])
 
     const replaced = toTradeScreenshotTrade(
-      sourceRow({ id: "a", images: ["data:image/png;base64,BBBB"] })
+      sourceRow({ id: "a", screenshots: [listedInline("a0", "03bcabb0270223d6ced21e0e6f34fe88")] })
     )
     expect(replaced?.images[0]).not.toBe(a?.images[0])
   })
@@ -331,11 +312,13 @@ describe("source safety", () => {
   })
 
   it("drops unsafe stored values", () => {
-    expect(
-      resolveTradeScreenshotSources(
-        sourceRow({ images: ["javascript:alert(1)", "https://cdn.test/ok.png"] })
-      )
-    ).toEqual(["https://cdn.test/ok.png"])
+    const result = toTradeScreenshotTrade(sourceRow({
+      screenshots: [
+        { slot: "a0", source: "javascript:alert(1)", revision: null },
+        { slot: "a1", source: "https://cdn.test/ok.png", revision: null },
+      ],
+    }))
+    expect(result?.images).toEqual(["https://cdn.test/ok.png"])
   })
 
   it("optimizes only same-origin and the storage host", () => {
@@ -385,12 +368,4 @@ describe("tile keys and local URLs with a query", () => {
   it("never optimizes a local URL that carries a query string", () => {
     expect(isOptimizableScreenshotSource("/shots/a.png?v=2")).toBe(false)
   })
-})
-
-it("skips inline images the route cannot serve", () => {
-  expect(
-    resolveTradeScreenshotSources(
-      sourceRow({ images: ["data:image/svg+xml;base64,AAAA", "data:text/plain,hi"] })
-    )
-  ).toEqual([])
 })

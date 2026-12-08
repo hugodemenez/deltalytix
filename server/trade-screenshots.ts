@@ -4,97 +4,61 @@ import { prisma } from '@/lib/prisma'
 import { Prisma } from '@/prisma/generated/prisma/client'
 import {
   freePlanEntryDateCutoff,
+  INLINE_SCREENSHOT_DATA_URL_PATTERN,
   toTradeScreenshotTrade,
+  type TradeScreenshotSourceRow,
   type TradeScreenshotsResult,
-  type TradeScreenshotTrade,
 } from '@/lib/trade-screenshots'
 import { getUserId } from './auth'
 import { getSubscriptionDetails } from './subscription'
 
-const LIGHT_TRADE_SELECT = {
-  id: true,
-  groupId: true,
-  instrument: true,
-  entryDate: true,
-  timeInPosition: true,
-  pnl: true,
-  commission: true,
-  quantity: true,
-  side: true,
-  accountNumber: true,
-  accountId: true,
-  images: true,
-} as const
-
-/**
- * Trades with a legacy screenshot field but no `images` entries. The column
- * can be SQL NULL on old rows, which Prisma's `isEmpty` filter skips, so the
- * ids come from a small raw query and the rows from the typed client.
- */
-async function findLegacyOnlyTrades(userId: string, cutoff: string | null) {
-  const ids = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-    SELECT "id"
-    FROM "public"."Trade"
-    WHERE "userId" = ${userId}
-      AND COALESCE(cardinality("images"), 0) = 0
-      AND ("imageBase64" IS NOT NULL OR "imageBase64Second" IS NOT NULL)
-      ${cutoff ? Prisma.sql`AND "entryDate" >= ${cutoff}` : Prisma.empty}
-  `)
-  if (ids.length === 0) return []
-  return prisma.trade.findMany({
-    where: { userId, id: { in: ids.map((row) => row.id) } },
-    select: {
-      ...LIGHT_TRADE_SELECT,
-      imageBase64: true,
-      imageBase64Second: true,
-    },
-    orderBy: { entryDate: 'desc' },
-  })
-}
-
-/**
- * Every trade of the signed-in user that has at least one screenshot, trimmed
- * to the columns a gallery tile needs.
- *
- * - Scoped to the authenticated user, never to a client-provided id.
- * - Applies the same free-plan window as `getTradesAction`.
- * - Inline base64 in either storage format is replaced by a same-origin
- *   URL that loads the bytes lazily (`/api/trade-screenshots/...`).
- */
+/** Lists the signed-in user's screenshots within their plan's trade window. */
 export async function getTradeScreenshotsAction(): Promise<TradeScreenshotsResult> {
   const userId = await getUserId()
   const subscription = await getSubscriptionDetails()
-  const isSubscribed = subscription?.isActive || false
+  const cutoff = subscription?.isActive ? null : freePlanEntryDateCutoff()
 
-  const cutoff = isSubscribed ? null : freePlanEntryDateCutoff()
-  const dateWindow = cutoff ? { entryDate: { gte: cutoff } } : {}
+  // Use the images array when present, preserving its slot indices. Legacy
+  // columns apply only to empty or NULL arrays. Inline data stays in PostgreSQL.
+  const rows = await prisma.$queryRaw<TradeScreenshotSourceRow[]>(Prisma.sql`
+    SELECT
+      t."id", t."groupId", t."instrument", t."entryDate", t."timeInPosition",
+      t."pnl", t."commission", t."quantity", t."side", t."accountNumber",
+      t."accountId", listed.screenshots
+    FROM "public"."Trade" AS t
+    JOIN LATERAL (
+      SELECT jsonb_agg(jsonb_build_object(
+        'slot', candidate.slot,
+        'source', CASE WHEN NOT kind.is_inline THEN candidate.value END,
+        'revision', CASE
+          WHEN kind.is_inline AND candidate.value COLLATE "C" ~* ${INLINE_SCREENSHOT_DATA_URL_PATTERN}
+          THEN md5(candidate.value)
+        END
+      ) ORDER BY candidate.position) AS screenshots
+      FROM (
+        SELECT 'a' || (image.position - 1) AS slot, image.value, image.position
+        FROM unnest(t."images") WITH ORDINALITY AS image(value, position)
+        UNION ALL
+        SELECT legacy.slot, legacy.value, legacy.position
+        FROM (VALUES ('l1', t."imageBase64", 1), ('l2', t."imageBase64Second", 2))
+          AS legacy(slot, value, position)
+        WHERE COALESCE(cardinality(t."images"), 0) = 0
+      ) AS candidate
+      CROSS JOIN LATERAL (
+        SELECT lower(substr(candidate.value, 1, 5) COLLATE "C") = 'data:' AS is_inline
+      ) AS kind
+      WHERE candidate.value <> ''
+        AND (NOT kind.is_inline OR candidate.position <= 1000)
+    ) AS listed ON listed.screenshots IS NOT NULL
+    WHERE t."userId" = ${userId}
+      AND (cardinality(t."images") > 0 OR t."imageBase64" IS NOT NULL OR t."imageBase64Second" IS NOT NULL)
+      ${cutoff ? Prisma.sql`AND t."entryDate" >= ${cutoff}` : Prisma.empty}
+    ORDER BY t."entryDate" DESC
+  `)
 
-  const [withImages, withLegacyOnly] = await Promise.all([
-    prisma.trade.findMany({
-      where: { userId, images: { isEmpty: false }, ...dateWindow },
-      select: LIGHT_TRADE_SELECT,
-      orderBy: { entryDate: 'desc' },
-    }),
-    findLegacyOnlyTrades(userId, cutoff),
-  ])
-
-  const trades: TradeScreenshotTrade[] = []
-  for (const row of withImages) {
-    const trade = toTradeScreenshotTrade({
-      ...row,
-      images: row.images ?? [],
-      imageBase64: null,
-      imageBase64Second: null,
-    })
-    if (trade) trades.push(trade)
-  }
-  const seen = new Set(withImages.map((row) => row.id))
-  for (const row of withLegacyOnly) {
-    // A concurrent upload can move a trade into both result sets.
-    if (seen.has(row.id)) continue
-    const trade = toTradeScreenshotTrade({ ...row, images: row.images ?? [] })
-    if (trade) trades.push(trade)
-  }
-
+  const trades = rows.flatMap((row) => {
+    const trade = toTradeScreenshotTrade(row)
+    return trade ? [trade] : []
+  })
   return { trades }
 }

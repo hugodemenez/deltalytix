@@ -23,6 +23,7 @@ import {
   findScreenshotTileIndex,
   getScreenshotThumbnail,
   hashContent,
+  THUMBNAIL_RETRY_SECONDS,
   type ScreenshotOutcomeFilter,
   type ScreenshotTile,
   type TradeScreenshotTrade,
@@ -78,7 +79,8 @@ function PrivateScreenshotsGallery() {
   const [filter, setFilter] = useState<ScreenshotOutcomeFilter>('all')
   const [page, setPage] = useState(0)
   const [selection, setSelection] = useState<{ tile: ScreenshotTile; thumbnailSrc?: string } | null>(null)
-  const openerRef = useRef<HTMLButtonElement>(null)
+  const openerRef = useRef<ScreenshotTile | null>(null)
+  const tileButtons = useRef(new Map<string, { tile: ScreenshotTile; button: HTMLButtonElement }>())
   const scrollRef = useRef<HTMLDivElement>(null)
   const filterRefs = useRef<Array<HTMLButtonElement | null>>([])
   const [reloadToken, setReloadToken] = useState(0)
@@ -178,7 +180,7 @@ function PrivateScreenshotsGallery() {
       date: Number.isNaN(date.getTime())
         ? entry.entryDate
         : formatInTimeZone(date, timezone, 'PPp', { locale: dateLocale }),
-      duration: Number.isFinite(seconds) && seconds > 0 ? parsePositionTime(seconds) : null,
+      duration: Number.isFinite(seconds) && seconds >= 0 ? parsePositionTime(seconds) : null,
       accounts: entry.accountNumbers.map((number, index) => {
         const id = entry.accountIds[index]
         return (
@@ -204,7 +206,10 @@ function PrivateScreenshotsGallery() {
   }
 
   function restoreFocus() {
-    for (const target of [openerRef.current, filterRefs.current[FILTERS.indexOf(filter)], scrollRef.current]) {
+    const mounted = [...tileButtons.current.values()]
+    const opener = openerRef.current
+    const openerIndex = opener ? findScreenshotTileIndex(mounted.map(({ tile }) => tile), opener) : -1
+    for (const target of [mounted[openerIndex]?.button, filterRefs.current[FILTERS.indexOf(filter)], scrollRef.current]) {
       if (!target?.isConnected) continue
       target.focus()
       if (document.activeElement === target) return true
@@ -317,18 +322,23 @@ function PrivateScreenshotsGallery() {
               />
             ) : (
               <ul className={GRID_CLASS}>
-                {tiles.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map((tile) => {
+                {tiles.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map((tile, index) => {
                   const { entry } = tile
                   const pnl = formatNetPnl(entry.netPnl, locale)
                   const outcome = t(outcomeLabelKey(entry.outcome))
                   const { date, duration, accounts } = describe(tile)
+                  const metadataId = `${titleId}-tile-${index}`
 
                   return (
                     <li key={tile.key} className="min-w-0">
                       <button
+                        ref={(button) => {
+                          if (button) tileButtons.current.set(tile.key, { tile, button })
+                          else tileButtons.current.delete(tile.key)
+                        }}
                         type="button"
                         onClick={(event) => {
-                          openerRef.current = event.currentTarget
+                          openerRef.current = tile
                           const image = event.currentTarget.querySelector('img')
                           const thumbnailSrc = image?.complete && image.naturalWidth ? image.currentSrc : undefined
                           setSelection({ tile, thumbnailSrc })
@@ -338,6 +348,7 @@ function PrivateScreenshotsGallery() {
                           outcome,
                           pnl,
                         })}
+                        aria-describedby={metadataId}
                         className="group flex w-full flex-col overflow-hidden rounded-lg border bg-background text-left transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-ring"
                       >
                         <div className="relative aspect-video w-full overflow-hidden bg-muted">
@@ -358,7 +369,7 @@ function PrivateScreenshotsGallery() {
                               {pnl}
                             </p>
                           </div>
-                          <div className="flex flex-wrap gap-x-1.5 text-xs text-muted-foreground">
+                          <div id={metadataId} className="flex flex-wrap gap-x-1.5 text-xs text-muted-foreground">
                             <time dateTime={entry.entryDate}>{date}</time>
                             {duration && <span><span aria-hidden>· </span>{duration}</span>}
                           </div>
@@ -420,8 +431,31 @@ function PrivateScreenshotsGallery() {
 
 function TileImage({ src }: { src: string }) {
   const imageArea = useRef<HTMLDivElement>(null)
+  const retryTimer = useRef<number | null>(null)
   const [visible, setVisible] = useState(false)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [retried, setRetried] = useState(false)
+  const thumbnail = useMemo(() => getScreenshotThumbnail(src, retried), [src, retried])
+
+  useEffect(() => () => {
+    if (retryTimer.current !== null) window.clearTimeout(retryTimer.current)
+  }, [])
+
+  function onThumbnailError() {
+    if (thumbnail.kind !== 'inline' || retried) {
+      setStatus('error')
+      return
+    }
+
+    // Image errors have no HTTP status. Retry the inline route once, including
+    // on 429, using a fresh URL and staggering tiles that failed together.
+    if (retryTimer.current !== null) return
+    setStatus('loading')
+    retryTimer.current = window.setTimeout(
+      () => setRetried(true),
+      THUMBNAIL_RETRY_SECONDS * 1000 + Math.random() * 250
+    )
+  }
 
   useEffect(() => {
     const target = imageArea.current
@@ -451,13 +485,17 @@ function TileImage({ src }: { src: string }) {
         </div>
       ) : visible && (
         <ScreenshotThumbnail
-          thumbnail={getScreenshotThumbnail(src)}
+          key={thumbnail.src}
+          thumbnail={thumbnail}
           alt=""
           sizes="auto, 320px"
           loading="lazy"
-          className="object-cover transition-transform duration-200 group-hover:scale-[1.02] motion-reduce:transition-none"
+          className={cn(
+            'object-cover transition-transform duration-200 group-hover:scale-[1.02] motion-reduce:transition-none',
+            status === 'loading' && 'opacity-0'
+          )}
           onLoad={() => setStatus('ready')}
-          onError={() => setStatus('error')}
+          onError={onThumbnailError}
         />
       )}
     </div>

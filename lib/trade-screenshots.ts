@@ -45,14 +45,16 @@ export type TradeScreenshotTrade = {
   imageKeys: string[]
 }
 
-/** Raw columns read from the database for one trade that has screenshots. */
+/** The list query returns URL sources or inline revisions in storage order. */
 export type TradeScreenshotSourceRow = Omit<
   TradeScreenshotTrade,
   "images" | "imageKeys"
 > & {
-  images: string[]
-  imageBase64: string | null
-  imageBase64Second: string | null
+  screenshots: {
+    slot: InlineScreenshotSlot
+    source: string | null
+    revision: string | null
+  }[]
 }
 
 export type TradeScreenshotsResult = {
@@ -67,6 +69,7 @@ export type TradeScreenshotsResult = {
 export type InlineScreenshotSlot = `a${number}` | "l1" | "l2"
 
 const THUMBNAIL_WIDTHS = [320, 640] as const
+export const THUMBNAIL_RETRY_SECONDS = 1
 type ScreenshotThumbnailWidth = (typeof THUMBNAIL_WIDTHS)[number]
 
 export function parseScreenshotThumbnailWidth(value: string | null): ScreenshotThumbnailWidth | null {
@@ -83,9 +86,7 @@ export function inlineScreenshotPath(
 }
 
 /**
- * Cheap, deterministic (non-cryptographic) digest of a stored image string. It
- * versions inline-image URLs so a replaced screenshot never reuses a cached or
- * mounted `src`, and identifies identical inline images across grouped trades.
+ * Cheap, deterministic digest for detecting changes in the client trade store.
  */
 export function hashContent(value: string): string {
   let h1 = 0x811c9dc5
@@ -106,12 +107,14 @@ export function parseInlineScreenshotSlot(
   return match ? (slot as InlineScreenshotSlot) : null
 }
 
-/** Inline images the API route can actually serve (raster, base64). */
-const INLINE_IMAGE_PREFIX = /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]{4,}/i
-
-function isInlineImage(value: string): boolean {
-  return value.startsWith("data:")
-}
+// Both PostgreSQL and JavaScript use this full data-URL pattern. Require at
+// least two base64 digits so decoding yields bytes, and accept legacy ASCII
+// whitespace and optional trailing padding.
+const BASE64_SPACE = "[ \t\r\n\f\v]"
+const BASE64_DIGIT = "[A-Za-z0-9+/]"
+export const INLINE_SCREENSHOT_DATA_URL_PATTERN =
+  `^data:(image/(?:png|jpe?g|webp|gif));base64,(${BASE64_SPACE}*${BASE64_DIGIT}${BASE64_SPACE}*${BASE64_DIGIT}[A-Za-z0-9+/ \t\r\n\f\v]*(?:=${BASE64_SPACE}*){0,2})$`
+const inlineScreenshotDataUrl = new RegExp(INLINE_SCREENSHOT_DATA_URL_PATTERN, "i")
 
 const LOCAL_BASE = "https://same-origin.invalid"
 
@@ -142,59 +145,21 @@ export function isRenderableScreenshotSource(value: string): boolean {
   }
 }
 
-/**
- * Resolve the screenshots of one trade the way the trade image editor does:
- * the `images` array wins; otherwise fall back to the two legacy fields.
- * Inline base64 blobs are never returned, they are replaced with a lazy URL
- * keyed by their storage slot so order is preserved.
- */
-export function resolveTradeScreenshotImages(
-  row: Pick<
-    TradeScreenshotSourceRow,
-    "id" | "images" | "imageBase64" | "imageBase64Second"
-  >
-): { sources: string[]; keys: string[] } {
-  const resolve = (value: string | null, slot: InlineScreenshotSlot) => {
-    if (!value || value.trim().length === 0) return null
-    if (isInlineImage(value)) {
-      if (!INLINE_IMAGE_PREFIX.test(value)) return null
-      const revision = hashContent(value)
-      return {
-        source: inlineScreenshotPath(row.id, slot, revision),
-        key: `inline:${revision}`,
-      }
-    }
-    return isRenderableScreenshotSource(value)
-      ? { source: value, key: value }
-      : null
-  }
-
-  const candidates = row.images.some((image) => image.trim().length > 0)
-    ? row.images.map((image, index) => resolve(image, `a${index}`))
-    : [resolve(row.imageBase64, "l1"), resolve(row.imageBase64Second, "l2")]
-
-  const resolved = candidates
-    .filter((item): item is NonNullable<typeof item> => item !== null)
-    .slice(0, MAX_TRADE_SCREENSHOTS)
-  return {
-    sources: resolved.map((item) => item.source),
-    keys: resolved.map((item) => item.key),
-  }
-}
-
-export function resolveTradeScreenshotSources(
-  row: Pick<
-    TradeScreenshotSourceRow,
-    "id" | "images" | "imageBase64" | "imageBase64Second"
-  >
-): string[] {
-  return resolveTradeScreenshotImages(row).sources
-}
-
 export function toTradeScreenshotTrade(
   row: TradeScreenshotSourceRow
 ): TradeScreenshotTrade | null {
-  const { sources: images, keys: imageKeys } = resolveTradeScreenshotImages(row)
+  const images: string[] = []
+  const imageKeys: string[] = []
+  for (const { slot, source, revision } of row.screenshots) {
+    if (revision) {
+      images.push(inlineScreenshotPath(row.id, slot, revision))
+      imageKeys.push(`inline:${revision}`)
+    } else if (source && isRenderableScreenshotSource(source)) {
+      images.push(source)
+      imageKeys.push(source)
+    }
+    if (images.length === MAX_TRADE_SCREENSHOTS) break
+  }
   if (images.length === 0) return null
   return {
     id: row.id,
@@ -380,13 +345,9 @@ export function countScreenshotsByOutcome(entries: ScreenshotEntry[]) {
 export function parseInlineImage(
   value: string
 ): { contentType: string; bytes: Buffer } | null {
-  const match = /^data:(image\/(?:png|jpe?g|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
-    value
-  )
+  const match = inlineScreenshotDataUrl.exec(value)
   if (!match) return null
-  const bytes = Buffer.from(match[2].replace(/\s/g, ""), "base64")
-  if (bytes.length === 0) return null
-  return { contentType: match[1].toLowerCase(), bytes }
+  return { contentType: match[1].toLowerCase(), bytes: Buffer.from(match[2], "base64") }
 }
 
 /** Hosts `next.config.ts` allows `next/image` to optimize from. */
@@ -419,9 +380,10 @@ export type ScreenshotThumbnailSource =
   | { kind: "inline"; src: string; srcSet: string }
   | { kind: "optimized" | "original"; src: string }
 
-export function getScreenshotThumbnail(src: string): ScreenshotThumbnailSource {
+export function getScreenshotThumbnail(src: string, retry = false): ScreenshotThumbnailSource {
   const url = parseLocalPath(src)
   if (url && /^\/api\/trade-screenshots\/[^/]+\/(?:l[12]|a\d{1,3})$/.test(url.pathname)) {
+    if (retry) url.searchParams.set("retry", "1")
     const variants = THUMBNAIL_WIDTHS.map((width) => {
       url.searchParams.set("w", String(width))
       return { src: url.pathname + url.search, width }
