@@ -98,6 +98,9 @@ export function parseInlineScreenshotSlot(
   return match ? (slot as InlineScreenshotSlot) : null
 }
 
+/** Inline images the API route can actually serve (raster, base64). */
+const INLINE_IMAGE_PREFIX = /^data:image\/(?:png|jpe?g|webp|gif);base64,/i
+
 function isInlineImage(value: string): boolean {
   return value.startsWith("data:")
 }
@@ -106,7 +109,9 @@ const LOCAL_BASE = "https://same-origin.invalid"
 
 /** Parse a same-origin path the way a browser would; null if it leaves the origin. */
 function parseLocalPath(value: string): URL | null {
-  if (!value.startsWith("/")) return null
+  // Single-slash paths only: `//host`, `/\\host` and control characters are
+  // authority-relative or ambiguous once a browser normalizes them.
+  if (!/^\/(?![/\\])[^\u0000-\u001f\u007f\\]*$/.test(value)) return null
   try {
     const url = new URL(value, LOCAL_BASE)
     return url.origin === LOCAL_BASE ? url : null
@@ -144,6 +149,7 @@ export function resolveTradeScreenshotImages(
   const resolve = (value: string | null, slot: InlineScreenshotSlot) => {
     if (!value || value.trim().length === 0) return null
     if (isInlineImage(value)) {
+      if (!INLINE_IMAGE_PREFIX.test(value)) return null
       const revision = hashContent(value)
       return {
         source: inlineScreenshotPath(row.id, slot, revision),

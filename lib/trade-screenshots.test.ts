@@ -257,6 +257,8 @@ describe("source safety", () => {
     expect(isRenderableScreenshotSource("/qa/a.png")).toBe(true)
     expect(isRenderableScreenshotSource("https://cdn.test/a.png")).toBe(true)
     expect(isRenderableScreenshotSource("//evil.test/a.png")).toBe(false)
+    expect(isRenderableScreenshotSource("//same-origin.invalid/a.png")).toBe(false)
+    expect(isRenderableScreenshotSource("/a\u0000.png")).toBe(false)
     expect(isRenderableScreenshotSource("/\\evil.test/a.png")).toBe(false)
     expect(isRenderableScreenshotSource("javascript:alert(1)")).toBe(false)
     expect(isRenderableScreenshotSource("not a url")).toBe(false)
@@ -317,4 +319,12 @@ describe("tile keys and local URLs with a query", () => {
   it("never optimizes a local URL that carries a query string", () => {
     expect(isOptimizableScreenshotSource("/shots/a.png?v=2")).toBe(false)
   })
+})
+
+it("skips inline images the route cannot serve", () => {
+  expect(
+    resolveTradeScreenshotSources(
+      sourceRow({ images: ["data:image/svg+xml;base64,AAAA", "data:text/plain,hi"] })
+    )
+  ).toEqual([])
 })

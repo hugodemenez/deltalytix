@@ -1,6 +1,7 @@
 'use server'
 
 import { prisma } from '@/lib/prisma'
+import { Prisma } from '@/prisma/generated/prisma/client'
 import {
   freePlanEntryDateCutoff,
   toTradeScreenshotTrade,
@@ -25,6 +26,32 @@ const LIGHT_TRADE_SELECT = {
 } as const
 
 /**
+ * Trades with a legacy screenshot field but no `images` entries. The column
+ * can be SQL NULL on old rows, which Prisma's `isEmpty` filter skips, so the
+ * ids come from a small raw query and the rows from the typed client.
+ */
+async function findLegacyOnlyTrades(userId: string, cutoff: string | null) {
+  const ids = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT "id"
+    FROM "public"."Trade"
+    WHERE "userId" = ${userId}
+      AND COALESCE(cardinality("images"), 0) = 0
+      AND ("imageBase64" IS NOT NULL OR "imageBase64Second" IS NOT NULL)
+      ${cutoff ? Prisma.sql`AND "entryDate" >= ${cutoff}` : Prisma.empty}
+  `)
+  if (ids.length === 0) return []
+  return prisma.trade.findMany({
+    where: { userId, id: { in: ids.map((row) => row.id) } },
+    select: {
+      ...LIGHT_TRADE_SELECT,
+      imageBase64: true,
+      imageBase64Second: true,
+    },
+    orderBy: { entryDate: 'desc' },
+  })
+}
+
+/**
  * Every trade of the signed-in user that has at least one screenshot, trimmed
  * to the columns a gallery tile needs.
  *
@@ -39,9 +66,8 @@ export async function getTradeScreenshotsAction(): Promise<TradeScreenshotsResul
   const subscription = await getSubscriptionDetails()
   const isSubscribed = subscription?.isActive || false
 
-  const dateWindow = isSubscribed
-    ? {}
-    : { entryDate: { gte: freePlanEntryDateCutoff() } }
+  const cutoff = isSubscribed ? null : freePlanEntryDateCutoff()
+  const dateWindow = cutoff ? { entryDate: { gte: cutoff } } : {}
 
   const [withImages, withLegacyOnly] = await Promise.all([
     prisma.trade.findMany({
@@ -49,36 +75,21 @@ export async function getTradeScreenshotsAction(): Promise<TradeScreenshotsResul
       select: LIGHT_TRADE_SELECT,
       orderBy: { entryDate: 'desc' },
     }),
-    prisma.trade.findMany({
-      where: {
-        userId,
-        images: { isEmpty: true },
-        OR: [
-          { imageBase64: { not: null } },
-          { imageBase64Second: { not: null } },
-        ],
-        ...dateWindow,
-      },
-      select: {
-        ...LIGHT_TRADE_SELECT,
-        imageBase64: true,
-        imageBase64Second: true,
-      },
-      orderBy: { entryDate: 'desc' },
-    }),
+    findLegacyOnlyTrades(userId, cutoff),
   ])
 
   const trades: TradeScreenshotTrade[] = []
   for (const row of withImages) {
     const trade = toTradeScreenshotTrade({
       ...row,
+      images: row.images ?? [],
       imageBase64: null,
       imageBase64Second: null,
     })
     if (trade) trades.push(trade)
   }
   for (const row of withLegacyOnly) {
-    const trade = toTradeScreenshotTrade(row)
+    const trade = toTradeScreenshotTrade({ ...row, images: row.images ?? [] })
     if (trade) trades.push(trade)
   }
 
