@@ -99,7 +99,7 @@ export function parseInlineScreenshotSlot(
 }
 
 /** Inline images the API route can actually serve (raster, base64). */
-const INLINE_IMAGE_PREFIX = /^data:image\/(?:png|jpe?g|webp|gif);base64,/i
+const INLINE_IMAGE_PREFIX = /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]{4,}/i
 
 function isInlineImage(value: string): boolean {
   return value.startsWith("data:")

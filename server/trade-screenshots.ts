@@ -88,7 +88,10 @@ export async function getTradeScreenshotsAction(): Promise<TradeScreenshotsResul
     })
     if (trade) trades.push(trade)
   }
+  const seen = new Set(withImages.map((row) => row.id))
   for (const row of withLegacyOnly) {
+    // A concurrent upload can move a trade into both result sets.
+    if (seen.has(row.id)) continue
     const trade = toTradeScreenshotTrade({ ...row, images: row.images ?? [] })
     if (trade) trades.push(trade)
   }
