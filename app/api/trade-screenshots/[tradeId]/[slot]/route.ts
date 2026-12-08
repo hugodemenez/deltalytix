@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { jsonError } from '@/lib/api/json-error'
 import { prisma } from '@/lib/prisma'
+import { Prisma } from '@/prisma/generated/prisma/client'
 import {
   freePlanEntryDateCutoff,
   parseInlineImage,
@@ -50,24 +51,39 @@ export async function GET(
     const subscription = await getSubscriptionDetails()
     const isSubscribed = subscription?.isActive || false
 
-    const trade = await prisma.trade.findFirst({
-      where: {
-        id: tradeId,
-        userId,
-        ...(isSubscribed
-          ? {}
-          : { entryDate: { gte: freePlanEntryDateCutoff() } }),
-      },
-      select: { images: true, imageBase64: true, imageBase64Second: true },
-    })
-
-    const value = !trade
-      ? null
-      : slot === 'l1'
-        ? trade.imageBase64
-        : slot === 'l2'
-          ? trade.imageBase64Second
-          : trade.images[Number(slot.slice(1))]
+    // Project only the requested image so a page of inline screenshots never
+    // re-reads every blob of the trade for each request. Ownership and the
+    // free-plan cutoff are part of the same query.
+    const cutoff = isSubscribed ? null : freePlanEntryDateCutoff()
+    const ownedTrade = {
+      id: tradeId,
+      userId,
+      ...(cutoff ? { entryDate: { gte: cutoff } } : {}),
+    }
+    let value: string | null = null
+    if (slot === 'l1') {
+      const trade = await prisma.trade.findFirst({
+        where: ownedTrade,
+        select: { imageBase64: true },
+      })
+      value = trade?.imageBase64 ?? null
+    } else if (slot === 'l2') {
+      const trade = await prisma.trade.findFirst({
+        where: ownedTrade,
+        select: { imageBase64Second: true },
+      })
+      value = trade?.imageBase64Second ?? null
+    } else {
+      const rows = await prisma.$queryRaw<Array<{ value: string | null }>>(Prisma.sql`
+        SELECT "images"[${Number(slot.slice(1)) + 1}] AS "value"
+        FROM "public"."Trade"
+        WHERE "id" = ${tradeId}
+          AND "userId" = ${userId}
+          ${cutoff ? Prisma.sql`AND "entryDate" >= ${cutoff}` : Prisma.empty}
+        LIMIT 1
+      `)
+      value = rows[0]?.value ?? null
+    }
     const image = value ? parseInlineImage(value) : null
 
     if (!image) {

@@ -4,7 +4,6 @@ import {
   buildScreenshotTiles,
   countScreenshotsByOutcome,
   freePlanEntryDateCutoff,
-  inlineScreenshotPath,
   isOptimizableScreenshotSource,
   isRenderableScreenshotSource,
   parseInlineScreenshotSlot,
@@ -37,20 +36,24 @@ const sourceRow = (
 
 const trade = (
   overrides: Partial<TradeScreenshotTrade> = {}
-): TradeScreenshotTrade => ({
-  id: "t1",
-  groupId: null,
-  instrument: "MNQ",
-  entryDate: "2026-12-01T14:30:00.000Z",
-  pnl: 100,
-  commission: 4,
-  quantity: 1,
-  side: "long",
-  accountNumber: "ACC-1",
-  accountId: "acc-1",
-  images: ["https://cdn.test/a.png"],
-  ...overrides,
-})
+): TradeScreenshotTrade => {
+  const images = overrides.images ?? ["https://cdn.test/a.png"]
+  return {
+    id: "t1",
+    groupId: null,
+    instrument: "MNQ",
+    entryDate: "2026-12-01T14:30:00.000Z",
+    pnl: 100,
+    commission: 4,
+    quantity: 1,
+    side: "long",
+    accountNumber: "ACC-1",
+    accountId: "acc-1",
+    ...overrides,
+    images,
+    imageKeys: overrides.imageKeys ?? images,
+  }
+}
 
 describe("resolveTradeScreenshotSources", () => {
   it("prefers the images array over legacy fields", () => {
@@ -72,10 +75,8 @@ describe("resolveTradeScreenshotSources", () => {
         imageBase64Second: "data:image/png;base64,AAAA",
       })
     )
-    expect(sources).toEqual([
-      "https://cdn.test/legacy.png",
-      inlineScreenshotPath("abc", "l2"),
-    ])
+    expect(sources[0]).toBe("https://cdn.test/legacy.png")
+    expect(sources[1]).toMatch(/^\/api\/trade-screenshots\/abc\/l2\?v=[a-z0-9]+$/)
     expect(sources.join("")).not.toContain("base64")
   })
 
@@ -84,7 +85,7 @@ describe("resolveTradeScreenshotSources", () => {
       resolveTradeScreenshotSources(
         sourceRow({ id: "x", imageBase64Second: "data:image/jpeg;base64,AAAA" })
       )
-    ).toEqual(["/api/trade-screenshots/x/l2"])
+    ).toEqual([expect.stringMatching(/^\/api\/trade-screenshots\/x\/l2\?v=/)])
   })
 
   it("ignores empty values", () => {
@@ -222,7 +223,32 @@ describe("inline images inside the images array", () => {
           images: ["data:image/png;base64,AAAA", "https://cdn.test/b.png"],
         })
       )
-    ).toEqual(["/api/trade-screenshots/z/a0", "https://cdn.test/b.png"])
+    ).toEqual([
+      expect.stringMatching(/^\/api\/trade-screenshots\/z\/a0\?v=/),
+      "https://cdn.test/b.png",
+    ])
+  })
+})
+
+describe("inline image identity", () => {
+  it("versions the URL by content and groups identical inline images", () => {
+    const inline = "data:image/png;base64,AAAA"
+    const a = toTradeScreenshotTrade(
+      sourceRow({ id: "a", groupId: "g", images: [inline] })
+    )
+    const b = toTradeScreenshotTrade(
+      sourceRow({ id: "b", groupId: "g", images: [inline], pnl: -10 })
+    )
+    expect(a?.images[0]).not.toBe(b?.images[0])
+    expect(a?.imageKeys).toEqual(b?.imageKeys)
+    const entries = buildScreenshotEntries([a!, b!])
+    expect(entries).toHaveLength(1)
+    expect(entries[0].tradeIds).toEqual(["a", "b"])
+
+    const replaced = toTradeScreenshotTrade(
+      sourceRow({ id: "a", images: ["data:image/png;base64,BBBB"] })
+    )
+    expect(replaced?.images[0]).not.toBe(a?.images[0])
   })
 })
 
@@ -231,6 +257,7 @@ describe("source safety", () => {
     expect(isRenderableScreenshotSource("/qa/a.png")).toBe(true)
     expect(isRenderableScreenshotSource("https://cdn.test/a.png")).toBe(true)
     expect(isRenderableScreenshotSource("//evil.test/a.png")).toBe(false)
+    expect(isRenderableScreenshotSource("/\\evil.test/a.png")).toBe(false)
     expect(isRenderableScreenshotSource("javascript:alert(1)")).toBe(false)
     expect(isRenderableScreenshotSource("not a url")).toBe(false)
   })
@@ -246,6 +273,7 @@ describe("source safety", () => {
   it("optimizes only same-origin and the storage host", () => {
     expect(isOptimizableScreenshotSource("/a.png")).toBe(true)
     expect(isOptimizableScreenshotSource("/api/trade-screenshots/x/l1")).toBe(false)
+    expect(isOptimizableScreenshotSource("/qa/../api/trade-screenshots/x/l1")).toBe(false)
     expect(
       isOptimizableScreenshotSource("https://fhvmtnvjiotzztimdxbi.supabase.co/x.png")
     ).toBe(true)

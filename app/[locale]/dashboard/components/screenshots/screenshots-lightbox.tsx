@@ -81,7 +81,7 @@ export function ScreenshotsLightbox({
   return (
     <Dialog open onOpenChange={(next) => !next && onIndexChange(null)}>
       <DialogContent
-        className="flex max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-6xl flex-col gap-0 overflow-hidden p-0 sm:rounded-lg"
+        className="flex max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-6xl flex-col gap-0 overflow-y-auto p-0 sm:rounded-lg"
         closeLabel={t('dashboard.screenshots.lightbox.close')}
         onCloseAutoFocus={(event) => {
           if (!onCloseFocus) return
@@ -121,8 +121,8 @@ export function ScreenshotsLightbox({
           </DialogDescription>
         </div>
 
-        <div className="relative min-h-[40dvh] flex-1 bg-muted/40">
-          <div className="relative h-[60dvh] w-full">
+        <div className="relative min-h-[30dvh] flex-1 basis-[55dvh] bg-muted/40">
+          <div className="absolute inset-0">
             <Image
               key={tile.src}
               src={tile.src}

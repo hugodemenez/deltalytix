@@ -68,7 +68,11 @@ export function ScreenshotsGallery() {
       }
       parts.push(
         `${trade.id}:${hashString(
-          `${images.join('\n')}\u0000${trade.imageBase64?.length ?? 0}\u0000${trade.imageBase64Second?.length ?? 0}`
+          [
+            images.map(sampleContent).join('\n'),
+            sampleContent(trade.imageBase64),
+            sampleContent(trade.imageBase64Second),
+          ].join('\u0000')
         )}`
       )
     }
@@ -133,6 +137,12 @@ export function ScreenshotsGallery() {
     const index = tiles.findIndex((tile) => tile.key === openKey)
     return index === -1 ? null : index
   }, [openKey, tiles])
+
+  // A tile that disappears (live update, filter change) must not reopen the
+  // dialog if it comes back later: drop the stale key while rendering.
+  if (openKey !== null && openIndex === null) {
+    setOpenKey(null)
+  }
 
   const dateLocale = locale === 'fr' ? fr : enUS
   const accountLabelByKey = useMemo(() => {
@@ -314,6 +324,7 @@ export function ScreenshotsGallery() {
                 >
                   <div className="relative aspect-video w-full overflow-hidden bg-muted">
                     <TileImage
+                      key={tile.src}
                       src={tile.src}
                       alt={t('dashboard.screenshots.tile.alt', {
                         instrument: entry.instrument,
@@ -371,7 +382,11 @@ export function ScreenshotsGallery() {
         }
         onCloseFocus={() => {
           const opener = openerRef.current
-          if (opener?.isConnected) opener.focus()
+          if (opener?.isConnected) {
+            opener.focus()
+          } else {
+            filterRefs.current[FILTERS.indexOf(filter)]?.focus()
+          }
         }}
       />
     </section>
@@ -399,6 +414,14 @@ function TileImage({ src, alt }: { src: string; alt: string }) {
       onError={() => setFailed(true)}
     />
   )
+}
+
+/** Length plus head and tail: cheap even for multi-megabyte inline images. */
+function sampleContent(value: string | null | undefined): string {
+  if (!value) return ''
+  return value.length <= 160
+    ? value
+    : `${value.length}:${value.slice(0, 80)}:${value.slice(-80)}`
 }
 
 function hashString(value: string): string {

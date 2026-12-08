@@ -35,11 +35,20 @@ export type TradeScreenshotTrade = {
   side: string | null
   accountNumber: string
   accountId: string | null
+  /** Loadable image URLs, in display order. */
   images: string[]
+  /**
+   * Stable identity of each image (the URL, or a content digest for inline
+   * images whose delivery URL carries the trade id). Used to group trades.
+   */
+  imageKeys: string[]
 }
 
 /** Raw columns read from the database for one trade that has screenshots. */
-export type TradeScreenshotSourceRow = Omit<TradeScreenshotTrade, "images"> & {
+export type TradeScreenshotSourceRow = Omit<
+  TradeScreenshotTrade,
+  "images" | "imageKeys"
+> & {
   images: string[]
   imageBase64: string | null
   imageBase64Second: string | null
@@ -58,9 +67,27 @@ export type InlineScreenshotSlot = `a${number}` | "l1" | "l2"
 
 export function inlineScreenshotPath(
   tradeId: string,
-  slot: InlineScreenshotSlot
+  slot: InlineScreenshotSlot,
+  revision?: string
 ): string {
-  return `/api/trade-screenshots/${encodeURIComponent(tradeId)}/${slot}`
+  const path = `/api/trade-screenshots/${encodeURIComponent(tradeId)}/${slot}`
+  return revision ? `${path}?v=${revision}` : path
+}
+
+/**
+ * Cheap, deterministic (non-cryptographic) digest of a stored image string. It
+ * versions inline-image URLs so a replaced screenshot never reuses a cached or
+ * mounted `src`, and identifies identical inline images across grouped trades.
+ */
+export function hashContent(value: string): string {
+  let h1 = 0x811c9dc5
+  let h2 = 0x01000193
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+    h1 = Math.imul(h1 ^ code, 0x01000193)
+    h2 = Math.imul(h2 + code, 0x85ebca6b) ^ (h2 >>> 13)
+  }
+  return `${(h1 >>> 0).toString(36)}${(h2 >>> 0).toString(36)}${value.length.toString(36)}`
 }
 
 export function parseInlineScreenshotSlot(
@@ -75,12 +102,25 @@ function isInlineImage(value: string): boolean {
   return value.startsWith("data:")
 }
 
+const LOCAL_BASE = "https://same-origin.invalid"
+
+/** Parse a same-origin path the way a browser would; null if it leaves the origin. */
+function parseLocalPath(value: string): URL | null {
+  if (!value.startsWith("/")) return null
+  try {
+    const url = new URL(value, LOCAL_BASE)
+    return url.origin === LOCAL_BASE ? url : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Stored sources are user-controlled strings. Only same-origin paths and
  * http(s) URLs are ever rendered; everything else is dropped.
  */
 export function isRenderableScreenshotSource(value: string): boolean {
-  if (value.startsWith("/")) return !value.startsWith("//")
+  if (value.startsWith("/")) return parseLocalPath(value) !== null
   try {
     const url = new URL(value)
     return url.protocol === "https:" || url.protocol === "http:"
@@ -95,33 +135,52 @@ export function isRenderableScreenshotSource(value: string): boolean {
  * Inline base64 blobs are never returned, they are replaced with a lazy URL
  * keyed by their storage slot so order is preserved.
  */
+export function resolveTradeScreenshotImages(
+  row: Pick<
+    TradeScreenshotSourceRow,
+    "id" | "images" | "imageBase64" | "imageBase64Second"
+  >
+): { sources: string[]; keys: string[] } {
+  const resolve = (value: string | null, slot: InlineScreenshotSlot) => {
+    if (!value || value.trim().length === 0) return null
+    if (isInlineImage(value)) {
+      const revision = hashContent(value)
+      return {
+        source: inlineScreenshotPath(row.id, slot, revision),
+        key: `inline:${revision}`,
+      }
+    }
+    return isRenderableScreenshotSource(value)
+      ? { source: value, key: value }
+      : null
+  }
+
+  const candidates = row.images.some((image) => image.trim().length > 0)
+    ? row.images.map((image, index) => resolve(image, `a${index}`))
+    : [resolve(row.imageBase64, "l1"), resolve(row.imageBase64Second, "l2")]
+
+  const resolved = candidates
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+    .slice(0, MAX_TRADE_SCREENSHOTS)
+  return {
+    sources: resolved.map((item) => item.source),
+    keys: resolved.map((item) => item.key),
+  }
+}
+
 export function resolveTradeScreenshotSources(
   row: Pick<
     TradeScreenshotSourceRow,
     "id" | "images" | "imageBase64" | "imageBase64Second"
   >
 ): string[] {
-  const resolve = (value: string | null, slot: InlineScreenshotSlot) => {
-    if (!value || value.trim().length === 0) return null
-    if (isInlineImage(value)) return inlineScreenshotPath(row.id, slot)
-    return isRenderableScreenshotSource(value) ? value : null
-  }
-
-  if (row.images.some((image) => image.trim().length > 0)) {
-    return row.images
-      .map((image, index) => resolve(image, `a${index}`))
-      .filter((image): image is string => image !== null)
-      .slice(0, MAX_TRADE_SCREENSHOTS)
-  }
-
-  return [resolve(row.imageBase64, "l1"), resolve(row.imageBase64Second, "l2")]
-    .filter((image): image is string => image !== null)
+  return resolveTradeScreenshotImages(row).sources
 }
 
 export function toTradeScreenshotTrade(
   row: TradeScreenshotSourceRow
 ): TradeScreenshotTrade | null {
-  const images = resolveTradeScreenshotSources(row)
+  const { sources: images, keys: imageKeys } = resolveTradeScreenshotImages(row)
   if (images.length === 0) return null
   return {
     id: row.id,
@@ -135,6 +194,7 @@ export function toTradeScreenshotTrade(
     accountNumber: row.accountNumber,
     accountId: row.accountId,
     images,
+    imageKeys,
   }
 }
 
@@ -172,7 +232,7 @@ function groupKey(trade: TradeScreenshotTrade): string {
   // group carries the same images; show those once. Ungrouped trades are never
   // merged, even when they share an image file.
   return trade.groupId
-    ? `group:${trade.groupId}|${trade.images.join("\n")}`
+    ? `group:${trade.groupId}|${trade.imageKeys.join("\n")}`
     : `trade:${trade.id}`
 }
 
@@ -280,8 +340,10 @@ const OPTIMIZABLE_IMAGE_HOSTS = new Set(["fhvmtnvjiotzztimdxbi.supabase.co"])
  * rendered as-is so an unknown host never breaks the grid.
  */
 export function isOptimizableScreenshotSource(src: string): boolean {
-  if (src.startsWith("/api/")) return false
-  if (src.startsWith("/")) return true
+  if (src.startsWith("/")) {
+    const local = parseLocalPath(src)
+    return local !== null && !local.pathname.startsWith("/api/")
+  }
   try {
     return OPTIMIZABLE_IMAGE_HOSTS.has(new URL(src).hostname)
   } catch {
