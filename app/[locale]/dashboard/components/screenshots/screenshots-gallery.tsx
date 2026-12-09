@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { formatInTimeZone } from 'date-fns-tz'
 import { enUS, fr } from 'date-fns/locale'
@@ -113,14 +113,18 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
   const accounts = useUserStore((state) => state.accounts)
   const titleId = useId()
   const isTiny = size === 'tiny'
+  const isSmall = size === 'small'
 
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [filter, setFilter] = useState<ScreenshotOutcomeFilter>('all')
   const [page, setPage] = useState(0)
+  const [isTitleHidden, setIsTitleHidden] = useState(false)
   const [selection, setSelection] = useState<{ tile: ScreenshotTile; thumbnailSrc?: string } | null>(null)
   const openerRef = useRef<ScreenshotTile | null>(null)
   const tileButtons = useRef(new Map<string, { tile: ScreenshotTile; button: HTMLButtonElement }>())
   const scrollRef = useRef<HTMLDivElement>(null)
+  const titleSpaceRef = useRef<HTMLDivElement>(null)
+  const titleTextRef = useRef<HTMLSpanElement>(null)
   const filterRefs = useRef<Array<HTMLButtonElement | null>>([])
   const [reloadToken, setReloadToken] = useState(0)
   const [enqueueThumbnail] = useState(createInlineThumbnailQueue)
@@ -247,6 +251,23 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
 
   const isLoading = state.status === 'loading' || (isDataLoading && visibleTrades.length === 0)
   const hasAnyScreenshots = state.status === 'ready' && state.trades.length > 0
+  const showOutcomeFilter = !isTiny && !isLoading && hasAnyScreenshots
+
+  useLayoutEffect(() => {
+    const titleSpace = titleSpaceRef.current
+    const titleText = titleTextRef.current
+    if (!showOutcomeFilter || !titleSpace || !titleText) return
+
+    // Measure the full title even when it is visually hidden.
+    const updateTitleVisibility = () => {
+      setIsTitleHidden(titleText.offsetWidth > titleSpace.clientWidth)
+    }
+    updateTitleVisibility()
+    const observer = new ResizeObserver(updateTitleVisibility)
+    observer.observe(titleSpace)
+    observer.observe(titleText)
+    return () => observer.disconnect()
+  }, [showOutcomeFilter])
 
   function retry() {
     setState({ status: 'loading' })
@@ -300,10 +321,73 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
 
   return (
     <Card className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-      <CardHeader className="shrink-0 p-3">
-        <CardTitle id={titleId} className="text-sm font-medium">
-          {t('widgets.types.screenshotsGallery')}
-        </CardTitle>
+      <CardHeader
+        className={cn(
+          'flex min-h-11 shrink-0 flex-col items-stretch justify-center space-y-0 border-b',
+          isSmall ? 'p-2' : 'px-3 py-2.5',
+          showOutcomeFilter && 'py-1.5'
+        )}
+      >
+        <div className="flex items-center justify-between">
+          <div ref={titleSpaceRef} className="relative min-w-0 flex-1 overflow-hidden">
+            <CardTitle
+              id={titleId}
+              className={cn('text-xs font-semibold tracking-[-0.02em]', showOutcomeFilter && isTitleHidden && 'sr-only')}
+            >
+              <span ref={titleTextRef} className={cn('block w-max whitespace-nowrap', showOutcomeFilter && 'pe-1.5')}>
+                {t('widgets.types.screenshotsGallery')}
+              </span>
+            </CardTitle>
+          </div>
+          {showOutcomeFilter && (
+            <div
+              role="radiogroup"
+              aria-label={`${t('widgets.types.screenshotsGallery')}: ${t('dashboard.screenshots.filter.ariaLabel')}`}
+              className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-0.5 rounded-lg bg-muted p-0.5"
+            >
+              {FILTERS.map((value, filterIndex) => {
+                const selected = filter === value
+                return (
+                  <button
+                    key={value}
+                    ref={(node) => {
+                      filterRefs.current[filterIndex] = node
+                    }}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    tabIndex={selected ? 0 : -1}
+                    onKeyDown={(event) => {
+                      const step =
+                        event.key === 'ArrowRight' || event.key === 'ArrowDown'
+                          ? 1
+                          : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+                            ? -1
+                            : 0
+                      if (step === 0) return
+                      event.preventDefault()
+                      const next = (filterIndex + step + FILTERS.length) % FILTERS.length
+                      changeFilter(FILTERS[next])
+                      filterRefs.current[next]?.focus()
+                    }}
+                    onClick={() => changeFilter(value)}
+                    className={cn(
+                      'inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1 py-1 text-xs font-medium',
+                      !isSmall && 'sm:px-2',
+                      'focus-visible:outline-2 focus-visible:outline-ring',
+                      selected
+                        ? 'bg-background text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    {t(`dashboard.screenshots.filter.${value}`)}{' '}
+                    <span className="tabular-nums text-muted-foreground">{counts[value]}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
       </CardHeader>
       <CardContent
         ref={scrollRef}
@@ -311,7 +395,7 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
         aria-labelledby={titleId}
         tabIndex={0}
         data-scrollable="true"
-        className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        className="min-h-0 flex-1 overflow-y-auto p-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         aria-busy={isLoading}
       >
         {isLoading ? (
@@ -339,57 +423,6 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
           </EmptyState>
         ) : (
           <>
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div
-                role="radiogroup"
-                aria-label={t('dashboard.screenshots.filter.ariaLabel')}
-                className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5"
-              >
-                {FILTERS.map((value, filterIndex) => {
-                  const selected = filter === value
-                  return (
-                    <button
-                      key={value}
-                      ref={(node) => {
-                        filterRefs.current[filterIndex] = node
-                      }}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      tabIndex={selected ? 0 : -1}
-                      onKeyDown={(event) => {
-                        const step =
-                          event.key === 'ArrowRight' || event.key === 'ArrowDown'
-                            ? 1
-                            : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
-                              ? -1
-                              : 0
-                        if (step === 0) return
-                        event.preventDefault()
-                        const next = (filterIndex + step + FILTERS.length) % FILTERS.length
-                        changeFilter(FILTERS[next])
-                        filterRefs.current[next]?.focus()
-                      }}
-                      onClick={() => changeFilter(value)}
-                      className={cn(
-                        'whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium',
-                        'focus-visible:outline-2 focus-visible:outline-ring',
-                        selected
-                          ? 'bg-background text-foreground shadow-xs'
-                          : 'text-muted-foreground hover:text-foreground'
-                      )}
-                    >
-                      {t(`dashboard.screenshots.filter.${value}`)}
-                      <span className="ml-1 tabular-nums text-muted-foreground">{counts[value]}</span>
-                    </button>
-                  )
-                })}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {t('dashboard.screenshots.count', { count: tiles.length })}
-              </p>
-            </div>
-
             {tiles.length === 0 ? (
               <EmptyState
                 title={t('dashboard.screenshots.emptyFiltered.title')}

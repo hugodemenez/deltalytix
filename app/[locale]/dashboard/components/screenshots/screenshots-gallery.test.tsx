@@ -110,6 +110,7 @@ describe('Screenshots gallery widget', () => {
     const { rerender } = render(<ScreenshotsGallery />)
     const region = screen.getByRole('region', { name: 'Screenshots', busy: true })
     expect(region.querySelector('.animate-pulse')).toBeTruthy()
+    expect(screen.queryByRole('radiogroup')).toBeNull()
     expect(getTradeScreenshotsAction).not.toHaveBeenCalled()
 
     isDataLoading = true
@@ -141,12 +142,81 @@ describe('Screenshots gallery widget', () => {
     await widget.findByText('4')
     expect(widget.getByText(wins)).toBeTruthy()
     expect(widget.getByText(losses)).toBeTruthy()
+    expect(widget.queryByRole('radiogroup')).toBeNull()
     expect(widget.queryByRole('list')).toBeNull()
     expect(widget.queryByRole('img')).toBeNull()
 
     rerender(<ScreenshotsGallery size="small" />)
     expect(screen.getAllByRole('listitem')).toHaveLength(4)
     expect(getTradeScreenshotsAction).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the counted outcome radios in the header and supports keyboard filtering', async () => {
+    trades = [trade('trade-1', ['first', 'second']), { ...trade('trade-2', ['third']), pnl: -30 }]
+    render(<ScreenshotsGallery size="small" />)
+
+    const heading = screen.getByRole('heading', { name: 'Screenshots' })
+    const header = heading.closest<HTMLElement>('[data-slot="card-header"]')!
+    const region = screen.getByRole('region', { name: 'Screenshots' })
+    const filters = await within(header).findByRole('radiogroup', { name: 'Screenshots: Filter screenshots by result' })
+    expect(within(region).queryByRole('radiogroup')).toBeNull()
+    expect(screen.queryByText('Screenshots: 3')).toBeNull()
+
+    const all = within(filters).getByRole('radio', { name: 'All 3', checked: true })
+    const wins = within(filters).getByRole('radio', { name: 'Wins 2' })
+    const losses = within(filters).getByRole('radio', { name: 'Losses 1' })
+    expect([all.tabIndex, wins.tabIndex, losses.tabIndex]).toEqual([0, -1, -1])
+    all.focus()
+    fireEvent.keyDown(all, { key: 'ArrowLeft' })
+
+    expect(document.activeElement).toBe(losses)
+    expect(within(filters).getByRole('radio', { checked: true })).toBe(losses)
+    expect([all.tabIndex, wins.tabIndex, losses.tabIndex]).toEqual([-1, -1, 0])
+    expect(within(region).getAllByRole('listitem')).toHaveLength(1)
+
+    fireEvent.click(wins)
+    expect(within(filters).getByRole('radio', { checked: true })).toBe(wins)
+    expect(within(region).getAllByRole('listitem')).toHaveLength(2)
+  })
+
+  it('hides the header filter on a load error until a retry succeeds', async () => {
+    trades = [trade('trade-1', ['first'])]
+    vi.mocked(getTradeScreenshotsAction).mockRejectedValueOnce(new Error('Load failed'))
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      render(<ScreenshotsGallery />)
+      const retry = await screen.findByRole('button', { name: 'Try again' })
+      expect(screen.queryByRole('radiogroup')).toBeNull()
+
+      fireEvent.click(retry)
+      expect(await screen.findByRole('radiogroup', { name: 'Screenshots: Filter screenshots by result' })).toBeTruthy()
+    } finally {
+      logError.mockRestore()
+    }
+  })
+
+  it('keeps the title accessible when the header has room only for the filter', async () => {
+    trades = [trade('trade-1', ['first'])]
+    let updateHeader = () => {}
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(update: () => void) { updateHeader = update }
+      observe() {}
+      disconnect() {}
+    })
+    render(<ScreenshotsGallery size="small" />)
+    await screen.findByRole('radiogroup')
+
+    const heading = screen.getByRole('heading', { name: 'Screenshots' })
+    const availableWidth = vi.spyOn(heading.parentElement!, 'clientWidth', 'get').mockReturnValue(40)
+    vi.spyOn(within(heading).getByText('Screenshots'), 'offsetWidth', 'get').mockReturnValue(80)
+    act(updateHeader)
+
+    expect(heading.classList.contains('sr-only')).toBe(true)
+    expect(screen.getByRole('region', { name: 'Screenshots' })).toBeTruthy()
+
+    availableWidth.mockReturnValue(100)
+    act(updateHeader)
+    expect(heading.classList.contains('sr-only')).toBe(false)
   })
 
   it('renders a signed storage URL directly in a plain image', () => {
@@ -233,6 +303,7 @@ describe('Screenshots gallery widget', () => {
 
     render(<DashboardTabs />)
     const button = await screen.findByRole('button', { name: 'Go to the Table view' })
+    expect(screen.queryByRole('radiogroup')).toBeNull()
     button.focus()
     fireEvent.click(button)
 
@@ -279,6 +350,22 @@ describe('Screenshots gallery widget', () => {
 
     const [remountedOpener] = await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
     await waitFor(() => expect(document.activeElement).toBe(remountedOpener))
+  })
+
+  it('restores focus to the selected header radio when the opener is removed', async () => {
+    trades = [trade('trade-1', ['first']), { ...trade('trade-2', ['second']), pnl: -30 }]
+    const { rerender } = render(<ScreenshotsGallery />)
+    const filters = await screen.findByRole('radiogroup')
+    const wins = within(filters).getByRole('radio', { name: /Wins/ })
+    fireEvent.click(wins)
+    fireEvent.click(screen.getByRole('button', { name: /Open screenshot of MNQ/ }))
+    expect(screen.getByRole('dialog')).toBeTruthy()
+
+    trades = [trades[1]]
+    rerender(<ScreenshotsGallery />)
+    await screen.findByText('No screenshots match these filters')
+    await waitFor(() => expect(document.activeElement).toBe(wins))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('describes the entry date and zero-second duration on the tile button', async () => {

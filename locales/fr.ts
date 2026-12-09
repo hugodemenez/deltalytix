@@ -537,7 +537,6 @@ export default {
   "dashboard.screenshots.outcome.win": "Gagnant",
   "dashboard.screenshots.outcome.loss": "Perdant",
   "dashboard.screenshots.outcome.breakeven": "Breakeven",
-  "dashboard.screenshots.count": "Captures : {count}",
   "dashboard.screenshots.summary.wins": "Gagnants : {count}",
   "dashboard.screenshots.summary.losses": "Perdants : {count}",
   "dashboard.screenshots.loadError": "Impossible de charger vos captures d'écran. Réessayez dans un instant.",

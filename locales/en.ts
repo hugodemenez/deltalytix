@@ -530,7 +530,6 @@ export default {
   "dashboard.screenshots.outcome.win": "Win",
   "dashboard.screenshots.outcome.loss": "Loss",
   "dashboard.screenshots.outcome.breakeven": "Breakeven",
-  "dashboard.screenshots.count": "Screenshots: {count}",
   "dashboard.screenshots.summary.wins": "Wins: {count}",
   "dashboard.screenshots.summary.losses": "Losses: {count}",
   "dashboard.screenshots.loadError": "We couldn't load your screenshots. Try again in a moment.",
