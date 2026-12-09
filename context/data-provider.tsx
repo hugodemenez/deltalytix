@@ -225,6 +225,7 @@ interface DataContextType {
   refreshUserDataOnly: (options?: { force?: boolean; includeStripe?: boolean }) => Promise<void>;
   refreshAllData: (options?: { force?: boolean }) => Promise<void>;
   isLoading: boolean;
+  hasFinishedInitialTradeLoad: boolean;
   isMobile: boolean;
   isSharedView: boolean;
   changeIsFirstConnection: (isFirstConnection: boolean) => void;
@@ -333,6 +334,7 @@ export const DataProvider: React.FC<{
   const locale = useCurrentLocale();
   const isLoading = useUserStore((state) => state.isLoading);
   const setIsLoading = useUserStore((state) => state.setIsLoading);
+  const [hasFinishedInitialTradeLoad, setHasFinishedInitialTradeLoad] = useState(false);
 
   const breakevenRange = useBreakevenStore((state) => state.range);
 
@@ -566,6 +568,7 @@ export const DataProvider: React.FC<{
         const trades = await getTradesAction();
         setTrades(Array.isArray(trades) ? trades : []);
       }
+      setHasFinishedInitialTradeLoad(true);
 
       // Step 3: Fetch user data
       // TODO: Check what we could cache client side
@@ -603,6 +606,7 @@ export const DataProvider: React.FC<{
         console.error("Error details:", error.message);
       }
     } finally {
+      setHasFinishedInitialTradeLoad(true);
       setIsLoading(false);
     }
   }, [
@@ -1652,6 +1656,7 @@ export const DataProvider: React.FC<{
 
   const contextValue: DataContextType = {
     isLoading,
+    hasFinishedInitialTradeLoad,
     isMobile,
     isSharedView,
     sharedParams,
