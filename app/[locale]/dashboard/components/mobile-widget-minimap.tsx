@@ -14,6 +14,7 @@ import { X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useI18n } from "@/locales/client"
 import { getWidgetDisplayName } from "../lib/widget-display-name"
+import { WIDGET_REGISTRY } from "../config/widget-registry"
 import { Widget } from "../types/dashboard"
 
 const MINIMAP_SCALE = 0.15
@@ -131,7 +132,7 @@ function ScaledWidgetPreview({
         }}
         aria-hidden
       >
-        {renderWidget(widget)}
+        {WIDGET_REGISTRY[widget.type]?.getMinimapPreview?.() ?? renderWidget(widget)}
       </div>
     </div>
   )

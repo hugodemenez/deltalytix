@@ -32,6 +32,7 @@ import ProfitFactorCard from '../components/statistics/profit-factor-card'
 import DailyTickTargetChart from '../components/charts/daily-tick-target'
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer } from 'recharts'
 import { MindsetWidget } from '../components/mindset/mindset-widget'
+import { ScreenshotsGallery, ScreenshotsGalleryPreview } from '../components/screenshots/screenshots-gallery'
 import ChatWidget from '../components/chat/chat'
 import { useI18n } from '@/locales/client'
 import { translateWeekday } from '@/lib/translation-utils'
@@ -48,6 +49,7 @@ export interface WidgetConfig {
   previewHeight?: number
   getComponent: (props: { size: WidgetSize }) => React.JSX.Element
   getPreview: () => React.JSX.Element
+  getMinimapPreview?: () => React.JSX.Element
 }
 
 // Helper function to create table preview
@@ -571,6 +573,18 @@ export const WIDGET_REGISTRY: Record<WidgetType, WidgetConfig> = {
     getComponent: ({ size }) => <MindsetWidget size={size} />,
     getPreview: () => <CreateMindsetPreview />
   },
+  screenshotsGallery: {
+    type: 'screenshotsGallery',
+    defaultSize: 'large',
+    allowedSizes: ['tiny', 'small', 'small-long', 'medium', 'large', 'extra-large'],
+    category: 'other',
+    minWidth: 3,
+    minHeight: 1,
+    previewHeight: 200,
+    getComponent: ({ size }) => <ScreenshotsGallery size={size} />,
+    getPreview: () => <ScreenshotsGalleryPreview />,
+    getMinimapPreview: () => <ScreenshotsGalleryPreview className="h-full" />
+  },
   tagWidget: {
     type: 'tagWidget',
     defaultSize: 'small',
@@ -622,4 +636,4 @@ export function getWidgetComponent(type: WidgetType, size: WidgetSize): React.JS
 
 export function getWidgetPreview(type: WidgetType): React.JSX.Element {
   return WIDGET_REGISTRY[type].getPreview()
-} 
+}
