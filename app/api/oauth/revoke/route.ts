@@ -41,7 +41,10 @@ async function postHandler(request: NextRequest) {
 
     // RFC 7009: a token that is unknown or belongs to another client is still 200.
     const hash = sha256(token)
-    await prisma.oAuthAccessToken.updateMany({
+    // Resolve the credential to the grant row first and revoke by id, so a
+    // concurrent rotation that moves the hash between slots cannot make the
+    // revoke match nothing.
+    const grant = await prisma.oAuthAccessToken.findFirst({
       where: {
         appId: app.id,
         OR: [
@@ -51,8 +54,14 @@ async function postHandler(request: NextRequest) {
         ],
         revokedAt: null,
       },
-      data: { revokedAt: new Date() },
+      select: { id: true },
     })
+    if (grant) {
+      await prisma.oAuthAccessToken.updateMany({
+        where: { id: grant.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      })
+    }
   } catch (error) {
     if (error instanceof InvalidOAuthRequestBody) {
       return oauthError(400, "invalid_request", error.message)
