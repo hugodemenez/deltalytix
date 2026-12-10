@@ -558,6 +558,7 @@ export function TradeTableReview({ tradesParam, config }: TradeTableReviewProps)
           userId: "",
           side: trade.side,
           commission: trade.commission,
+          feeBreakdown: trade.feeBreakdown ?? null,
           trades: [
             {
               ...trade,

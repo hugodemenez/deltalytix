@@ -13,7 +13,9 @@ import { normalizeTradeDate } from '@/lib/trades/normalize-trade-date'
 import {
   saveTradesCore,
   type TradeSaveResult as TradeResponse,
+  type TradovateFeeDbClient,
 } from '@/lib/trades/save-trades-core'
+import type { TradovateIncludedFeeTypes } from '@/app/[locale]/dashboard/components/import/tradovate/sync/fee-types'
 import { trustedUserId, type TrustedActor } from '@/lib/api/server-actor'
 import { encryptJournalField, withDecryptedTradeComment } from '@/lib/journal-field-crypto'
 import {
@@ -42,9 +44,18 @@ export async function saveTradesAction(
   data: Trade[],
   options?: TrustedActor & {
     connectionId?: string | null
+    reassignAccountConnection?: boolean
     backfillCommissions?: boolean
     backfillCommissionKeys?: ReadonlySet<string>
-    isBackfillStillValid?: () => Promise<boolean>
+    isBackfillStillValid?: (client?: TradovateFeeDbClient) => Promise<boolean>
+    applyLatestFeePreference?: (
+      trades: Trade[],
+      client?: TradovateFeeDbClient,
+    ) => Promise<Trade[]>
+    resolveCommissionFromBreakdown?: (breakdown: unknown) => number | null
+    readLatestIncludedFeeTypes?: (
+      client?: TradovateFeeDbClient,
+    ) => Promise<TradovateIncludedFeeTypes | boolean | null>
   }
 ): Promise<TradeResponse> {
   console.log('[saveTrades] Saving trades:', data.length)
@@ -58,9 +69,13 @@ export async function saveTradesAction(
   return saveTradesCore(data, {
     userId,
     connectionId: options?.connectionId,
+    reassignAccountConnection: options?.reassignAccountConnection,
     backfillCommissions: allowBackfill ? options?.backfillCommissions : undefined,
     backfillCommissionKeys: allowBackfill ? options?.backfillCommissionKeys : undefined,
     isBackfillStillValid: allowBackfill ? options?.isBackfillStillValid : undefined,
+    applyLatestFeePreference: allowBackfill ? options?.applyLatestFeePreference : undefined,
+    resolveCommissionFromBreakdown: allowBackfill ? options?.resolveCommissionFromBreakdown : undefined,
+    readLatestIncludedFeeTypes: allowBackfill ? options?.readLatestIncludedFeeTypes : undefined,
   })
 }
 
@@ -244,6 +259,9 @@ export async function updateTradesAction(tradesIds: string[], update: Partial<Tr
     delete normalUpdate.instrumentTrim
     delete normalUpdate.instrumentPrefix
     delete normalUpdate.instrumentSuffix
+    // Broker-authored fee lines are never client-editable. A later fee
+    // settings save would otherwise treat them as authoritative.
+    delete (normalUpdate as Partial<Trade>).feeBreakdown
 
     for (const field of ['entryDate', 'closeDate'] as const) {
       if (normalUpdate[field] === undefined) continue
@@ -274,7 +292,7 @@ export async function updateTradesAction(tradesIds: string[], update: Partial<Tr
         for (const row of existing) {
           const written = await prismaBase.trade.updateMany({
             where: { id: row.id, userId, comment: row.comment },
-            data: normalUpdate,
+            data: normalUpdate as Prisma.TradeUpdateManyMutationInput,
           })
           matched += written.count
         }
@@ -287,7 +305,7 @@ export async function updateTradesAction(tradesIds: string[], update: Partial<Tr
       } else {
         result = await prisma.trade.updateMany({
           where: { id: { in: tradesIds }, userId },
-          data: normalUpdate
+          data: normalUpdate as Prisma.TradeUpdateManyMutationInput
         })
       }
     }

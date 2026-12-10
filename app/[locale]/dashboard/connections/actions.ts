@@ -2,6 +2,7 @@
 
 import { getUserId } from '@/server/auth'
 import { prisma } from '@/lib/prisma'
+import { deleteConnectionDetachingAccounts } from '@/server/connections'
 import { isSupportedSyncInterval } from '@/lib/connection-sync-schedule'
 import {
   getConnectionsPageDataFresh,
@@ -38,9 +39,7 @@ export async function deleteConnectionAction(
     return { error: 'NOT_FOUND' }
   }
 
-  await prisma.connection.delete({
-    where: { id: connectionId },
-  })
+  await deleteConnectionDetachingAccounts({ userId, connectionId })
   await invalidateConnectionsPageCache(userId)
 
   return { success: true }
