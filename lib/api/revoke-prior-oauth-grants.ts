@@ -24,7 +24,22 @@ type ConsumeUnusedOAuthCodesDb = {
   }
 }
 
-type UserAppGrantParams = { userId: string; appId: string; now?: Date }
+type UserAppGrant = { userId: string; appId: string }
+type UserAppGrantParams = UserAppGrant & { now?: Date }
+
+/**
+ * Lock before any other transaction statement in approval and code exchange.
+ * Serializing both flows lets the last approval supersede unused codes and the
+ * last successful exchange leave exactly one active grant. Taking this lock
+ * before any row locks also prevents lock-order cycles between the two flows.
+ */
+export async function lockOAuthUserAppGrant(
+  tx: { $executeRaw: (query: TemplateStringsArray, ...values: unknown[]) => Promise<unknown> },
+  { userId, appId }: UserAppGrant,
+): Promise<void> {
+  const key = "oauth-grant:" + userId + ":" + appId
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`
+}
 
 /**
  * Revoke prior access and refresh tokens, which share one token row.

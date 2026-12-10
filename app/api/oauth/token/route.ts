@@ -11,7 +11,7 @@ import {
   setPublicApiRequestLogContext,
   type OAuthGrantFailureReason,
 } from "@/lib/api/request-log"
-import { revokePriorOAuthTokensForUserApp } from "@/lib/api/revoke-prior-oauth-grants"
+import { lockOAuthUserAppGrant, revokePriorOAuthTokensForUserApp } from "@/lib/api/revoke-prior-oauth-grants"
 import { withPublicApiRequestLog } from "@/lib/api/with-request-log"
 import { getOAuthIssuer } from "@/lib/agent-discovery/metadata"
 import { isPublicOAuthClient } from "@/lib/api/oauth-pkce"
@@ -141,6 +141,7 @@ async function postHandler(request: NextRequest) {
       // makes sure a code is never left consumed with no tokens issued.
       try {
         await prisma.$transaction(async (tx) => {
+          await lockOAuthUserAppGrant(tx, { userId: pending.userId, appId: app.id })
           const consumed = await tx.oAuthAuthorizationCode.updateMany({
             where: { id: pending.id, consumedAt: null },
             data: { consumedAt: new Date() },

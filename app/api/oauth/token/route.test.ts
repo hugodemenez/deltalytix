@@ -7,6 +7,7 @@ const prisma = vi.hoisted(() => ({
   oAuthAccessToken: { findFirst: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
   oAuthAuthorizationCode: { findUnique: vi.fn(), updateMany: vi.fn() },
   $transaction: vi.fn(),
+  $executeRaw: vi.fn(),
 }))
 
 vi.mock("@/lib/prisma", () => ({ prisma }))
@@ -170,6 +171,7 @@ describe("POST /api/oauth/token", () => {
     prisma.oAuthAuthorizationCode.updateMany.mockImplementation(async ({ where, data }) =>
       updateMany(codes, where, data),
     )
+    prisma.$executeRaw.mockResolvedValue(0)
     prisma.$transaction.mockImplementation(async (run) => run(prisma))
   })
 
@@ -181,6 +183,7 @@ describe("POST /api/oauth/token", () => {
   it("rotates the pair and returns scope with no-store headers", async () => {
     const response = await refresh()
 
+    expect(prisma.$executeRaw).not.toHaveBeenCalled()
     expect(response.status).toBe(200)
     expectNoStore(response)
     const body = await response.json()
@@ -286,6 +289,8 @@ describe("POST /api/oauth/token", () => {
 
     expect((await exchange()).status).toBe(200)
     expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+    expect(prisma.$executeRaw).toHaveBeenCalledExactlyOnceWith(expect.any(Array), `oauth-grant:${userId}:${appId}`)
+    expect(prisma.$executeRaw).toHaveBeenCalledBefore(prisma.oAuthAuthorizationCode.updateMany)
     expect(prisma.oAuthAuthorizationCode.updateMany).toHaveBeenCalledExactlyOnceWith({
       where: { id: codes[0].id, consumedAt: null },
       data: { consumedAt: now },
