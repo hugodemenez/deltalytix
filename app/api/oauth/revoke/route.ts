@@ -44,7 +44,11 @@ async function postHandler(request: NextRequest) {
     await prisma.oAuthAccessToken.updateMany({
       where: {
         appId: app.id,
-        OR: [{ tokenHash: hash }, { refreshTokenHash: hash }],
+        OR: [
+          { tokenHash: hash },
+          { refreshTokenHash: hash },
+          { previousRefreshTokenHash: hash },
+        ],
         revokedAt: null,
       },
       data: { revokedAt: new Date() },

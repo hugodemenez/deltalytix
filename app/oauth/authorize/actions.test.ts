@@ -1,0 +1,60 @@
+import { expect, it, vi } from "vitest"
+import { pkceS256Challenge, sha256 } from "@/lib/api/tokens"
+
+const { prisma, redirect } = vi.hoisted(() => ({
+  prisma: {
+    oAuthApp: { findUnique: vi.fn() },
+    oAuthAuthorizationCode: { create: vi.fn(), updateMany: vi.fn() },
+    oAuthAccessToken: { updateMany: vi.fn() },
+    $transaction: vi.fn(),
+  },
+  redirect: vi.fn(),
+}))
+
+vi.mock("@/lib/prisma", () => ({ prisma }))
+vi.mock("next/navigation", () => ({ redirect }))
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }))
+vi.mock("@/server/auth", () => ({ createClient: vi.fn() }))
+vi.mock("@/lib/api/db-user", () => ({ resolveDbUserId: async () => "user" }))
+
+import { approveAuthorizationAction } from "./actions"
+
+it("creates a code at re-consent without revoking existing tokens or codes", async () => {
+  const redirectUri = "https://client.test/callback"
+  const challenge = pkceS256Challenge("verifier")
+  prisma.oAuthApp.findUnique.mockResolvedValue({
+    id: "app",
+    redirectUris: [redirectUri],
+    scopes: ["trades:read"],
+    tokenEndpointAuthMethod: "none",
+  })
+  const form = new FormData()
+  form.set("client_id", "dltx_app_test")
+  form.set("redirect_uri", redirectUri)
+  form.set("scope", "trades:read")
+  form.set("code_challenge", challenge)
+  form.set("code_challenge_method", "S256")
+
+  await approveAuthorizationAction(form)
+
+  expect(redirect).toHaveBeenCalledTimes(1)
+  const destination = new URL(redirect.mock.calls[0][0])
+  const code = destination.searchParams.get("code")
+  expect(code).toMatch(/^dltx_ac_/)
+  expect(prisma.oAuthAuthorizationCode.create).toHaveBeenCalledExactlyOnceWith({
+    data: {
+      codeHash: sha256(code!),
+      appId: "app",
+      userId: "user",
+      scopes: ["trades:read"],
+      redirectUri,
+      codeChallenge: challenge,
+      codeChallengeMethod: "S256",
+      resource: null,
+      expiresAt: expect.any(Date),
+    },
+  })
+  expect(prisma.oAuthAccessToken.updateMany).not.toHaveBeenCalled()
+  expect(prisma.oAuthAuthorizationCode.updateMany).not.toHaveBeenCalled()
+  expect(prisma.$transaction).not.toHaveBeenCalled()
+})

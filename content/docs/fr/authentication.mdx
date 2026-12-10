@@ -170,7 +170,7 @@ curl -X POST https://www.deltalytix.app/api/oauth/token \
   }'
 ```
 
-Les refresh tokens tournent à chaque usage. Conservez le nouveau `refresh_token` de chaque réponse réussie.
+Les refresh tokens tournent à chaque usage. Conservez le nouveau `refresh_token` de chaque réponse réussie. Si vous ne recevez pas la réponse, vous pouvez réutiliser une seule fois le jeton immédiatement précédent dans les 60 secondes suivant la rotation.
 
 ### 5. Révoquer un jeton
 

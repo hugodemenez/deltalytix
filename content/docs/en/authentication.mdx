@@ -170,7 +170,7 @@ curl -X POST https://www.deltalytix.app/api/oauth/token \
   }'
 ```
 
-Refresh tokens rotate on use. Store the new `refresh_token` from each successful response.
+Refresh tokens rotate on use. Store the new `refresh_token` from each successful response. If you miss the response, you can retry the immediately previous refresh token once within 60 seconds of rotation.
 
 ### 5. Revoke a token
 

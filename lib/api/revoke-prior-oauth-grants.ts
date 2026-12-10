@@ -1,10 +1,10 @@
 /**
- * When a user re-approves an OAuth app, prior grants for that user+app must
- * not remain usable alongside the new authorization code / tokens.
+ * Called inside the OAuth authorization-code exchange transaction so prior
+ * grants for the user and app are revoked when new tokens are issued.
  *
  * Access and refresh tokens share one `OAuthAccessToken` row, so setting
  * `revokedAt` invalidates both. Unused authorization codes are marked
- * consumed so they cannot be exchanged after the new consent.
+ * consumed so they cannot be exchanged after the exchange.
  */
 
 export type RevokePriorOAuthGrantsDb = {

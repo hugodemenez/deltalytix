@@ -29,6 +29,8 @@ export type OAuthAccessTokenMinAggregateOutputType = {
   name: string | null
   tokenHash: string | null
   refreshTokenHash: string | null
+  previousRefreshTokenHash: string | null
+  rotatedAt: Date | null
   appId: string | null
   userId: string | null
   expiresAt: Date | null
@@ -44,6 +46,8 @@ export type OAuthAccessTokenMaxAggregateOutputType = {
   name: string | null
   tokenHash: string | null
   refreshTokenHash: string | null
+  previousRefreshTokenHash: string | null
+  rotatedAt: Date | null
   appId: string | null
   userId: string | null
   expiresAt: Date | null
@@ -59,6 +63,8 @@ export type OAuthAccessTokenCountAggregateOutputType = {
   name: number
   tokenHash: number
   refreshTokenHash: number
+  previousRefreshTokenHash: number
+  rotatedAt: number
   appId: number
   userId: number
   scopes: number
@@ -77,6 +83,8 @@ export type OAuthAccessTokenMinAggregateInputType = {
   name?: true
   tokenHash?: true
   refreshTokenHash?: true
+  previousRefreshTokenHash?: true
+  rotatedAt?: true
   appId?: true
   userId?: true
   expiresAt?: true
@@ -92,6 +100,8 @@ export type OAuthAccessTokenMaxAggregateInputType = {
   name?: true
   tokenHash?: true
   refreshTokenHash?: true
+  previousRefreshTokenHash?: true
+  rotatedAt?: true
   appId?: true
   userId?: true
   expiresAt?: true
@@ -107,6 +117,8 @@ export type OAuthAccessTokenCountAggregateInputType = {
   name?: true
   tokenHash?: true
   refreshTokenHash?: true
+  previousRefreshTokenHash?: true
+  rotatedAt?: true
   appId?: true
   userId?: true
   scopes?: true
@@ -196,6 +208,8 @@ export type OAuthAccessTokenGroupByOutputType = {
   name: string | null
   tokenHash: string
   refreshTokenHash: string | null
+  previousRefreshTokenHash: string | null
+  rotatedAt: Date | null
   appId: string | null
   userId: string
   scopes: string[]
@@ -233,6 +247,8 @@ export type OAuthAccessTokenWhereInput = {
   name?: Prisma.StringNullableFilter<"OAuthAccessToken"> | string | null
   tokenHash?: Prisma.StringFilter<"OAuthAccessToken"> | string
   refreshTokenHash?: Prisma.StringNullableFilter<"OAuthAccessToken"> | string | null
+  previousRefreshTokenHash?: Prisma.StringNullableFilter<"OAuthAccessToken"> | string | null
+  rotatedAt?: Prisma.DateTimeNullableFilter<"OAuthAccessToken"> | Date | string | null
   appId?: Prisma.StringNullableFilter<"OAuthAccessToken"> | string | null
   userId?: Prisma.StringFilter<"OAuthAccessToken"> | string
   scopes?: Prisma.StringNullableListFilter<"OAuthAccessToken">
@@ -251,6 +267,8 @@ export type OAuthAccessTokenOrderByWithRelationInput = {
   name?: Prisma.SortOrderInput | Prisma.SortOrder
   tokenHash?: Prisma.SortOrder
   refreshTokenHash?: Prisma.SortOrderInput | Prisma.SortOrder
+  previousRefreshTokenHash?: Prisma.SortOrderInput | Prisma.SortOrder
+  rotatedAt?: Prisma.SortOrderInput | Prisma.SortOrder
   appId?: Prisma.SortOrderInput | Prisma.SortOrder
   userId?: Prisma.SortOrder
   scopes?: Prisma.SortOrder
@@ -268,10 +286,12 @@ export type OAuthAccessTokenWhereUniqueInput = Prisma.AtLeast<{
   id?: string
   tokenHash?: string
   refreshTokenHash?: string
+  previousRefreshTokenHash?: string
   AND?: Prisma.OAuthAccessTokenWhereInput | Prisma.OAuthAccessTokenWhereInput[]
   OR?: Prisma.OAuthAccessTokenWhereInput[]
   NOT?: Prisma.OAuthAccessTokenWhereInput | Prisma.OAuthAccessTokenWhereInput[]
   name?: Prisma.StringNullableFilter<"OAuthAccessToken"> | string | null
+  rotatedAt?: Prisma.DateTimeNullableFilter<"OAuthAccessToken"> | Date | string | null
   appId?: Prisma.StringNullableFilter<"OAuthAccessToken"> | string | null
   userId?: Prisma.StringFilter<"OAuthAccessToken"> | string
   scopes?: Prisma.StringNullableListFilter<"OAuthAccessToken">
@@ -283,13 +303,15 @@ export type OAuthAccessTokenWhereUniqueInput = Prisma.AtLeast<{
   createdAt?: Prisma.DateTimeFilter<"OAuthAccessToken"> | Date | string
   app?: Prisma.XOR<Prisma.OAuthAppNullableScalarRelationFilter, Prisma.OAuthAppWhereInput> | null
   user?: Prisma.XOR<Prisma.UserScalarRelationFilter, Prisma.UserWhereInput>
-}, "id" | "tokenHash" | "refreshTokenHash">
+}, "id" | "tokenHash" | "refreshTokenHash" | "previousRefreshTokenHash">
 
 export type OAuthAccessTokenOrderByWithAggregationInput = {
   id?: Prisma.SortOrder
   name?: Prisma.SortOrderInput | Prisma.SortOrder
   tokenHash?: Prisma.SortOrder
   refreshTokenHash?: Prisma.SortOrderInput | Prisma.SortOrder
+  previousRefreshTokenHash?: Prisma.SortOrderInput | Prisma.SortOrder
+  rotatedAt?: Prisma.SortOrderInput | Prisma.SortOrder
   appId?: Prisma.SortOrderInput | Prisma.SortOrder
   userId?: Prisma.SortOrder
   scopes?: Prisma.SortOrder
@@ -312,6 +334,8 @@ export type OAuthAccessTokenScalarWhereWithAggregatesInput = {
   name?: Prisma.StringNullableWithAggregatesFilter<"OAuthAccessToken"> | string | null
   tokenHash?: Prisma.StringWithAggregatesFilter<"OAuthAccessToken"> | string
   refreshTokenHash?: Prisma.StringNullableWithAggregatesFilter<"OAuthAccessToken"> | string | null
+  previousRefreshTokenHash?: Prisma.StringNullableWithAggregatesFilter<"OAuthAccessToken"> | string | null
+  rotatedAt?: Prisma.DateTimeNullableWithAggregatesFilter<"OAuthAccessToken"> | Date | string | null
   appId?: Prisma.StringNullableWithAggregatesFilter<"OAuthAccessToken"> | string | null
   userId?: Prisma.StringWithAggregatesFilter<"OAuthAccessToken"> | string
   scopes?: Prisma.StringNullableListFilter<"OAuthAccessToken">
@@ -328,6 +352,8 @@ export type OAuthAccessTokenCreateInput = {
   name?: string | null
   tokenHash: string
   refreshTokenHash?: string | null
+  previousRefreshTokenHash?: string | null
+  rotatedAt?: Date | string | null
   scopes?: Prisma.OAuthAccessTokenCreatescopesInput | string[]
   expiresAt?: Date | string | null
   refreshTokenExpiresAt?: Date | string | null
@@ -344,6 +370,8 @@ export type OAuthAccessTokenUncheckedCreateInput = {
   name?: string | null
   tokenHash: string
   refreshTokenHash?: string | null
+  previousRefreshTokenHash?: string | null
+  rotatedAt?: Date | string | null
   appId?: string | null
   userId: string
   scopes?: Prisma.OAuthAccessTokenCreatescopesInput | string[]
@@ -360,6 +388,8 @@ export type OAuthAccessTokenUpdateInput = {
   name?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tokenHash?: Prisma.StringFieldUpdateOperationsInput | string
   refreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  previousRefreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  rotatedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   scopes?: Prisma.OAuthAccessTokenUpdatescopesInput | string[]
   expiresAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   refreshTokenExpiresAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -376,6 +406,8 @@ export type OAuthAccessTokenUncheckedUpdateInput = {
   name?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tokenHash?: Prisma.StringFieldUpdateOperationsInput | string
   refreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  previousRefreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  rotatedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   appId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   scopes?: Prisma.OAuthAccessTokenUpdatescopesInput | string[]
@@ -392,6 +424,8 @@ export type OAuthAccessTokenCreateManyInput = {
   name?: string | null
   tokenHash: string
   refreshTokenHash?: string | null
+  previousRefreshTokenHash?: string | null
+  rotatedAt?: Date | string | null
   appId?: string | null
   userId: string
   scopes?: Prisma.OAuthAccessTokenCreatescopesInput | string[]
@@ -408,6 +442,8 @@ export type OAuthAccessTokenUpdateManyMutationInput = {
   name?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tokenHash?: Prisma.StringFieldUpdateOperationsInput | string
   refreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  previousRefreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  rotatedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   scopes?: Prisma.OAuthAccessTokenUpdatescopesInput | string[]
   expiresAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   refreshTokenExpiresAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -422,6 +458,8 @@ export type OAuthAccessTokenUncheckedUpdateManyInput = {
   name?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tokenHash?: Prisma.StringFieldUpdateOperationsInput | string
   refreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  previousRefreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  rotatedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   appId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   scopes?: Prisma.OAuthAccessTokenUpdatescopesInput | string[]
@@ -448,6 +486,8 @@ export type OAuthAccessTokenCountOrderByAggregateInput = {
   name?: Prisma.SortOrder
   tokenHash?: Prisma.SortOrder
   refreshTokenHash?: Prisma.SortOrder
+  previousRefreshTokenHash?: Prisma.SortOrder
+  rotatedAt?: Prisma.SortOrder
   appId?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   scopes?: Prisma.SortOrder
@@ -464,6 +504,8 @@ export type OAuthAccessTokenMaxOrderByAggregateInput = {
   name?: Prisma.SortOrder
   tokenHash?: Prisma.SortOrder
   refreshTokenHash?: Prisma.SortOrder
+  previousRefreshTokenHash?: Prisma.SortOrder
+  rotatedAt?: Prisma.SortOrder
   appId?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   expiresAt?: Prisma.SortOrder
@@ -479,6 +521,8 @@ export type OAuthAccessTokenMinOrderByAggregateInput = {
   name?: Prisma.SortOrder
   tokenHash?: Prisma.SortOrder
   refreshTokenHash?: Prisma.SortOrder
+  previousRefreshTokenHash?: Prisma.SortOrder
+  rotatedAt?: Prisma.SortOrder
   appId?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   expiresAt?: Prisma.SortOrder
@@ -587,6 +631,8 @@ export type OAuthAccessTokenCreateWithoutUserInput = {
   name?: string | null
   tokenHash: string
   refreshTokenHash?: string | null
+  previousRefreshTokenHash?: string | null
+  rotatedAt?: Date | string | null
   scopes?: Prisma.OAuthAccessTokenCreatescopesInput | string[]
   expiresAt?: Date | string | null
   refreshTokenExpiresAt?: Date | string | null
@@ -602,6 +648,8 @@ export type OAuthAccessTokenUncheckedCreateWithoutUserInput = {
   name?: string | null
   tokenHash: string
   refreshTokenHash?: string | null
+  previousRefreshTokenHash?: string | null
+  rotatedAt?: Date | string | null
   appId?: string | null
   scopes?: Prisma.OAuthAccessTokenCreatescopesInput | string[]
   expiresAt?: Date | string | null
@@ -646,6 +694,8 @@ export type OAuthAccessTokenScalarWhereInput = {
   name?: Prisma.StringNullableFilter<"OAuthAccessToken"> | string | null
   tokenHash?: Prisma.StringFilter<"OAuthAccessToken"> | string
   refreshTokenHash?: Prisma.StringNullableFilter<"OAuthAccessToken"> | string | null
+  previousRefreshTokenHash?: Prisma.StringNullableFilter<"OAuthAccessToken"> | string | null
+  rotatedAt?: Prisma.DateTimeNullableFilter<"OAuthAccessToken"> | Date | string | null
   appId?: Prisma.StringNullableFilter<"OAuthAccessToken"> | string | null
   userId?: Prisma.StringFilter<"OAuthAccessToken"> | string
   scopes?: Prisma.StringNullableListFilter<"OAuthAccessToken">
@@ -662,6 +712,8 @@ export type OAuthAccessTokenCreateWithoutAppInput = {
   name?: string | null
   tokenHash: string
   refreshTokenHash?: string | null
+  previousRefreshTokenHash?: string | null
+  rotatedAt?: Date | string | null
   scopes?: Prisma.OAuthAccessTokenCreatescopesInput | string[]
   expiresAt?: Date | string | null
   refreshTokenExpiresAt?: Date | string | null
@@ -677,6 +729,8 @@ export type OAuthAccessTokenUncheckedCreateWithoutAppInput = {
   name?: string | null
   tokenHash: string
   refreshTokenHash?: string | null
+  previousRefreshTokenHash?: string | null
+  rotatedAt?: Date | string | null
   userId: string
   scopes?: Prisma.OAuthAccessTokenCreatescopesInput | string[]
   expiresAt?: Date | string | null
@@ -718,6 +772,8 @@ export type OAuthAccessTokenCreateManyUserInput = {
   name?: string | null
   tokenHash: string
   refreshTokenHash?: string | null
+  previousRefreshTokenHash?: string | null
+  rotatedAt?: Date | string | null
   appId?: string | null
   scopes?: Prisma.OAuthAccessTokenCreatescopesInput | string[]
   expiresAt?: Date | string | null
@@ -733,6 +789,8 @@ export type OAuthAccessTokenUpdateWithoutUserInput = {
   name?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tokenHash?: Prisma.StringFieldUpdateOperationsInput | string
   refreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  previousRefreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  rotatedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   scopes?: Prisma.OAuthAccessTokenUpdatescopesInput | string[]
   expiresAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   refreshTokenExpiresAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -748,6 +806,8 @@ export type OAuthAccessTokenUncheckedUpdateWithoutUserInput = {
   name?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tokenHash?: Prisma.StringFieldUpdateOperationsInput | string
   refreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  previousRefreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  rotatedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   appId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   scopes?: Prisma.OAuthAccessTokenUpdatescopesInput | string[]
   expiresAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -763,6 +823,8 @@ export type OAuthAccessTokenUncheckedUpdateManyWithoutUserInput = {
   name?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tokenHash?: Prisma.StringFieldUpdateOperationsInput | string
   refreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  previousRefreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  rotatedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   appId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   scopes?: Prisma.OAuthAccessTokenUpdatescopesInput | string[]
   expiresAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -778,6 +840,8 @@ export type OAuthAccessTokenCreateManyAppInput = {
   name?: string | null
   tokenHash: string
   refreshTokenHash?: string | null
+  previousRefreshTokenHash?: string | null
+  rotatedAt?: Date | string | null
   userId: string
   scopes?: Prisma.OAuthAccessTokenCreatescopesInput | string[]
   expiresAt?: Date | string | null
@@ -793,6 +857,8 @@ export type OAuthAccessTokenUpdateWithoutAppInput = {
   name?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tokenHash?: Prisma.StringFieldUpdateOperationsInput | string
   refreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  previousRefreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  rotatedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   scopes?: Prisma.OAuthAccessTokenUpdatescopesInput | string[]
   expiresAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   refreshTokenExpiresAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -808,6 +874,8 @@ export type OAuthAccessTokenUncheckedUpdateWithoutAppInput = {
   name?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tokenHash?: Prisma.StringFieldUpdateOperationsInput | string
   refreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  previousRefreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  rotatedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   scopes?: Prisma.OAuthAccessTokenUpdatescopesInput | string[]
   expiresAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -823,6 +891,8 @@ export type OAuthAccessTokenUncheckedUpdateManyWithoutAppInput = {
   name?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tokenHash?: Prisma.StringFieldUpdateOperationsInput | string
   refreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  previousRefreshTokenHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  rotatedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   scopes?: Prisma.OAuthAccessTokenUpdatescopesInput | string[]
   expiresAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -840,6 +910,8 @@ export type OAuthAccessTokenSelect<ExtArgs extends runtime.Types.Extensions.Inte
   name?: boolean
   tokenHash?: boolean
   refreshTokenHash?: boolean
+  previousRefreshTokenHash?: boolean
+  rotatedAt?: boolean
   appId?: boolean
   userId?: boolean
   scopes?: boolean
@@ -858,6 +930,8 @@ export type OAuthAccessTokenSelectCreateManyAndReturn<ExtArgs extends runtime.Ty
   name?: boolean
   tokenHash?: boolean
   refreshTokenHash?: boolean
+  previousRefreshTokenHash?: boolean
+  rotatedAt?: boolean
   appId?: boolean
   userId?: boolean
   scopes?: boolean
@@ -876,6 +950,8 @@ export type OAuthAccessTokenSelectUpdateManyAndReturn<ExtArgs extends runtime.Ty
   name?: boolean
   tokenHash?: boolean
   refreshTokenHash?: boolean
+  previousRefreshTokenHash?: boolean
+  rotatedAt?: boolean
   appId?: boolean
   userId?: boolean
   scopes?: boolean
@@ -894,6 +970,8 @@ export type OAuthAccessTokenSelectScalar = {
   name?: boolean
   tokenHash?: boolean
   refreshTokenHash?: boolean
+  previousRefreshTokenHash?: boolean
+  rotatedAt?: boolean
   appId?: boolean
   userId?: boolean
   scopes?: boolean
@@ -905,7 +983,7 @@ export type OAuthAccessTokenSelectScalar = {
   createdAt?: boolean
 }
 
-export type OAuthAccessTokenOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "name" | "tokenHash" | "refreshTokenHash" | "appId" | "userId" | "scopes" | "expiresAt" | "refreshTokenExpiresAt" | "resource" | "lastUsedAt" | "revokedAt" | "createdAt", ExtArgs["result"]["oAuthAccessToken"]>
+export type OAuthAccessTokenOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "name" | "tokenHash" | "refreshTokenHash" | "previousRefreshTokenHash" | "rotatedAt" | "appId" | "userId" | "scopes" | "expiresAt" | "refreshTokenExpiresAt" | "resource" | "lastUsedAt" | "revokedAt" | "createdAt", ExtArgs["result"]["oAuthAccessToken"]>
 export type OAuthAccessTokenInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   app?: boolean | Prisma.OAuthAccessToken$appArgs<ExtArgs>
   user?: boolean | Prisma.UserDefaultArgs<ExtArgs>
@@ -930,6 +1008,8 @@ export type $OAuthAccessTokenPayload<ExtArgs extends runtime.Types.Extensions.In
     name: string | null
     tokenHash: string
     refreshTokenHash: string | null
+    previousRefreshTokenHash: string | null
+    rotatedAt: Date | null
     appId: string | null
     userId: string
     scopes: string[]
@@ -1371,6 +1451,8 @@ export interface OAuthAccessTokenFieldRefs {
   readonly name: Prisma.FieldRef<"OAuthAccessToken", 'String'>
   readonly tokenHash: Prisma.FieldRef<"OAuthAccessToken", 'String'>
   readonly refreshTokenHash: Prisma.FieldRef<"OAuthAccessToken", 'String'>
+  readonly previousRefreshTokenHash: Prisma.FieldRef<"OAuthAccessToken", 'String'>
+  readonly rotatedAt: Prisma.FieldRef<"OAuthAccessToken", 'DateTime'>
   readonly appId: Prisma.FieldRef<"OAuthAccessToken", 'String'>
   readonly userId: Prisma.FieldRef<"OAuthAccessToken", 'String'>
   readonly scopes: Prisma.FieldRef<"OAuthAccessToken", 'String[]'>

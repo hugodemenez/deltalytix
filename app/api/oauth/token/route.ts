@@ -7,7 +7,11 @@ import {
   readOAuthFormOrJson,
   resolveClientCredentials,
 } from "@/lib/api/oauth-client"
-import { setPublicApiRequestLogContext } from "@/lib/api/request-log"
+import {
+  setPublicApiRequestLogContext,
+  type OAuthGrantFailureReason,
+} from "@/lib/api/request-log"
+import { revokePriorOAuthGrantsForUserApp } from "@/lib/api/revoke-prior-oauth-grants"
 import { withPublicApiRequestLog } from "@/lib/api/with-request-log"
 import { getOAuthIssuer } from "@/lib/agent-discovery/metadata"
 import { isPublicOAuthClient } from "@/lib/api/oauth-pkce"
@@ -17,6 +21,7 @@ import {
 } from "@/lib/api/oauth-resource"
 import {
   ACCESS_TOKEN_TTL_SECONDS,
+  REFRESH_TOKEN_ROTATION_GRACE_SECONDS,
   accessTokenExpiresAt,
   generateAccessToken,
   generateRefreshToken,
@@ -30,6 +35,19 @@ const NO_STORE = { "Cache-Control": "no-store", Pragma: "no-cache" }
 
 /** Thrown inside the token transaction when another exchange won the race. */
 class AuthorizationCodeAlreadyUsed extends Error {}
+
+function invalidGrant(reason: OAuthGrantFailureReason, description: string) {
+  setPublicApiRequestLogContext({ errorReason: reason })
+  return oauthError(400, "invalid_grant", description)
+}
+
+function invalidAuthorizationCode(reason: OAuthGrantFailureReason) {
+  return invalidGrant(reason, "Invalid or expired authorization code")
+}
+
+function invalidRefreshToken(reason: OAuthGrantFailureReason) {
+  return invalidGrant(reason, "Invalid or expired refresh token")
+}
 
 async function postHandler(request: NextRequest) {
   try {
@@ -69,32 +87,30 @@ async function postHandler(request: NextRequest) {
         where: { codeHash: sha256(code) },
       })
 
-      if (
-        !pending ||
-        pending.appId !== app.id ||
-        pending.consumedAt ||
-        pending.expiresAt.getTime() <= Date.now() ||
-        pending.redirectUri !== redirect_uri
-      ) {
-        return oauthError(400, "invalid_grant", "Invalid or expired authorization code")
+      if (!pending) return invalidAuthorizationCode("unknown")
+      if (pending.appId !== app.id) return invalidAuthorizationCode("client_mismatch")
+      if (pending.consumedAt) return invalidAuthorizationCode("consumed")
+      if (pending.expiresAt.getTime() <= Date.now()) {
+        return invalidAuthorizationCode("expired")
+      }
+      if (pending.redirectUri !== redirect_uri) {
+        return invalidAuthorizationCode("redirect_uri_mismatch")
       }
 
       setPublicApiRequestLogContext({ userId: pending.userId })
 
       if (isPublicOAuthClient(app) && !pending.codeChallenge) {
-        return oauthError(400, "invalid_grant", "PKCE code_challenge is required")
+        return invalidAuthorizationCode("pkce")
       }
 
       if (pending.codeChallenge) {
-        if (!code_verifier) {
-          return oauthError(400, "invalid_grant", "code_verifier is required")
-        }
         const method = pending.codeChallengeMethod || "S256"
-        if (method !== "S256") {
-          return oauthError(400, "invalid_grant", "Unsupported code_challenge_method")
-        }
-        if (pkceS256Challenge(code_verifier) !== pending.codeChallenge) {
-          return oauthError(400, "invalid_grant", "Invalid code_verifier")
+        if (
+          !code_verifier ||
+          method !== "S256" ||
+          pkceS256Challenge(code_verifier) !== pending.codeChallenge
+        ) {
+          return invalidAuthorizationCode("pkce")
         }
       }
 
@@ -134,6 +150,11 @@ async function postHandler(request: NextRequest) {
             throw new AuthorizationCodeAlreadyUsed()
           }
 
+          await revokePriorOAuthGrantsForUserApp(tx, {
+            userId: pending.userId,
+            appId: app.id,
+          })
+
           await tx.oAuthAccessToken.create({
             data: {
               tokenHash: sha256(accessToken),
@@ -149,11 +170,7 @@ async function postHandler(request: NextRequest) {
         })
       } catch (error) {
         if (error instanceof AuthorizationCodeAlreadyUsed) {
-          return oauthError(
-            400,
-            "invalid_grant",
-            "Invalid or expired authorization code",
-          )
+          return invalidAuthorizationCode("consumed")
         }
         throw error
       }
@@ -188,66 +205,88 @@ async function postHandler(request: NextRequest) {
         clientId: app.clientId,
       })
 
-      const existing = await prisma.oAuthAccessToken.findFirst({
-        where: {
-          refreshTokenHash: sha256(refresh_token),
-          appId: app.id,
-          revokedAt: null,
-        },
-      })
-
-      if (
-        !existing ||
-        !existing.refreshTokenExpiresAt ||
-        existing.refreshTokenExpiresAt.getTime() <= Date.now()
-      ) {
-        return oauthError(400, "invalid_grant", "Invalid or expired refresh token")
-      }
-
-      setPublicApiRequestLogContext({ userId: existing.userId })
-
+      const hash = sha256(refresh_token)
       const refreshResource = body.resource?.trim()
-      if (refreshResource) {
-        const issuer = getOAuthIssuer(request)
-        if (
-          resourceIndicatorProblem(refreshResource, issuer) ||
-          existing.resource !== canonicalMcpResource(issuer)
-        ) {
-          return oauthError(400, "invalid_target", "resource does not match this token")
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const existing = await prisma.oAuthAccessToken.findFirst({
+          where: {
+            OR: [{ refreshTokenHash: hash }, { previousRefreshTokenHash: hash }],
+          },
+        })
+
+        if (!existing) {
+          return invalidRefreshToken(attempt === 0 ? "unknown" : "rotation_race")
         }
+        if (existing.appId !== app.id) return invalidRefreshToken("client_mismatch")
+        if (existing.revokedAt) return invalidRefreshToken("revoked")
+
+        const now = new Date()
+        if (
+          !existing.refreshTokenExpiresAt ||
+          existing.refreshTokenExpiresAt.getTime() <= now.getTime()
+        ) {
+          return invalidRefreshToken("expired")
+        }
+
+        setPublicApiRequestLogContext({ userId: existing.userId })
+
+        const usingPreviousToken = existing.refreshTokenHash !== hash
+        if (
+          usingPreviousToken &&
+          (!existing.rotatedAt ||
+            now.getTime() - existing.rotatedAt.getTime() >
+              REFRESH_TOKEN_ROTATION_GRACE_SECONDS * 1000)
+        ) {
+          return invalidRefreshToken("reused")
+        }
+
+        if (refreshResource) {
+          const issuer = getOAuthIssuer(request)
+          if (
+            resourceIndicatorProblem(refreshResource, issuer) ||
+            existing.resource !== canonicalMcpResource(issuer)
+          ) {
+            return oauthError(400, "invalid_target", "resource does not match this token")
+          }
+        }
+
+        const accessToken = generateAccessToken()
+        const refreshToken = generateRefreshToken()
+
+        // A grace retry replaces the previous slot with the current hash,
+        // so the presented old hash can only be used once. Concurrent
+        // writers must match the slots they read, then re-read on a lost race.
+        const rotated = await prisma.oAuthAccessToken.updateMany({
+          where: {
+            id: existing.id,
+            refreshTokenHash: existing.refreshTokenHash,
+            ...(usingPreviousToken ? { previousRefreshTokenHash: hash } : {}),
+            revokedAt: null,
+          },
+          data: {
+            tokenHash: sha256(accessToken),
+            refreshTokenHash: sha256(refreshToken),
+            previousRefreshTokenHash: existing.refreshTokenHash,
+            rotatedAt: now,
+            expiresAt: accessTokenExpiresAt(now),
+            refreshTokenExpiresAt: refreshTokenExpiresAt(now),
+            lastUsedAt: now,
+          },
+        })
+
+        if (rotated.count === 0) continue
+
+        return NextResponse.json({
+          access_token: accessToken,
+          token_type: "Bearer",
+          expires_in: ACCESS_TOKEN_TTL_SECONDS,
+          refresh_token: refreshToken,
+          scope: existing.scopes.join(" "),
+        }, { headers: NO_STORE })
       }
 
-      const accessToken = generateAccessToken()
-      const refreshToken = generateRefreshToken()
-
-      // Conditional on the presented refresh token so two concurrent refreshes
-      // of one token cannot both rotate it; the loser gets invalid_grant.
-      const rotated = await prisma.oAuthAccessToken.updateMany({
-        where: {
-          id: existing.id,
-          refreshTokenHash: existing.refreshTokenHash,
-          revokedAt: null,
-        },
-        data: {
-          tokenHash: sha256(accessToken),
-          refreshTokenHash: sha256(refreshToken),
-          expiresAt: accessTokenExpiresAt(),
-          refreshTokenExpiresAt: refreshTokenExpiresAt(),
-          lastUsedAt: new Date(),
-        },
-      })
-
-      if (rotated.count === 0) {
-        return oauthError(400, "invalid_grant", "Invalid or expired refresh token")
-      }
-
-      return NextResponse.json({
-        access_token: accessToken,
-        token_type: "Bearer",
-        expires_in: ACCESS_TOKEN_TTL_SECONDS,
-        refresh_token: refreshToken,
-        scope: existing.scopes.join(" "),
-      }, { headers: NO_STORE })
+      return invalidRefreshToken("rotation_race")
     }
 
     return oauthError(400, "unsupported_grant_type", "Unsupported grant_type")
