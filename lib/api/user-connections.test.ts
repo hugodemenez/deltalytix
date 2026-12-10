@@ -135,21 +135,29 @@ describe("listAuthorizedOAuthAppsForUser", () => {
 })
 
 describe("revokeAuthorizedOAuthAppForUser", () => {
+  const tx = {
+    $executeRaw: vi.fn(),
+    oAuthAccessToken: { updateMany: vi.fn() },
+    oAuthAuthorizationCode: { deleteMany: vi.fn() },
+  }
+
   beforeEach(() => {
     vi.clearAllMocks()
-    transaction.mockImplementation(async (ops: unknown[]) => {
-      // Prisma $transaction([a,b]) awaits each promise-like; our mocks return values.
-      return Promise.all(ops as Promise<unknown>[])
-    })
-    updateManyTokens.mockResolvedValue({ count: 2 })
-    deleteManyCodes.mockResolvedValue({ count: 1 })
+    transaction.mockImplementation(async (run: (client: typeof tx) => Promise<unknown>) => run(tx))
+    tx.$executeRaw.mockResolvedValue(0)
+    tx.oAuthAccessToken.updateMany.mockResolvedValue({ count: 2 })
+    tx.oAuthAuthorizationCode.deleteMany.mockResolvedValue({ count: 1 })
   })
 
   it("revokes only the caller's grants for the app and clears both refresh hashes and the rotation timestamp", async () => {
     const result = await revokeAuthorizedOAuthAppForUser("user-a", "app-1")
 
     expect(result).toEqual({ revokedTokenCount: 2 })
-    expect(updateManyTokens).toHaveBeenCalledWith({
+    expect(transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function))
+    expect(tx.$executeRaw).toHaveBeenCalledExactlyOnceWith(expect.any(Array), "oauth-grant:user-a:app-1")
+    expect(tx.$executeRaw).toHaveBeenCalledBefore(tx.oAuthAccessToken.updateMany)
+    expect(tx.oAuthAccessToken.updateMany).toHaveBeenCalledBefore(tx.oAuthAuthorizationCode.deleteMany)
+    expect(tx.oAuthAccessToken.updateMany).toHaveBeenCalledWith({
       where: {
         userId: "user-a",
         appId: "app-1",
@@ -162,7 +170,7 @@ describe("revokeAuthorizedOAuthAppForUser", () => {
         rotatedAt: null,
       },
     })
-    expect(deleteManyCodes).toHaveBeenCalledWith({
+    expect(tx.oAuthAuthorizationCode.deleteMany).toHaveBeenCalledWith({
       where: {
         userId: "user-a",
         appId: "app-1",
@@ -178,12 +186,12 @@ describe("revokeAuthorizedOAuthAppForUser", () => {
   })
 
   it("cannot affect another user's tokens (where always includes userId)", async () => {
-    updateManyTokens.mockResolvedValue({ count: 0 })
-    deleteManyCodes.mockResolvedValue({ count: 0 })
+    tx.oAuthAccessToken.updateMany.mockResolvedValue({ count: 0 })
+    tx.oAuthAuthorizationCode.deleteMany.mockResolvedValue({ count: 0 })
 
     const result = await revokeAuthorizedOAuthAppForUser("attacker", "app-owned-by-victim")
     expect(result.revokedTokenCount).toBe(0)
-    expect(updateManyTokens.mock.calls[0][0].where.userId).toBe("attacker")
+    expect(tx.oAuthAccessToken.updateMany.mock.calls[0][0].where.userId).toBe("attacker")
   })
 })
 

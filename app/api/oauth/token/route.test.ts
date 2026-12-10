@@ -51,11 +51,22 @@ type Code = {
   resource: null
 }
 
-type Where<T> = Partial<T> & { OR?: Partial<T>[] }
+type Where<T> = {
+  [K in keyof T]?: T[K] | { gt: Date } | { gte: Date }
+} & { OR?: Where<T>[] }
 
 function matches<T extends object>(row: T, { OR, ...fields }: Where<T>): boolean {
   return (
-    Object.entries(fields).every(([key, value]) => row[key as keyof T] === value) &&
+    Object.entries(fields).every(([key, value]) => {
+      const actual = row[key as keyof T]
+      if (value && typeof value === "object" && "gt" in value) {
+        return actual instanceof Date && value.gt instanceof Date && actual > value.gt
+      }
+      if (value && typeof value === "object" && "gte" in value) {
+        return actual instanceof Date && value.gte instanceof Date && actual >= value.gte
+      }
+      return actual === value
+    }) &&
     (!OR || OR.some((condition) => matches(row, condition)))
   )
 }
@@ -217,6 +228,20 @@ describe("POST /api/oauth/token", () => {
     await expectInvalidGrant(await refresh(), "expired")
   })
 
+  it("rejects a refresh token that matches the read but is expired when written", async () => {
+    const expiredToken = { ...tokens[0], refreshTokenExpiresAt: now }
+    prisma.oAuthAccessToken.updateMany.mockImplementationOnce(async ({ where, data }) => {
+      tokens[0] = expiredToken
+      return updateMany(tokens, where, data)
+    })
+
+    await expectInvalidGrant(await refresh(), "expired")
+    expect(prisma.oAuthAccessToken.findFirst).toHaveBeenCalledTimes(2)
+    expect(prisma.oAuthAccessToken.updateMany).toHaveBeenCalledTimes(1)
+    expect(tokens[0].refreshTokenHash).toBe(sha256(original))
+    expect(tokens[0].rotatedAt).toBeNull()
+  })
+
   it("logs client_mismatch for a token belonging to another app", async () => {
     tokens[0].appId = "other-app"
     await expectInvalidGrant(await refresh(), "client_mismatch")
@@ -233,9 +258,17 @@ describe("POST /api/oauth/token", () => {
   it("allows one grace retry and keeps the newest token usable", async () => {
     const first = await (await refresh()).json()
 
-    vi.setSystemTime(now.getTime() + 30_000)
+    const retryAt = new Date(now.getTime() + 60_000)
+    vi.setSystemTime(retryAt)
     const retry = await refresh()
     expect(retry.status).toBe(200)
+    expect(prisma.oAuthAccessToken.updateMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      where: expect.objectContaining({
+        previousRefreshTokenHash: sha256(original),
+        refreshTokenExpiresAt: { gt: retryAt },
+        rotatedAt: { gte: now },
+      }),
+    }))
     const newest = await retry.json()
     expect(newest.refresh_token).not.toBe(first.refresh_token)
     expect(tokens[0].previousRefreshTokenHash).toBe(sha256(first.refresh_token))
@@ -292,7 +325,7 @@ describe("POST /api/oauth/token", () => {
     expect(prisma.$executeRaw).toHaveBeenCalledExactlyOnceWith(expect.any(Array), `oauth-grant:${userId}:${appId}`)
     expect(prisma.$executeRaw).toHaveBeenCalledBefore(prisma.oAuthAuthorizationCode.updateMany)
     expect(prisma.oAuthAuthorizationCode.updateMany).toHaveBeenCalledExactlyOnceWith({
-      where: { id: codes[0].id, consumedAt: null },
+      where: { id: codes[0].id, consumedAt: null, expiresAt: { gt: now } },
       data: { consumedAt: now },
     })
     expect(prisma.oAuthAuthorizationCode.updateMany)
@@ -308,6 +341,19 @@ describe("POST /api/oauth/token", () => {
     expect(codes[0].consumedAt).toBeNull()
     expect(tokens[0].revokedAt).toBeNull()
     expect((await refresh()).status).toBe(200)
+  })
+
+  it("rejects a code that expires while waiting for the grant lock", async () => {
+    prisma.$executeRaw.mockImplementationOnce(async () => {
+      vi.setSystemTime(codes[0].expiresAt)
+      return 0
+    })
+
+    await expectInvalidGrant(await exchange(), "expired", "authorization code")
+    expect(prisma.oAuthAuthorizationCode.updateMany).toHaveBeenCalledTimes(1)
+    expect(codes[0].consumedAt).toBeNull()
+    expect(prisma.oAuthAccessToken.updateMany).not.toHaveBeenCalled()
+    expect(prisma.oAuthAccessToken.create).not.toHaveBeenCalled()
   })
 
   it("leaves existing grants alone when another exchange wins the code burn", async () => {

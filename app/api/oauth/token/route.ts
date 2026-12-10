@@ -33,9 +33,6 @@ import {
 // RFC 6749 §5.1: responses carrying tokens must not be cached.
 const NO_STORE = { "Cache-Control": "no-store", Pragma: "no-cache" }
 
-/** Thrown inside the token transaction when another exchange won the race. */
-class AuthorizationCodeAlreadyUsed extends Error {}
-
 function invalidGrant(reason: OAuthGrantFailureReason, description: string) {
   setPublicApiRequestLogContext({ errorReason: reason })
   return oauthError(400, "invalid_grant", description)
@@ -135,46 +132,43 @@ async function postHandler(request: NextRequest) {
       const scopes = pending.scopes
       const audience = pending.resource
 
-      // Burn the code and mint the tokens together. `updateMany` filtered on
-      // `consumedAt: null` makes the burn a single conditional write, so two
-      // concurrent exchanges of one code cannot both pass; the transaction then
-      // makes sure a code is never left consumed with no tokens issued.
-      try {
-        await prisma.$transaction(async (tx) => {
-          await lockOAuthUserAppGrant(tx, { userId: pending.userId, appId: app.id })
-          const consumed = await tx.oAuthAuthorizationCode.updateMany({
-            where: { id: pending.id, consumedAt: null },
-            data: { consumedAt: new Date() },
-          })
-
-          if (consumed.count === 0) {
-            throw new AuthorizationCodeAlreadyUsed()
-          }
-
-          await revokePriorOAuthTokensForUserApp(tx, {
-            userId: pending.userId,
-            appId: app.id,
-          })
-
-          await tx.oAuthAccessToken.create({
-            data: {
-              tokenHash: sha256(accessToken),
-              refreshTokenHash: sha256(refreshToken),
-              appId: app.id,
-              userId: pending.userId,
-              scopes,
-              expiresAt: accessTokenExpiresAt(),
-              refreshTokenExpiresAt: refreshTokenExpiresAt(),
-              resource: audience,
-            },
-          })
+      // Consume the code only while it is unused and unexpired. Keep that
+      // write in the same transaction as issuing the replacement tokens.
+      const failure = await prisma.$transaction(async (tx) => {
+        await lockOAuthUserAppGrant(tx, { userId: pending.userId, appId: app.id })
+        const now = new Date()
+        const consumed = await tx.oAuthAuthorizationCode.updateMany({
+          where: { id: pending.id, consumedAt: null, expiresAt: { gt: now } },
+          data: { consumedAt: now },
         })
-      } catch (error) {
-        if (error instanceof AuthorizationCodeAlreadyUsed) {
-          return invalidAuthorizationCode("consumed")
+
+        if (consumed.count === 0) {
+          const current = await tx.oAuthAuthorizationCode.findUnique({
+            where: { id: pending.id },
+            select: { expiresAt: true },
+          })
+          return current && current.expiresAt <= now ? "expired" : "consumed"
         }
-        throw error
-      }
+
+        await revokePriorOAuthTokensForUserApp(tx, {
+          userId: pending.userId,
+          appId: app.id,
+        })
+
+        await tx.oAuthAccessToken.create({
+          data: {
+            tokenHash: sha256(accessToken),
+            refreshTokenHash: sha256(refreshToken),
+            appId: app.id,
+            userId: pending.userId,
+            scopes,
+            expiresAt: accessTokenExpiresAt(),
+            refreshTokenExpiresAt: refreshTokenExpiresAt(),
+            resource: audience,
+          },
+        })
+      })
+      if (failure) return invalidAuthorizationCode(failure)
 
       return NextResponse.json({
         access_token: accessToken,
@@ -233,11 +227,10 @@ async function postHandler(request: NextRequest) {
         setPublicApiRequestLogContext({ userId: existing.userId })
 
         const usingPreviousToken = existing.refreshTokenHash !== hash
+        const graceCutoff = new Date(now.getTime() - REFRESH_TOKEN_ROTATION_GRACE_SECONDS * 1000)
         if (
           usingPreviousToken &&
-          (!existing.rotatedAt ||
-            now.getTime() - existing.rotatedAt.getTime() >
-              REFRESH_TOKEN_ROTATION_GRACE_SECONDS * 1000)
+          (!existing.rotatedAt || existing.rotatedAt < graceCutoff)
         ) {
           return invalidRefreshToken("reused")
         }
@@ -262,8 +255,12 @@ async function postHandler(request: NextRequest) {
           where: {
             id: existing.id,
             refreshTokenHash: existing.refreshTokenHash,
-            ...(usingPreviousToken ? { previousRefreshTokenHash: hash } : {}),
+            ...(usingPreviousToken ? {
+              previousRefreshTokenHash: hash,
+              rotatedAt: { gte: graceCutoff },
+            } : {}),
             revokedAt: null,
+            refreshTokenExpiresAt: { gt: now },
           },
           data: {
             tokenHash: sha256(accessToken),

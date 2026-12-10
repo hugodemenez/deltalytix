@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma"
 import type { Prisma } from "@/prisma/generated/prisma/client"
+import { lockOAuthUserAppGrant } from "@/lib/api/revoke-prior-oauth-grants"
 import {
   generateClientId,
   generateClientSecret,
@@ -128,35 +129,33 @@ export async function revokeAuthorizedOAuthAppForUser(
     return { revokedTokenCount: 0 }
   }
 
-  const revokedAt = new Date()
+  return prisma.$transaction(async (tx) => {
+    await lockOAuthUserAppGrant(tx, { userId, appId })
 
-  const [tokens, codes] = await prisma.$transaction([
-    prisma.oAuthAccessToken.updateMany({
+    const tokens = await tx.oAuthAccessToken.updateMany({
       where: {
         userId,
         appId,
         revokedAt: null,
       },
       data: {
-        revokedAt,
+        revokedAt: new Date(),
         // Clear both refresh hashes and the associated rotation timestamp.
         refreshTokenHash: null,
         previousRefreshTokenHash: null,
         rotatedAt: null,
       },
-    }),
-    prisma.oAuthAuthorizationCode.deleteMany({
+    })
+    await tx.oAuthAuthorizationCode.deleteMany({
       where: {
         userId,
         appId,
         consumedAt: null,
       },
-    }),
-  ])
+    })
 
-  void codes
-
-  return { revokedTokenCount: tokens.count }
+    return { revokedTokenCount: tokens.count }
+  })
 }
 
 export async function listPersonalAccessTokensForUser(
