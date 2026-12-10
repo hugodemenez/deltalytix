@@ -19,7 +19,15 @@ vi.mock("@/lib/api/db-user", () => ({ resolveDbUserId: async () => "user" }))
 
 import { approveAuthorizationAction } from "./actions"
 
-it("creates a code at re-consent without revoking existing tokens or codes", async () => {
+it("supersedes unused codes in one transaction and preserves existing tokens at re-consent", async () => {
+  const tx = {
+    oAuthAuthorizationCode: {
+      create: vi.fn(),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+    },
+    oAuthAccessToken: prisma.oAuthAccessToken,
+  }
+  prisma.$transaction.mockImplementation(async (run) => run(tx))
   const redirectUri = "https://client.test/callback"
   const challenge = pkceS256Challenge("verifier")
   prisma.oAuthApp.findUnique.mockResolvedValue({
@@ -41,7 +49,7 @@ it("creates a code at re-consent without revoking existing tokens or codes", asy
   const destination = new URL(redirect.mock.calls[0][0])
   const code = destination.searchParams.get("code")
   expect(code).toMatch(/^dltx_ac_/)
-  expect(prisma.oAuthAuthorizationCode.create).toHaveBeenCalledExactlyOnceWith({
+  expect(tx.oAuthAuthorizationCode.create).toHaveBeenCalledExactlyOnceWith({
     data: {
       codeHash: sha256(code!),
       appId: "app",
@@ -54,7 +62,13 @@ it("creates a code at re-consent without revoking existing tokens or codes", asy
       expiresAt: expect.any(Date),
     },
   })
+  expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+  expect(tx.oAuthAuthorizationCode.updateMany).toHaveBeenCalledExactlyOnceWith({
+    where: { userId: "user", appId: "app", consumedAt: null },
+    data: { consumedAt: expect.any(Date) },
+  })
+  expect(tx.oAuthAuthorizationCode.updateMany).toHaveBeenCalledBefore(tx.oAuthAuthorizationCode.create)
   expect(prisma.oAuthAccessToken.updateMany).not.toHaveBeenCalled()
+  expect(prisma.oAuthAuthorizationCode.create).not.toHaveBeenCalled()
   expect(prisma.oAuthAuthorizationCode.updateMany).not.toHaveBeenCalled()
-  expect(prisma.$transaction).not.toHaveBeenCalled()
 })

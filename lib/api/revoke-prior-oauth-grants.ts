@@ -1,13 +1,4 @@
-/**
- * Called inside the OAuth authorization-code exchange transaction so prior
- * grants for the user and app are revoked when new tokens are issued.
- *
- * Access and refresh tokens share one `OAuthAccessToken` row, so setting
- * `revokedAt` invalidates both. Unused authorization codes are marked
- * consumed so they cannot be exchanged after the exchange.
- */
-
-export type RevokePriorOAuthGrantsDb = {
+type RevokePriorOAuthTokensDb = {
   oAuthAccessToken: {
     updateMany: (args: {
       where: {
@@ -18,6 +9,9 @@ export type RevokePriorOAuthGrantsDb = {
       data: { revokedAt: Date }
     }) => Promise<{ count: number }>
   }
+}
+
+type ConsumeUnusedOAuthCodesDb = {
   oAuthAuthorizationCode: {
     updateMany: (args: {
       where: {
@@ -30,31 +24,36 @@ export type RevokePriorOAuthGrantsDb = {
   }
 }
 
-export type RevokePriorOAuthGrantsResult = {
-  revokedTokens: number
-  consumedCodes: number
+type UserAppGrantParams = { userId: string; appId: string; now?: Date }
+
+/**
+ * Revoke prior access and refresh tokens, which share one token row.
+ * Call during code exchange so revocation and replacement are atomic.
+ */
+export async function revokePriorOAuthTokensForUserApp(
+  db: RevokePriorOAuthTokensDb,
+  { userId, appId, now = new Date() }: UserAppGrantParams,
+): Promise<{ revokedTokens: number }> {
+  const tokens = await db.oAuthAccessToken.updateMany({
+    where: { userId, appId, revokedAt: null },
+    data: { revokedAt: now },
+  })
+
+  return { revokedTokens: tokens.count }
 }
 
-export async function revokePriorOAuthGrantsForUserApp(
-  db: RevokePriorOAuthGrantsDb,
-  params: { userId: string; appId: string; now?: Date },
-): Promise<RevokePriorOAuthGrantsResult> {
-  const now = params.now ?? new Date()
-  const { userId, appId } = params
+/**
+ * Consume unused codes superseded by a new approval.
+ * Call in the same transaction that creates the new code.
+ */
+export async function consumeUnusedOAuthCodesForUserApp(
+  db: ConsumeUnusedOAuthCodesDb,
+  { userId, appId, now = new Date() }: UserAppGrantParams,
+): Promise<{ consumedCodes: number }> {
+  const codes = await db.oAuthAuthorizationCode.updateMany({
+    where: { userId, appId, consumedAt: null },
+    data: { consumedAt: now },
+  })
 
-  const [tokens, codes] = await Promise.all([
-    db.oAuthAccessToken.updateMany({
-      where: { userId, appId, revokedAt: null },
-      data: { revokedAt: now },
-    }),
-    db.oAuthAuthorizationCode.updateMany({
-      where: { userId, appId, consumedAt: null },
-      data: { consumedAt: now },
-    }),
-  ])
-
-  return {
-    revokedTokens: tokens.count,
-    consumedCodes: codes.count,
-  }
+  return { consumedCodes: codes.count }
 }

@@ -16,6 +16,7 @@ import {
   canonicalMcpResource,
   resourceIndicatorProblem,
 } from "@/lib/api/oauth-resource"
+import { consumeUnusedOAuthCodesForUserApp } from "@/lib/api/revoke-prior-oauth-grants"
 import { isValidScope, parseScopes } from "@/lib/api/scopes"
 
 export type AuthorizeParams = {
@@ -200,18 +201,21 @@ export async function approveAuthorizationAction(formData: FormData) {
   const code = generateAuthorizationCode()
 
   // Keep the existing grant active until this code is exchanged for new tokens.
-  await prisma.oAuthAuthorizationCode.create({
-    data: {
-      codeHash: sha256(code),
-      appId: app.id,
-      userId,
-      scopes,
-      redirectUri,
-      codeChallenge: codeChallenge ?? null,
-      codeChallengeMethod: codeChallengeMethod ?? null,
-      resource,
-      expiresAt: authorizationCodeExpiresAt(),
-    },
+  await prisma.$transaction(async (tx) => {
+    await consumeUnusedOAuthCodesForUserApp(tx, { userId, appId: app.id })
+    await tx.oAuthAuthorizationCode.create({
+      data: {
+        codeHash: sha256(code),
+        appId: app.id,
+        userId,
+        scopes,
+        redirectUri,
+        codeChallenge: codeChallenge ?? null,
+        codeChallengeMethod: codeChallengeMethod ?? null,
+        resource,
+        expiresAt: authorizationCodeExpiresAt(),
+      },
+    })
   })
 
   redirect(

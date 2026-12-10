@@ -271,7 +271,7 @@ describe("POST /api/oauth/token", () => {
     await expectInvalidGrant(await refresh(current.refresh_token), "revoked")
   })
 
-  it("consumes the code, revokes prior grants, and issues tokens in one transaction", async () => {
+  it("consumes only the exchanged code and replaces prior tokens in one transaction", async () => {
     codes.push({ ...codes[0], id: "other-code", codeHash: sha256("other-code") })
     tokens.push({ ...tokens[0], id: "other-token", userId: "other-user" })
 
@@ -280,12 +280,16 @@ describe("POST /api/oauth/token", () => {
       expect(codes[0].consumedAt).toBeNull()
       await run(prisma)
       expect(tokens[0].revokedAt).toEqual(now)
-      expect(codes.map((pending) => pending.consumedAt)).toEqual([now, now])
+      expect(codes.map((pending) => pending.consumedAt)).toEqual([now, null])
       expect(tokens[2].revokedAt).toBeNull()
     })
 
     expect((await exchange()).status).toBe(200)
     expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+    expect(prisma.oAuthAuthorizationCode.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: codes[0].id, consumedAt: null },
+      data: { consumedAt: now },
+    })
     expect(prisma.oAuthAuthorizationCode.updateMany)
       .toHaveBeenCalledBefore(prisma.oAuthAccessToken.updateMany)
     expect(prisma.oAuthAccessToken.updateMany)
@@ -306,5 +310,7 @@ describe("POST /api/oauth/token", () => {
     await expectInvalidGrant(await exchange(), "consumed", "authorization code")
     expect(prisma.oAuthAccessToken.updateMany).not.toHaveBeenCalled()
     expect(prisma.oAuthAccessToken.create).not.toHaveBeenCalled()
+    expect(tokens[0].revokedAt).toBeNull()
+    expect((await refresh()).status).toBe(200)
   })
 })

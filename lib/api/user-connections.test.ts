@@ -145,7 +145,7 @@ describe("revokeAuthorizedOAuthAppForUser", () => {
     deleteManyCodes.mockResolvedValue({ count: 1 })
   })
 
-  it("revokes only the caller's grants for the app and clears refresh hashes", async () => {
+  it("revokes only the caller's grants for the app and clears both refresh hashes and the rotation timestamp", async () => {
     const result = await revokeAuthorizedOAuthAppForUser("user-a", "app-1")
 
     expect(result).toEqual({ revokedTokenCount: 2 })
@@ -158,6 +158,8 @@ describe("revokeAuthorizedOAuthAppForUser", () => {
       data: {
         revokedAt: expect.any(Date),
         refreshTokenHash: null,
+        previousRefreshTokenHash: null,
+        rotatedAt: null,
       },
     })
     expect(deleteManyCodes).toHaveBeenCalledWith({

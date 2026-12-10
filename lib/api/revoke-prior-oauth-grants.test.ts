@@ -1,86 +1,39 @@
 import { describe, expect, it, vi } from "vitest"
 import {
-  revokePriorOAuthGrantsForUserApp,
-  type RevokePriorOAuthGrantsDb,
+  consumeUnusedOAuthCodesForUserApp,
+  revokePriorOAuthTokensForUserApp,
 } from "./revoke-prior-oauth-grants"
 
-function mockDb(tokenCount = 0, codeCount = 0): {
-  db: RevokePriorOAuthGrantsDb
-  tokenUpdate: ReturnType<typeof vi.fn>
-  codeUpdate: ReturnType<typeof vi.fn>
-} {
-  const tokenUpdate = vi.fn().mockResolvedValue({ count: tokenCount })
-  const codeUpdate = vi.fn().mockResolvedValue({ count: codeCount })
-  return {
-    db: {
-      oAuthAccessToken: { updateMany: tokenUpdate },
-      oAuthAuthorizationCode: { updateMany: codeUpdate },
-    },
-    tokenUpdate,
-    codeUpdate,
-  }
-}
+const userId = "user_1"
+const appId = "app_only"
+const now = new Date("2026-10-17T12:00:00.000Z")
 
-describe("revokePriorOAuthGrantsForUserApp", () => {
-  it("revokes active tokens and consumes unused codes for the user+app pair", async () => {
-    const { db, tokenUpdate, codeUpdate } = mockDb(2, 1)
-    const now = new Date("2026-10-17T12:00:00.000Z")
+describe("revokePriorOAuthTokensForUserApp", () => {
+  it.each([2, 0])("revokes %i active token rows scoped to the given user and app", async (count) => {
+    const updateMany = vi.fn().mockResolvedValue({ count })
 
     await expect(
-      revokePriorOAuthGrantsForUserApp(db, {
-        userId: "user_1",
-        appId: "app_1",
-        now,
-      }),
-    ).resolves.toEqual({ revokedTokens: 2, consumedCodes: 1 })
+      revokePriorOAuthTokensForUserApp({ oAuthAccessToken: { updateMany } }, { userId, appId, now }),
+    ).resolves.toEqual({ revokedTokens: count })
 
-    expect(tokenUpdate).toHaveBeenCalledWith({
-      where: { userId: "user_1", appId: "app_1", revokedAt: null },
+    expect(updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { userId, appId, revokedAt: null },
       data: { revokedAt: now },
     })
-    expect(codeUpdate).toHaveBeenCalledWith({
-      where: { userId: "user_1", appId: "app_1", consumedAt: null },
-      data: { consumedAt: now },
-    })
   })
+})
 
-  it("scopes updates to the given app so other apps are untouched", async () => {
-    const { db, tokenUpdate, codeUpdate } = mockDb()
-
-    await revokePriorOAuthGrantsForUserApp(db, {
-      userId: "user_1",
-      appId: "app_only",
-      now: new Date("2026-10-17T12:00:00.000Z"),
-    })
-
-    expect(tokenUpdate.mock.calls[0][0].where.appId).toBe("app_only")
-    expect(codeUpdate.mock.calls[0][0].where.appId).toBe("app_only")
-    expect(tokenUpdate.mock.calls[0][0].where.userId).toBe("user_1")
-    expect(codeUpdate.mock.calls[0][0].where.userId).toBe("user_1")
-  })
-
-  it("only targets non-revoked tokens and unconsumed codes", async () => {
-    const { db, tokenUpdate, codeUpdate } = mockDb()
-
-    await revokePriorOAuthGrantsForUserApp(db, {
-      userId: "user_1",
-      appId: "app_1",
-      now: new Date("2026-10-17T12:00:00.000Z"),
-    })
-
-    expect(tokenUpdate.mock.calls[0][0].where.revokedAt).toBeNull()
-    expect(codeUpdate.mock.calls[0][0].where.consumedAt).toBeNull()
-  })
-
-  it("returns zero counts when nothing was active", async () => {
-    const { db } = mockDb(0, 0)
+describe("consumeUnusedOAuthCodesForUserApp", () => {
+  it.each([1, 0])("consumes %i unused codes scoped to the given user and app", async (count) => {
+    const updateMany = vi.fn().mockResolvedValue({ count })
 
     await expect(
-      revokePriorOAuthGrantsForUserApp(db, {
-        userId: "user_1",
-        appId: "app_1",
-        now: new Date("2026-10-17T12:00:00.000Z"),
-      }),
-    ).resolves.toEqual({ revokedTokens: 0, consumedCodes: 0 })
+      consumeUnusedOAuthCodesForUserApp({ oAuthAuthorizationCode: { updateMany } }, { userId, appId, now }),
+    ).resolves.toEqual({ consumedCodes: count })
+
+    expect(updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { userId, appId, consumedAt: null },
+      data: { consumedAt: now },
+    })
   })
 })

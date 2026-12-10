@@ -139,9 +139,10 @@ export async function revokeAuthorizedOAuthAppForUser(
       },
       data: {
         revokedAt,
-        // Clear refresh hash so a compromised refresh token cannot be reused
-        // even if a future code path forgets the revokedAt check.
+        // Clear both refresh hashes and the associated rotation timestamp.
         refreshTokenHash: null,
+        previousRefreshTokenHash: null,
+        rotatedAt: null,
       },
     }),
     prisma.oAuthAuthorizationCode.deleteMany({

@@ -11,7 +11,7 @@ import {
   setPublicApiRequestLogContext,
   type OAuthGrantFailureReason,
 } from "@/lib/api/request-log"
-import { revokePriorOAuthGrantsForUserApp } from "@/lib/api/revoke-prior-oauth-grants"
+import { revokePriorOAuthTokensForUserApp } from "@/lib/api/revoke-prior-oauth-grants"
 import { withPublicApiRequestLog } from "@/lib/api/with-request-log"
 import { getOAuthIssuer } from "@/lib/agent-discovery/metadata"
 import { isPublicOAuthClient } from "@/lib/api/oauth-pkce"
@@ -150,7 +150,7 @@ async function postHandler(request: NextRequest) {
             throw new AuthorizationCodeAlreadyUsed()
           }
 
-          await revokePriorOAuthGrantsForUserApp(tx, {
+          await revokePriorOAuthTokensForUserApp(tx, {
             userId: pending.userId,
             appId: app.id,
           })
