@@ -1,3 +1,4 @@
+import type { FileImportPlatform } from "@/lib/import/file-import-events"
 import type { Trade } from "@/prisma/generated/prisma/client"
 import { prisma } from "@/lib/prisma"
 import { formatTimestamp } from "@/lib/date-utils"
@@ -322,6 +323,7 @@ export async function saveTradesCore(
   options: {
     userId: string
     connectionId?: string | null
+    fileImportPlatform?: FileImportPlatform
     /**
      * When true, update commission on existing Tradovate fill-pair rows
      * that this save already resolved (sync / fee-settings resync). Off
@@ -478,9 +480,10 @@ export async function saveTradesCore(
     await invalidateTradeCaches(userId)
 
     if (result.count > 0) {
-      const sources = Array.from(
-        new Set(userAssignedTrades.flatMap((trade) => trade.tags ?? [])),
-      )
+      const platform = options.fileImportPlatform
+      const sources = platform
+        ? [platform]
+        : Array.from(new Set(userAssignedTrades.flatMap((trade) => trade.tags ?? [])))
 
       await capturePostHogEvent({
         distinctId: userId,
@@ -489,6 +492,7 @@ export async function saveTradesCore(
           imported_trade_count: result.count,
           attempted_trade_count: data.length,
           import_sources: sources.join(","),
+          ...(platform ? { platform } : {}),
           is_first_import: !hadExistingTrades,
         },
       })
@@ -500,6 +504,7 @@ export async function saveTradesCore(
           properties: {
             imported_trade_count: result.count,
             import_sources: sources.join(","),
+            ...(platform ? { platform } : {}),
           },
         })
       }

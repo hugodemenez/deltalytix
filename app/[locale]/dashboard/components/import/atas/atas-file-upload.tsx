@@ -15,6 +15,7 @@ import { formatAtasExcelDateCell } from "@/lib/atas-date";
 import { Step } from "../import-button";
 
 interface AtasFileUploadProps {
+  onStart: () => void
   importType: ImportType;
   setRawCsvData: React.Dispatch<React.SetStateAction<string[][]>>;
   setCsvData: React.Dispatch<React.SetStateAction<string[][]>>;
@@ -129,6 +130,7 @@ const parseAtasWorkbook = async (data: ArrayBuffer): Promise<string[][]> => {
 };
 
 export default function AtasFileUpload({
+  onStart,
   setRawCsvData,
   setCsvData,
   setHeaders,
@@ -190,6 +192,7 @@ export default function AtasFileUpload({
 
   const onDrop = useCallback(
     (acceptedFiles: File[]) => {
+      if (acceptedFiles.length > 0) onStart()
       setUploadedFiles((prevFiles) => [...prevFiles, ...acceptedFiles]);
       acceptedFiles.forEach((file, index) => {
         const totalIndex = uploadedFiles.length + index;
@@ -204,7 +207,7 @@ export default function AtasFileUpload({
           });
       });
     },
-    [processExcelFile, setError, uploadedFiles.length],
+    [onStart, processExcelFile, setError, uploadedFiles.length],
   );
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({

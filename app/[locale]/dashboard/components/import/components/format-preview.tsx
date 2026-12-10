@@ -1,5 +1,6 @@
 "use client";
 
+import type { FileImportError, FileImportStep } from "@/lib/import/file-import-events";
 import { Trade } from "@/prisma/generated/prisma/browser";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -48,22 +49,24 @@ function yieldToMain(): Promise<void> {
 
 interface FormatPreviewProps {
   trades: string[][];
-  processedTrades: Partial<Trade>[];
   setProcessedTrades: (trades: Partial<Trade>[]) => void;
   setIsLoading: (isLoading: boolean) => void;
   isLoading: boolean;
+  onFailure?: (step: FileImportStep, code: FileImportError) => void;
   headers: string[];
   mappings: { [key: string]: string };
 }
 
 export function FormatPreview({
   trades: initialTrades,
-  processedTrades: _processedTrades,
   setProcessedTrades,
   setIsLoading,
   headers,
   mappings,
+  onFailure,
 }: FormatPreviewProps) {
+  "use no memo"; // TanStack Table provides mutable table state.
+
   const t = useI18n();
   const tableContainerRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +134,7 @@ export function FormatPreview({
       setIsParsing(false);
       setIsLoading(false);
       if (all.length === 0) {
+        onFailure?.("mapping", "NO_TRADES");
         setError(t("import.processing.noTradesFormatted"));
       }
     };
@@ -161,6 +165,7 @@ export function FormatPreview({
         if (cancelled) return;
         if (!response.ok) {
           const code = parseFormatTradesApiError(raw).code;
+          onFailure?.("mapping", "MAPPING_FAILED");
           setError(
             code === AI_UNAVAILABLE_ERROR
               ? t("import.processing.aiUnavailable")
@@ -172,6 +177,7 @@ export function FormatPreview({
         }
         const aiPlan = planFromAiResponse(headers, JSON.parse(raw));
         if (!isParsePlanComplete(aiPlan)) {
+          onFailure?.("mapping", "MAPPING_FAILED");
           setError(
             t("import.parse.missingColumns", {
               columns: missing.join(", "),
@@ -184,17 +190,24 @@ export function FormatPreview({
         await runChunks(aiPlan);
       } catch {
         if (cancelled) return;
+        onFailure?.("mapping", "MAPPING_FAILED");
         setError(t("import.processing.noTradesFormatted"));
         setProcessedTrades([]);
         setIsLoading(false);
       }
     };
 
-    void start();
+    void start().catch(() => {
+      if (cancelled) return;
+      onFailure?.("mapping", "MAPPING_FAILED");
+      setError(t("import.processing.noTradesFormatted"));
+      setIsParsing(false);
+      setIsLoading(false);
+    });
     return () => {
       cancelled = true;
     };
-  }, [headers, mappings, initialTrades, setProcessedTrades, setIsLoading, t]);
+  }, [headers, mappings, initialTrades, setProcessedTrades, setIsLoading, onFailure, t]);
 
   const columns = useMemo<ColumnDef<Partial<Trade>>[]>(
     () => [
@@ -292,6 +305,8 @@ export function FormatPreview({
     [t],
   );
 
+  // The table is used directly in this component, with React Compiler disabled above.
+  // eslint-disable-next-line react-hooks/incompatible-library
   const table = useReactTable({
     data: previewTrades,
     columns,

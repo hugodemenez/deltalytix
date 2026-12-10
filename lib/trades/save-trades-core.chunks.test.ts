@@ -23,6 +23,7 @@ vi.mock("@/server/connections", () => ({
   upsertAccountsForNumbers: vi.fn(async () => new Map()),
 }))
 
+import { capturePostHogEvent } from "@/lib/posthog-server"
 import type { Trade } from "@/prisma/generated/prisma/client"
 import { TRADE_CREATE_MANY_CHUNK_SIZE } from "./create-many-trades"
 import { saveTradesCore } from "./save-trades-core"
@@ -62,6 +63,31 @@ describe("saveTradesCore chunk commits", () => {
     findFirst.mockReset().mockResolvedValue(null)
     findMany.mockReset().mockResolvedValue([])
     updateTag.mockReset()
+  })
+
+  it("attributes a file import and its first trade without copying arbitrary trade tags", async () => {
+    vi.mocked(capturePostHogEvent).mockClear()
+    createMany.mockResolvedValue({ count: 1 })
+    await saveTradesCore([{ ...trade(0), tags: ["sensitive freeform tag"] }], {
+      userId: "u1",
+      fileImportPlatform: "rithmic-orders",
+    })
+
+    expect(vi.mocked(capturePostHogEvent).mock.calls.map(([event]) => [event.event, event.properties]))
+      .toEqual([
+        ["trades_imported", {
+          platform: "rithmic-orders",
+          import_sources: "rithmic-orders",
+          imported_trade_count: 1,
+          attempted_trade_count: 1,
+          is_first_import: true,
+        }],
+        ["first_trade_imported", {
+          platform: "rithmic-orders",
+          import_sources: "rithmic-orders",
+          imported_trade_count: 1,
+        }],
+      ])
   })
 
   it("uses one createMany and no interactive transaction at the chunk size", async () => {

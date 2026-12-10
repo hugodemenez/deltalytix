@@ -3,10 +3,10 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { ChevronDown, Loader2, Settings, Trash2 } from 'lucide-react'
@@ -26,7 +26,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { captureConnectionCreated } from '@/lib/connection-analytics'
+import { captureConnectionCreated, captureConnectionFailed } from '@/lib/connection-analytics'
+import { asConnectionErrorCode, classifyConnectionError, type ConnectionErrorCode } from '@/lib/connection-errors'
+import { ConnectionCsvFallback } from '@/app/[locale]/dashboard/components/import/components/connection-csv-fallback'
 import {
   deleteConnectionAction,
   type ConnectionStatus,
@@ -467,9 +469,13 @@ function ConnectionRow({
 
   useEffect(() => {
     if (!canSchedule || scheduleMode === 'off') return
-    setNowMs(Date.now())
-    const id = window.setInterval(() => setNowMs(Date.now()), 60_000)
-    return () => window.clearInterval(id)
+    const updateTime = () => setNowMs(Date.now())
+    const frame = requestAnimationFrame(updateTime)
+    const interval = window.setInterval(updateTime, 60_000)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.clearInterval(interval)
+    }
   }, [canSchedule, scheduleMode])
 
   const persistTradovateFees = useCallback(
@@ -614,20 +620,22 @@ function ConnectionRow({
     [handleSync, persistTradovateFees, t]
   )
 
+  const [reconnectFailure, setReconnectFailure] = useState<ConnectionErrorCode | null>(null)
+
   const handleReconnect = useCallback(async () => {
     // Tradovate can re-auth in place via OAuth without opening the add sheet.
     if (connection.service === 'tradovate') {
       setReconnecting(true)
+      setReconnectFailure(null)
+      const environment: TradovateEnvironment =
+        connection.environment === 'live' ? 'live' : 'demo'
       try {
-        const environment: TradovateEnvironment =
-          connection.environment === 'live' ? 'live' : 'demo'
         tradovateStore.setEnvironment(environment)
-        const result = await initiateTradovateOAuth(
-          connection.accountId,
-          environment
-        )
+        const result = await initiateTradovateOAuth(environment)
         if (result.error || !result.authUrl || !result.state) {
-          toast.error(t('connections.reconnectFailed'))
+          const { code } = classifyConnectionError(result.error)
+          captureConnectionFailed('tradovate', 'oauth_start', code, { environment })
+          setReconnectFailure(code)
           return
         }
         tradovateStore.setOAuthState(result.state)
@@ -641,8 +649,9 @@ function ConnectionRow({
         )
         window.location.href = result.authUrl
       } catch (error) {
-        console.error(error)
-        toast.error(t('connections.reconnectFailed'))
+        const { code } = classifyConnectionError(error)
+        captureConnectionFailed('tradovate', 'oauth_start', code, { environment })
+        setReconnectFailure(code)
       } finally {
         setReconnecting(false)
       }
@@ -655,7 +664,7 @@ function ConnectionRow({
       displayName: connection.displayName,
       environment: connection.environment,
     })
-  }, [connection, openConnect, t, tradovateStore])
+  }, [connection, openConnect, tradovateStore])
 
   const handleDelete = useCallback(async () => {
     setDeleting(true)
@@ -845,6 +854,12 @@ function ConnectionRow({
         </div>
       )}
 
+      {reconnectFailure && (
+        <div className="mt-3">
+          <ConnectionCsvFallback platform="tradovate" code={reconnectFailure} />
+        </div>
+      )}
+
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent className="rounded-sm border-black/10 dark:border-white/10">
           <AlertDialogHeader>
@@ -961,18 +976,6 @@ async function fetchConnectionsPageData(): Promise<ConnectionsPageData> {
     throw new Error('CONNECTIONS_LOAD_FAILED:invalid_payload')
   }
   return reviveConnectionsPageData(json)
-}
-
-function readConnectionsPageCache(): ConnectionsPageData | null {
-  if (typeof window === 'undefined') return null
-  try {
-    const raw = sessionStorage.getItem(CONNECTIONS_PAGE_CACHE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as ConnectionsPageData
-    return reviveConnectionsPageData(parsed)
-  } catch {
-    return null
-  }
 }
 
 function writeConnectionsPageCache(data: ConnectionsPageData) {
@@ -1111,6 +1114,14 @@ function TypeSection({
   )
 }
 
+function subscribeToTradovateHydration(listener: () => void) {
+  return useTradovateSyncStore.persist?.onFinishHydration(listener) ?? (() => {})
+}
+
+function isTradovateStoreHydrated() {
+  return useTradovateSyncStore.persist?.hasHydrated() ?? true
+}
+
 /**
  * Connections list body — streamed/cached behind Suspense.
  * Page chrome (title, actions) lives in `ConnectionsPageChrome` outside that boundary.
@@ -1128,14 +1139,12 @@ export function ConnectionsPageClient({
   // Seeded from cached RSC (`CachedConnectionsPage`) — warm cache skips the
   // list Suspense skeleton; this client state is already hydrated on first paint.
   const [data, setData] = useState<ConnectionsPageData | null>(initialData)
-  const [loading, setLoading] = useState(false)
   const [oauthPending, setOauthPending] = useState<TradovateOAuthPending | null>(
     null
   )
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [oauthFailure, setOAuthFailure] = useState<ConnectionErrorCode | null>(null)
   const oauthCallbackHandled = useRef(false)
   const oauthResultHandled = useRef(false)
-  const cacheRestored = useRef(false)
   const [syncingAll, setSyncingAll] = useState(false)
   const {
     loadAccounts: loadTradovate,
@@ -1153,11 +1162,16 @@ export function ConnectionsPageClient({
   const { performSyncForAccount: syncRithmicProtocol } =
     useRithmicProtocolSyncContext()
   const { performSyncForAccount: syncIg } = useIgSyncContext()
-  const storeHydrated = useTradovateSyncStore.persist?.hasHydrated?.() ?? true
-  const [tradovateStoreReady, setTradovateStoreReady] = useState(storeHydrated)
+  const tradovateStoreReady = useSyncExternalStore(
+    subscribeToTradovateHydration,
+    isTradovateStoreHydrated,
+    () => false,
+  )
 
   const dataRef = useRef(data)
-  dataRef.current = data
+  useEffect(() => {
+    dataRef.current = data
+  }, [data])
 
   const load = useCallback(async (opts?: { quiet?: boolean }) => {
     try {
@@ -1178,42 +1192,12 @@ export function ConnectionsPageClient({
           toast.error(t('connections.loadFailed'))
         }
       }
-    } finally {
-      setLoading(false)
     }
   }, [loadDxFeed, loadTradovate, t])
 
-  // OAuth pending only (sessionStorage) — list data already came from the server.
-  useLayoutEffect(() => {
-    if (cacheRestored.current) return
-    cacheRestored.current = true
-    writeConnectionsPageCache(initialData)
-    const pending = readOAuthPendingFromSession(
-      new URLSearchParams(window.location.search)
-    )
-    if (pending) {
-      setOauthPending(pending)
-    }
-  }, [initialData])
-
   useEffect(() => {
-    const unsubscribe = useTradovateSyncStore.persist?.onFinishHydration?.(() => {
-      setTradovateStoreReady(true)
-    })
-    if (useTradovateSyncStore.persist?.hasHydrated?.()) {
-      setTradovateStoreReady(true)
-    }
-    return () => {
-      unsubscribe?.()
-    }
-  }, [])
-
-  useEffect(() => {
-    // Soft refresh in background; UI already has RSC/cached data.
-    void load({ quiet: true })
-    return () => {
-      if (closeTimer.current) clearTimeout(closeTimer.current)
-    }
+    const timer = window.setTimeout(() => void load({ quiet: true }), 0)
+    return () => window.clearTimeout(timer)
   }, [load])
 
   useEffect(() => {
@@ -1222,146 +1206,96 @@ export function ConnectionsPageClient({
     })
   }, [load, register])
 
-  // Process Tradovate OAuth callback in-place (no /import bounce).
+  // The server checks the state against the authenticated session cookie.
+  // Browser storage only reserves the correct row during the redirect.
   useEffect(() => {
     const code = searchParams.get('code')
     const state = searchParams.get('state')
-    if (!code || !state) return
-    if (!tradovateStoreReady) return
-    if (oauthCallbackHandled.current) return
+    const providerError = searchParams.get('error')
+    if (!code && !providerError) return
+    if (!tradovateStoreReady || oauthCallbackHandled.current) return
     oauthCallbackHandled.current = true
 
-    let pendingMeta: TradovateOAuthPending = {
-      environment: state.split('.')[0] === 'live' ? 'live' : 'demo',
-    }
-    try {
-      const raw =
-        typeof sessionStorage !== 'undefined'
-          ? sessionStorage.getItem('tradovate_oauth_pending')
-          : null
-      if (raw) {
-        if (raw === 'demo' || raw === 'live') {
-          pendingMeta = { environment: raw }
-        } else {
-          const parsed = JSON.parse(raw) as {
-            environment?: string
-            externalId?: string
-          }
-          pendingMeta = {
-            environment: parsed.environment === 'live' ? 'live' : 'demo',
-            externalId: parsed.externalId || undefined,
-          }
-        }
-      }
-    } catch {
-      // ignore malformed pending payload
-    }
-
-    // May already be set from first paint; keep / refresh meta.
+    const pendingMeta = readOAuthPendingFromSession(searchParams) ?? {
+      environment: state?.split('.')[0] === 'live' ? 'live' : 'demo',
+    } satisfies TradovateOAuthPending
+    const { environment } = pendingMeta
+    setOAuthFailure(null)
     setOauthPending(pendingMeta)
-    setLoading(false)
 
-    const finishUrlCleanup = () => {
-      // Prefer history API so we do not abort in-flight server actions.
-      // Keep locale prefix (/en/... or /fr/...).
+    const finish = () => {
+      tradovateStore.clearOAuthState()
+      try {
+        sessionStorage.removeItem('tradovate_oauth_state')
+        sessionStorage.removeItem('tradovate_oauth_pending')
+      } catch {
+        // Storage can be disabled. The server verifies the cookie.
+      }
       window.history.replaceState(null, '', window.location.pathname)
+      setOauthPending(null)
     }
 
     const run = async () => {
       try {
-        const storedOAuthState =
-          tradovateStore.oauthState ??
-          (typeof sessionStorage !== 'undefined'
-            ? sessionStorage.getItem('tradovate_oauth_state')
-            : null)
-
-        if (!storedOAuthState) {
-          toast.error('OAuth state not found - please try again')
-          return
-        }
-        if (state !== storedOAuthState) {
-          toast.error('Invalid state parameter - possible security issue')
+        if (providerError || !code || !state) {
+          const failure = providerError === 'access_denied' ? 'OAUTH_DENIED'
+            : providerError ? 'TOKEN_EXCHANGE_FAILED' : 'OAUTH_STATE_INVALID'
+          captureConnectionFailed('tradovate', 'oauth_callback', failure, { environment })
+          setOAuthFailure(failure)
           return
         }
 
         const result = await handleTradovateCallback(code, state)
-        tradovateStore.clearOAuthState()
-        if (typeof sessionStorage !== 'undefined') {
-          sessionStorage.removeItem('tradovate_oauth_state')
-          sessionStorage.removeItem('tradovate_oauth_pending')
-        }
-
         if (result.error) {
-          toast.error(result.error)
+          setOAuthFailure(asConnectionErrorCode(result.error) ?? 'UNKNOWN')
           return
         }
 
-        const resolvedExternalId = result.accountId || pendingMeta.externalId
-        // Keep the same slot reserved while we hydrate the list.
-        if (resolvedExternalId) {
-          setOauthPending({
-            ...pendingMeta,
-            externalId: pendingMeta.externalId,
-            resolvedExternalId,
-          })
+        if (result.accountId) {
+          setOauthPending({ ...pendingMeta, resolvedExternalId: result.accountId })
         }
-
         toast.success(t('connections.oauth.tradovate.success'))
-        captureConnectionCreated('tradovate')
-        const next = await fetchConnectionsPageData()
-        // Single paint: drop skeleton and show the real row in the same slot.
-        setData(next)
-        writeConnectionsPageCache(next)
-        setOauthPending(null)
-        await Promise.allSettled([loadTradovate(), loadDxFeed()])
+        const [refreshed] = await Promise.allSettled([
+          fetchConnectionsPageData(), loadTradovate(), loadDxFeed(),
+        ])
+        if (refreshed.status === 'fulfilled') {
+          setData(refreshed.value)
+          writeConnectionsPageCache(refreshed.value)
+        }
       } catch (error) {
-        console.error(error)
-        toast.error(
-          error instanceof Error
-            ? error.message
-            : t('connections.oauth.tradovate.unknownError')
-        )
+        const { code: failure } = classifyConnectionError(error)
+        captureConnectionFailed('tradovate', 'oauth_callback', failure, { environment })
+        setOAuthFailure(failure)
       } finally {
-        setOauthPending(null)
-        finishUrlCleanup()
+        finish()
       }
     }
 
     void run()
-  }, [
-    loadDxFeed,
-    loadTradovate,
-    searchParams,
-    t,
-    tradovateStore,
-    tradovateStoreReady,
-  ])
+  }, [loadDxFeed, loadTradovate, searchParams, t, tradovateStore, tradovateStoreReady])
 
-  // Legacy bridge: /import used to redirect with oauth=tradovate&result=...
   useEffect(() => {
-    if (oauthResultHandled.current) return
-    if (searchParams.get('oauth') !== 'tradovate') return
-    if (searchParams.get('code')) return
+    if (oauthResultHandled.current || searchParams.get('oauth') !== 'tradovate') return
+    if (searchParams.has('code') || searchParams.has('error')) return
     oauthResultHandled.current = true
 
-    const result = searchParams.get('result')
-    const reason = searchParams.get('reason')
-    const registered = searchParams.get('registered') === '1'
+    const timer = window.setTimeout(() => {
+      const result = searchParams.get('result')
+      if (result === 'success') {
+        toast.success(t('connections.oauth.tradovate.success'))
+        captureConnectionCreated('tradovate', 'storage', { legacy_oauth_bridge: true })
+      } else if (result === 'error') {
+        const failure = asConnectionErrorCode(searchParams.get('reason')) ?? 'UNKNOWN'
+        captureConnectionFailed('tradovate', 'oauth_callback', failure, { legacy_oauth_bridge: true })
+        setOAuthFailure(failure)
+      }
 
-    if (result === 'success') {
-      toast.success(t('connections.oauth.tradovate.success'))
-      captureConnectionCreated('tradovate', { legacy_oauth_bridge: true })
-    } else if (result === 'error') {
-      toast.error(
-        registered
-          ? t('connections.oauth.tradovate.errorRegistered', {
-              reason: reason || t('connections.oauth.tradovate.unknownError'),
-            })
-          : reason || t('connections.oauth.tradovate.unknownError')
-      )
+      window.history.replaceState(null, '', window.location.pathname)
+    }, 0)
+    return () => {
+      window.clearTimeout(timer)
+      oauthResultHandled.current = false
     }
-
-    window.history.replaceState(null, '', window.location.pathname)
   }, [searchParams, t])
 
   const byService = useMemo(() => {
@@ -1579,6 +1513,7 @@ export function ConnectionsPageClient({
 
   return (
     <div className="space-y-14 md:space-y-16">
+      {oauthFailure && <ConnectionCsvFallback platform="tradovate" code={oauthFailure} />}
       {activeSections.map((section) => (
         <TypeSection
           key={section.service}
@@ -1592,7 +1527,7 @@ export function ConnectionsPageClient({
         />
       ))}
 
-      {!loading && activeSections.length === 0 && !oauthPending && (
+      {activeSections.length === 0 && !oauthPending && (
         <p className="border-y border-black/10 py-10 text-sm text-black/45 dark:border-white/10 dark:text-white/45">
           {t('connections.noConnectionsYet')}
         </p>

@@ -71,17 +71,12 @@ export async function tradovateFetch(
     }
 
     const movedHosts = target.host !== new URL(url).host
-    if (movedHosts) {
-      if (!isTrustedTradovateHost(target.hostname)) {
-        console.warn('[tradovate] refusing redirect to untrusted host', {
-          label: options.label,
-          from: new URL(url).host,
-          to: target.host,
-        })
-        return response
-      }
-      options.onHostRedirect?.(target.host)
+    if (target.protocol !== 'https:' || target.username || target.password ||
+      (movedHosts && !isTrustedTradovateHost(target.hostname))) {
+      console.warn('[tradovate] refusing unsafe API redirect', { label: options.label })
+      return response
     }
+    if (movedHosts) options.onHostRedirect?.(target.host)
 
     // 303 always becomes GET; 301/302 historically do too for non-GET methods.
     if (

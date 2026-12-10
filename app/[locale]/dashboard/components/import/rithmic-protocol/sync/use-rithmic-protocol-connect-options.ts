@@ -31,12 +31,12 @@ const INITIAL_GATEWAYS: RithmicProtocolGatewayOption[] =
 export function useRithmicProtocolConnectOptions(enabled = true) {
   const [gateways, setGateways] =
     useState<RithmicProtocolGatewayOption[]>(INITIAL_GATEWAYS)
-  const [gatewayId, setGatewayId] = useState(RITHMIC_PROTOCOL_CORE_GATEWAY_ID)
+  const [gatewayId, setGatewayId] = useState('')
   const [systems, setSystems] = useState<string[]>(() =>
     getFallbackSystems(RITHMIC_PROTOCOL_CORE_GATEWAY_ID),
   )
   const [systemName, setSystemName] = useState('')
-  const [loadingGateways, setLoadingGateways] = useState(false)
+  const [loadingGateways, setLoadingGateways] = useState(enabled)
   const [loadingSystems, setLoadingSystems] = useState(false)
 
   useEffect(() => {
@@ -46,15 +46,19 @@ export function useRithmicProtocolConnectOptions(enabled = true) {
       try {
         setLoadingGateways(true)
         const result = await listRithmicProtocolGateways()
-        if (cancelled || result.gateways.length === 0) return
+        if (cancelled) return
+        if (result.gateways.length === 0) {
+          setGatewayId((current) => current || RITHMIC_PROTOCOL_CORE_GATEWAY_ID)
+          return
+        }
         setGateways(result.gateways)
         setGatewayId((current) =>
           result.gateways.some((gateway) => gateway.id === current)
             ? current
             : result.defaultGatewayId,
         )
-      } catch (error) {
-        console.warn('Failed to load Rithmic Protocol connect points', error)
+      } catch {
+        if (!cancelled) setGatewayId((current) => current || RITHMIC_PROTOCOL_CORE_GATEWAY_ID)
       } finally {
         if (!cancelled) setLoadingGateways(false)
       }
@@ -65,7 +69,7 @@ export function useRithmicProtocolConnectOptions(enabled = true) {
   }, [enabled])
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || !gatewayId) return
     let cancelled = false
     void (async () => {
       try {

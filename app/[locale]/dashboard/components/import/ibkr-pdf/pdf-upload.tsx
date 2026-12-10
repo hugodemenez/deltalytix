@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState, useCallback, useEffect } from 'react'
+import React, { useState, useCallback } from 'react'
 import { useDropzone } from 'react-dropzone'
 import { useI18n } from '@/locales/client'
 import { Button } from "@/components/ui/button"
@@ -12,11 +12,15 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 interface PdfUploadProps {
   setText: React.Dispatch<React.SetStateAction<string>>
   setFiles: React.Dispatch<React.SetStateAction<File[]>>
+  onStart: () => void
+  onParseFailure: () => void
 }
 
 export default function PdfUpload({
   setText,
   setFiles,
+  onStart,
+  onParseFailure,
 }: PdfUploadProps) {
   const t = useI18n()
   const [files, setLocalFiles] = useState<File[]>([])
@@ -31,8 +35,9 @@ export default function PdfUpload({
   } | null>(null)
 
   const onDrop = useCallback(async (acceptedFiles: File[]) => {
-    setText('')
-    const pdfFiles = acceptedFiles.filter(file => file.type === 'application/pdf')
+    const pdfFiles = acceptedFiles.filter(file => file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'))
+    if (pdfFiles.length === 0) return
+    onStart()
     setLocalFiles(prev => [...prev, ...pdfFiles])
     setFiles(prev => [...prev, ...pdfFiles])
     // Process each PDF file to extract text
@@ -46,14 +51,12 @@ export default function PdfUpload({
           progress: 0
         })
 
-        const formData = new FormData()
-        formData.append('attachments', file)
-
-        // Convert file to base64
-        const arrayBuffer = await file.arrayBuffer()
-        const base64Content = btoa(
-          String.fromCharCode(...new Uint8Array(arrayBuffer))
-        )
+        const base64Content = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onerror = () => reject(new Error('Could not read the PDF'))
+          reader.onload = () => resolve(String(reader.result).split(',', 2)[1] ?? '')
+          reader.readAsDataURL(file)
+        })
 
         const response = await fetch('/api/imports/ibkr/ocr', {
           method: 'POST',
@@ -74,6 +77,7 @@ export default function PdfUpload({
         }
 
         const data = await response.json()
+        if (typeof data.text !== 'string' || !data.text.trim()) throw new Error('Empty PDF text')
         setRawOcrData(prev => prev + '\n\n' + data.text)
         setText(prev => prev + '\n\n' + data.text)
 
@@ -84,7 +88,7 @@ export default function PdfUpload({
           progress: 100
         })
       } catch (error) {
-        console.error('Error processing PDF:', error)
+        onParseFailure()
         setProcessingStatus({
           status: 'error',
           step: 'ocr',
@@ -94,7 +98,7 @@ export default function PdfUpload({
       }
     }
     setShowProcessing(false)
-  }, [setLocalFiles, setText])
+  }, [onStart, onParseFailure, setFiles, setText])
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,

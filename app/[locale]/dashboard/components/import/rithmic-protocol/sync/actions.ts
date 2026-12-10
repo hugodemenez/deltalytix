@@ -1,5 +1,7 @@
 'use server'
 
+import { classifyConnectionError, ConnectionError, type ConnectionStep } from '@/lib/connection-errors'
+import { captureServerConnection } from '@/lib/connection-analytics-server'
 import { createClient, getUserId } from '@/server/auth'
 import { saveTradesAction } from '@/server/database'
 import { prisma } from '@/lib/prisma'
@@ -7,6 +9,7 @@ import { defaultDailySyncTime } from '@/lib/daily-sync-schedule'
 import {
   decryptConnectionToken,
   encryptConnectionToken,
+  hasConnectionTokenEncryptionKey,
 } from '@/lib/connection-token-crypto'
 import { toDecryptedConnectionViews } from '@/lib/connection-view'
 import { invalidateConnectionsPageCache } from '@/app/[locale]/dashboard/connections/data'
@@ -111,22 +114,6 @@ const logger = {
     ),
 }
 
-function getSafeAuthenticationFailureCode(error: unknown): string {
-  if (typeof error === 'object' && error !== null && 'code' in error) {
-    const code = (error as { code?: unknown }).code
-    if (typeof code === 'string' && /^[A-Z0-9_]+$/.test(code)) {
-      return code
-    }
-  }
-  if (
-    error instanceof Error &&
-    error.message.startsWith('Rithmic login failed:')
-  ) {
-    return 'RITHMIC_LOGIN_REJECTED'
-  }
-  return 'AUTH_FAILED'
-}
-
 function parseStoredCredentials(
   tokenField: string,
 ): RithmicProtocolStoredCredentials | null {
@@ -178,16 +165,13 @@ export async function listRithmicProtocolSystems(gatewayId?: string): Promise<{
   const gateway = resolveGateway(gatewayId)
   const gatewayUri = gatewayUriFor(gateway)
   try {
-    const systems = await fetchAvailableSystems(gatewayUri)
+    const systems = await fetchAvailableSystems(gatewayUri, Date.now() + 5_000)
     if (systems.systems.length > 0) {
       return { systems: systems.systems, gatewayId: gateway.id, gatewayUri }
     }
   } catch (error) {
-    logger.warn(
-      `listRithmicProtocolSystems falling back for ${gateway.id}: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    )
+    const failure = classifyConnectionError(error)
+    logger.warn(`System list failed gateway=${gateway.id} errorCode=${failure.code} upstreamCode=${failure.upstreamCode}`)
   }
   return {
     systems: getFallbackSystems(gateway.id),
@@ -202,61 +186,62 @@ export async function authenticateRithmicProtocol(
   systemName: string,
   historyStartDate: string,
   gatewayId?: string,
-  options?: TrustedActor,
+  options?: TrustedActor & { sourceUi?: 'connect_view' | 'credentials_manager' },
 ): Promise<RithmicProtocolActionResult> {
-  let authLogContext: string | null = null
+  let userId: string | undefined
+  let step: ConnectionStep = 'credentials_submit'
+  const gateway = resolveGateway(typeof gatewayId === 'string' ? gatewayId : undefined)
+  const resolvedUri = gatewayUriFor(gateway)
+  const normalizedSystemName = typeof systemName === 'string' ? systemName.trim() : ''
+  const analytics = {
+    gateway_id: gateway.id,
+    gateway_label: gateway.label,
+    environment: gateway.environment,
+    system_name: getFallbackSystems(gateway.id).find((name) => name === normalizedSystemName),
+    source_ui: options?.sourceUi === 'connect_view' || options?.sourceUi === 'credentials_manager'
+      ? options.sourceUi : undefined,
+  }
 
   try {
-    const userId = trustedUserId(options) ?? (await getUserId())
-    if (!userId) {
-      return { error: 'USER_NOT_AUTHENTICATED' }
-    }
+    userId = trustedUserId(options) ?? (await getUserId())
+    if (!userId) throw new ConnectionError('USER_NOT_AUTHENTICATED', 'SESSION_MISSING')
 
-    const gateway = resolveGateway(gatewayId)
-    const resolvedUri = gatewayUriFor(gateway)
-    authLogContext =
-      `userId=${userId} systemName=${JSON.stringify(systemName)} ` +
-      `gatewayId=${gateway.id} environment=${gateway.environment}`
-
-    const normalizedHistoryStart = parseHistoryStartDate(historyStartDate)
+    const normalizedHistoryStart = typeof historyStartDate === 'string' && parseHistoryStartDate(historyStartDate)
     if (!normalizedHistoryStart) {
-      logger.warn(
-        `Authentication rejected errorCode=HISTORY_START_REQUIRED (${authLogContext})`,
-      )
-      return { error: 'HISTORY_START_REQUIRED' }
+      throw new ConnectionError('HISTORY_START_REQUIRED', 'INVALID_HISTORY_START')
+    }
+    if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password.trim() || !normalizedSystemName) {
+      throw new ConnectionError('INVALID_CREDENTIALS', 'CREDENTIALS_REQUIRED')
+    }
+    if (!hasConnectionTokenEncryptionKey()) {
+      throw new ConnectionError('MISSING_APP_CONFIG', 'ENCRYPTION_KEY_MISSING', 'storage')
     }
 
-    logger.info(`Authenticating (${authLogContext})`)
-
-    const probe = await fetchAvailableSystems(resolvedUri).catch((error) => {
-      logger.warn(
-        `System-info probe failed before login (${authLogContext}): ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      )
+    const probe = await fetchAvailableSystems(resolvedUri, Date.now() + 5_000).catch((error) => {
+      const failure = classifyConnectionError(error)
+      logger.warn(`System-info probe failed gateway=${gateway.id} errorCode=${failure.code} upstreamCode=${failure.upstreamCode}`)
       return { systems: [] as string[], peerAddress: undefined }
     })
+    analytics.system_name = probe.systems.find((name) => name === normalizedSystemName) ?? analytics.system_name
 
     const result = await connectAndListAccounts({
       gatewayUri: resolvedUri,
-      systemName,
+      systemName: normalizedSystemName,
       username,
       password,
       pinAddress: probe.peerAddress,
+      deadlineMs: Date.now() + 25_000,
     })
 
     if (result.accounts.length === 0) {
-      logger.warn(
-        `Authentication failed errorCode=NO_ACCOUNTS (${authLogContext})`,
-      )
-      return { error: 'NO_ACCOUNTS' }
+      throw new ConnectionError('NO_ACCOUNTS', 'RITHMIC_EMPTY_ACCOUNTS', 'account_fetch')
     }
 
     const accountIds = result.accounts.map((a) => a.accountId)
     const stored: RithmicProtocolStoredCredentials = {
       username,
       password,
-      systemName,
+      systemName: normalizedSystemName,
       gatewayId: gateway.id,
       gatewayUri: resolvedUri,
       accountIds,
@@ -271,19 +256,9 @@ export async function authenticateRithmicProtocol(
       historyStartDate: normalizedHistoryStart,
     }
 
-    const loginAt = new Date()
-    logger.info(
-      `Login ok unique_user_id=${result.uniqueUserId ?? '(none)'} at ${loginAt.toISOString()} (UTC) accounts=${accountIds.length} historyStart=${normalizedHistoryStart} (${authLogContext})`,
-    )
-
-    const connection = await storeRithmicProtocolToken(
-      JSON.stringify(stored),
-      username,
-      serverActor(userId),
-    )
-
-    await upsertAccountsForNumbers(userId, accountIds, connection.id)
-    await invalidateConnectionsPageCache(userId)
+    step = 'storage'
+    await persistRithmicProtocolCredentials(userId, JSON.stringify(stored), username, accountIds)
+    await captureServerConnection(userId, SERVICE, step, analytics)
 
     return {
       success: true,
@@ -291,16 +266,12 @@ export async function authenticateRithmicProtocol(
       message: 'Connected',
     }
   } catch (error) {
-    const upstreamCode = getSafeAuthenticationFailureCode(error)
-    logger.error(
-      `authenticateRithmicProtocol failed errorCode=AUTH_FAILED upstreamCode=${upstreamCode} (${authLogContext ?? 'context=unavailable'})`,
+    const failure = classifyConnectionError(error, step)
+    logger.warn(
+      `authenticateRithmicProtocol failed errorCode=${failure.code} upstreamCode=${failure.upstreamCode} gateway=${gateway.id}`,
     )
-    return {
-      error: 'AUTH_FAILED',
-      errorParams: {
-        reason: error instanceof Error ? error.message : 'Unknown error',
-      },
-    }
+    if (userId) await captureServerConnection(userId, SERVICE, failure.step ?? step, analytics, failure.code)
+    return { error: failure.code }
   }
 }
 
@@ -312,30 +283,35 @@ async function persistRithmicProtocolCredentials(
   userId: string,
   tokenJson: string,
   accountId: string,
+  accountNumbers: string[] = [],
 ) {
   const encryptedToken = encryptConnectionToken(tokenJson)
 
-  const connection = await prisma.connection.upsert({
-    where: {
-      userId_service_externalId: {
+  const connection = await prisma.$transaction(async (tx) => {
+    const row = await tx.connection.upsert({
+      where: {
+        userId_service_externalId: {
+          userId,
+          service: SERVICE,
+          externalId: accountId,
+        },
+      },
+      update: {
+        token: encryptedToken,
+        lastSyncedAt: new Date(),
+        includedFeeTypes: undefined,
+      },
+      create: {
         userId,
         service: SERVICE,
         externalId: accountId,
+        token: encryptedToken,
+        lastSyncedAt: new Date(),
+        dailySyncTime: defaultDailySyncTime(),
       },
-    },
-    update: {
-      token: encryptedToken,
-      lastSyncedAt: new Date(),
-      includedFeeTypes: undefined,
-    },
-    create: {
-      userId,
-      service: SERVICE,
-      externalId: accountId,
-      token: encryptedToken,
-      lastSyncedAt: new Date(),
-      dailySyncTime: defaultDailySyncTime(),
-    },
+    })
+    await upsertAccountsForNumbers(userId, accountNumbers, row.id, tx)
+    return row
   })
 
   await invalidateConnectionsPageCache(userId)

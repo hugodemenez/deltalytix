@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -9,16 +9,17 @@ import { Loader2 } from 'lucide-react'
 import { Checkbox } from "@/components/ui/checkbox"
 import { Switch } from "@/components/ui/switch"
 import { toast } from 'sonner'
-import { RithmicSyncFeedback } from './rithmic-sync-progress'
 import { useRithmicSyncStore } from '@/store/rithmic-sync-store'
-import { saveRithmicData, getRithmicData, clearRithmicData, generateCredentialId, getAllRithmicData, RithmicCredentialSet } from '@/lib/rithmic-storage'
+import { saveRithmicData, clearRithmicData, generateCredentialId, getAllRithmicData, RithmicCredentialSet } from '@/lib/rithmic-storage'
 import { RithmicCredentialsManager } from './rithmic-credentials-manager'
 import { useI18n } from '@/locales/client'
 import { ThemeAwareLogo } from '@/components/monochrome-logo'
 import { useUserStore } from '@/store/user-store'
 import { setRithmicSynchronization } from './actions'
 import { useRithmicSyncContext } from '@/context/rithmic-sync-context'
-import { captureConnectionCreated } from '@/lib/connection-analytics'
+import { captureConnectionFailed } from '@/lib/connection-analytics'
+import { classifyConnectionError, type ConnectionErrorCode } from '@/lib/connection-errors'
+import { ConnectionCsvFallback } from '../../components/connection-csv-fallback'
 import { cn } from '@/lib/utils'
 
 const fieldClassName =
@@ -132,9 +133,11 @@ export function RithmicSyncConnection({
     )
   }, [availableAccounts, accountSearch])
 
-  const handleConnect = useCallback(async (event: React.FormEvent, isAutoConnect: boolean = false) => {
-    event.preventDefault()
+  const [connectFailure, setConnectFailure] = useState<ConnectionErrorCode | null>(null)
+
+  const handleConnect = useCallback(async () => {
     setIsLoading(true)
+    setConnectFailure(null)
 
     // Disconnect existing WebSocket connection if any
     if (isConnected) {
@@ -146,18 +149,9 @@ export function RithmicSyncConnection({
       const result = await authenticateAndGetAccounts(credentials)
       
       if (!result.success) {
-        // Handle rate limit error without showing console error
-        if (result.rateLimited) {
-          toast.error(t('rithmic.rateLimit.title'), {
-            description: t('rithmic.rateLimit.description', {
-              max: 2,
-              period: 15,
-              wait: 8
-            })
-          })
-          return
-        }
-        throw new Error(result.message)
+        captureConnectionFailed('rithmic', result.error === 'NO_ACCOUNTS' ? 'account_fetch' : 'credentials_submit', result.error)
+        setConnectFailure(result.error)
+        return
       }
 
       setAvailableAccounts(result.accounts)
@@ -173,38 +167,10 @@ export function RithmicSyncConnection({
         level: 'info',
         message: `Retrieved ${result.accounts.length} accounts. Please select accounts and click "Start Processing"`
       })
-    } catch (error: unknown) {
-      // Only show console error for non-rate-limit errors
-      if (!(error instanceof Error && error.message.includes('Rate limit exceeded'))) {
-        console.error('Connection error:', error)
-      }
-      
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error'
-      
-      // Show error toast
-      toast.error(t('rithmic.error.connectionFailed'), {
-        description: error instanceof DOMException && error.name === 'AbortError' 
-          ? t('rithmic.error.timeout')
-          : errorMessage,
-      })
-
-      // Reset form if it's a timeout or invalid credentials
-      if (error instanceof DOMException && error.name === 'AbortError' || 
-          errorMessage.includes('invalid credentials')) {
-        setCredentials({
-          username: '',
-          password: '',
-          server_type: 'Rithmic Paper Trading',
-          location: 'Chicago Area',
-          userId: user?.id || ''
-        })
-      }
-
-      handleMessage({
-        type: 'log',
-        level: 'error',
-        message: `Connection error: ${errorMessage}`
-      })
+    } catch (error) {
+      const { code } = classifyConnectionError(error)
+      captureConnectionFailed('rithmic', 'credentials_submit', code)
+      setConnectFailure(code)
     } finally {
       setIsLoading(false)
     }
@@ -212,9 +178,7 @@ export function RithmicSyncConnection({
     credentials, 
     isConnected, 
     disconnect, 
-    t, 
     handleMessage, 
-    user?.id,
     authenticateAndGetAccounts,
     setAvailableAccounts,
     setStep,
@@ -273,26 +237,25 @@ export function RithmicSyncConnection({
     setShouldSaveCredentials
   ])
 
-  // Effect to handle auto-connect only when editing from credentials manager
+  // The account manager requests a login after it fills in the form.
   useEffect(() => {
-    if (shouldAutoConnect && credentials.username && credentials.password) {
+    if (!shouldAutoConnect || !credentials.username || !credentials.password) return
+    const frame = requestAnimationFrame(() => {
       setShouldAutoConnect(false)
-      handleConnect(new Event('submit') as any, false)
-    }
+      void handleConnect()
+    })
+    return () => cancelAnimationFrame(frame)
   }, [shouldAutoConnect, credentials, handleConnect])
 
-  // Load saved data on mount
   useEffect(() => {
-    const allData = getAllRithmicData()
-    const lastCredential = Object.values(allData)[0] // Get first saved credential
-    if (lastCredential && user?.id) {
-      setCredentials({
-        ...lastCredential.credentials,
-        userId: user.id
-      })
-      setSelectedAccounts(lastCredential.selectedAccounts)
-      setShouldSaveCredentials(true)
-    }
+    const frame = requestAnimationFrame(() => {
+      const lastCredential = Object.values(getAllRithmicData())[0]
+      if (lastCredential && user?.id) {
+        setSelectedAccounts(lastCredential.selectedAccounts)
+        setShouldSaveCredentials(true)
+      }
+    })
+    return () => cancelAnimationFrame(frame)
   }, [user?.id, setSelectedAccounts])
 
   // Update the saveCredentialsAndAccounts function to merge duplicate usernames into one credential set
@@ -395,20 +358,23 @@ export function RithmicSyncConnection({
 
   // Reset state when component mounts (modal opens)
   useEffect(() => {
-    resetProcessingState()
-    setStep('credentials')
-    setIsLoading(false)
-    setToken(null)
-    setWsUrl(null)
-    setShouldAutoConnect(false)
-    setShowCredentialsManager(initialShowCredentialsManager)
-    setCredentials({
-      username: initialUsername ?? '',
-      password: '',
-      server_type: 'Rithmic Paper Trading',
-      location: 'Chicago Area',
-      userId: user?.id || ''
+    const frame = requestAnimationFrame(() => {
+      resetProcessingState()
+      setStep('credentials')
+      setIsLoading(false)
+      setToken(null)
+      setWsUrl(null)
+      setShouldAutoConnect(false)
+      setShowCredentialsManager(initialShowCredentialsManager)
+      setCredentials({
+        username: initialUsername ?? '',
+        password: '',
+        server_type: 'Rithmic Paper Trading',
+        location: 'Chicago Area',
+        userId: user?.id || ''
+      })
     })
+    return () => cancelAnimationFrame(frame)
   }, [
     resetProcessingState,
     user?.id,
@@ -430,16 +396,9 @@ export function RithmicSyncConnection({
     }
   }, [processingStats.isComplete, setIsOpen, disconnect])
 
-  // Update userId when user changes
   useEffect(() => {
-    if (user?.id) {
-      setCredentials(prev => ({ ...prev, userId: user.id }))
-    }
-  }, [user])
-
-  // Update useEffect to use context's fetchServerConfigs
-  useEffect(() => {
-    fetchServerConfigs()
+    const frame = requestAnimationFrame(() => void fetchServerConfigs())
+    return () => cancelAnimationFrame(frame)
   }, [fetchServerConfigs])
 
   // Update effect to use context step
@@ -455,6 +414,7 @@ export function RithmicSyncConnection({
 
   const handleStartProcessing = useCallback(async () => {
     setIsLoading(true)
+    setConnectFailure(null)
     setStep('processing')
 
     if (!token || !wsUrl) {
@@ -478,12 +438,11 @@ export function RithmicSyncConnection({
         tokenExpiresAt: null,
         accountNumbers: accountsToSync,
       })
-      captureConnectionCreated('rithmic')
-    } catch (error) {
-      console.error('Failed to save synchronization data:', error)
-      toast.error(t('rithmic.error.syncDataSaveFailed'), {
-        description: t('rithmic.error.syncDataSaveFailedDescription'),
-      })
+    } catch {
+      setConnectFailure('STORAGE_FAILED')
+      setStep('select-accounts')
+      setIsLoading(false)
+      return
     }
 
     const startDate = calculateStartDate(accountsToSync)
@@ -492,7 +451,7 @@ export function RithmicSyncConnection({
   }, [
     token,
     wsUrl,
-    currentCredentialId,
+    credentials.username,
     allAccounts,
     availableAccounts,
     selectedAccounts,
@@ -504,6 +463,7 @@ export function RithmicSyncConnection({
 
   return (
     <div className="space-y-6">
+      {connectFailure && <ConnectionCsvFallback platform="rithmic" code={connectFailure} />}
       {step === 'processing' && (
         <div className="flex items-center gap-2 border-y border-black/10 py-3 text-sm text-black/55 dark:border-white/10 dark:text-white/55">
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -534,7 +494,10 @@ export function RithmicSyncConnection({
       ) : (
         <>
           {step === 'credentials' && (
-            <form onSubmit={(e) => handleConnect(e, false)} className="space-y-5" autoComplete="on">
+            <form onSubmit={(event) => {
+              event.preventDefault()
+              void handleConnect()
+            }} className="space-y-5" autoComplete="on">
               {(initialShowCredentialsManager || currentCredentialId) && (
                 <div className="flex items-start justify-between gap-3">
                   <h2 className="text-xl font-normal tracking-tight md:text-2xl">

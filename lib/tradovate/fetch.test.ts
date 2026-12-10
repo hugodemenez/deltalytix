@@ -85,6 +85,19 @@ describe('tradovateFetch', () => {
     expect(seen).toEqual([])
   })
 
+  it.each([
+    'http://demo.tradovateapi.com/auth/oauthtoken',
+    'http://org-1.tradovateapi.com/auth/oauthtoken',
+  ])('does not send credentials to an insecure redirect', async (location) => {
+    const calls = stubFetch([redirect(307, location)])
+    const response = await tradovateFetch('https://demo.tradovateapi.com/auth/oauthtoken', {
+      method: 'POST',
+      headers: { Authorization: 'Basic synthetic' },
+    })
+    expect(response.status).toBe(307)
+    expect(calls).toHaveLength(1)
+  })
+
   it('passes a normal response straight through', async () => {
     const calls = stubFetch([new Response('{}', { status: 200 })])
 
