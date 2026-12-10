@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto"
 
 export const ACCESS_TOKEN_TTL_SECONDS = 3600
 export const REFRESH_TOKEN_TTL_DAYS = 30
+export const REFRESH_TOKEN_ROTATION_GRACE_SECONDS = 60
 export const AUTHORIZATION_CODE_TTL_MINUTES = 10
 export const DOCS_PLAYGROUND_TOKEN_TTL_HOURS = 24
 

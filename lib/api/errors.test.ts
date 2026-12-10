@@ -69,6 +69,8 @@ describe("/api/v1 errors", () => {
   it("leaves the OAuth endpoints on the RFC 6749 error shape", async () => {
     const response = oauthError(400, "invalid_grant", "Expired code");
 
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("pragma")).toBe("no-cache");
     expect(await response.json()).toEqual({
       error: "invalid_grant",
       error_description: "Expired code",

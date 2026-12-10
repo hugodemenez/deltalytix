@@ -79,6 +79,23 @@ describe("public API request log", () => {
     )
   })
 
+  it("serializes the optional errorReason after errorCode", () => {
+    const fields = buildPublicApiRequestLogFields({
+      method: "POST",
+      route: "/api/oauth/token",
+      status: 400,
+      latencyMs: 1,
+      errorCode: "invalid_grant",
+      context: { errorReason: "rotation_race" },
+    })
+
+    expect(serializePublicApiRequestLog(fields)).toMatch(
+      /"errorCode":"invalid_grant","errorReason":"rotation_race"}$/,
+    )
+    expect(serializePublicApiRequestLog({ ...fields, errorReason: undefined }))
+      .not.toContain("errorReason")
+  })
+
   it("omits errorCode on success and on empty bodies", async () => {
     await expect(
       readErrorCodeFromResponse(NextResponse.json({ ok: true }, { status: 200 })),
