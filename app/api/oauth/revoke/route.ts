@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { oauthError } from "@/lib/api/errors"
-import { sha256 } from "@/lib/api/tokens"
+import { REFRESH_TOKEN_ROTATION_GRACE_SECONDS, sha256 } from "@/lib/api/tokens"
 import {
   authenticateOAuthClient,
   InvalidOAuthRequestBody,
@@ -50,7 +50,14 @@ async function postHandler(request: NextRequest) {
         OR: [
           { tokenHash: hash },
           { refreshTokenHash: hash },
-          { previousRefreshTokenHash: hash },
+          {
+            // A spent token only identifies its grant during the same window
+            // in which /token still accepts it.
+            previousRefreshTokenHash: hash,
+            rotatedAt: {
+              gte: new Date(Date.now() - REFRESH_TOKEN_ROTATION_GRACE_SECONDS * 1000),
+            },
+          },
         ],
         revokedAt: null,
       },

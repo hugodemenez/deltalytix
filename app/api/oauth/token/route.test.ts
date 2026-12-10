@@ -300,6 +300,14 @@ describe("POST /api/oauth/token", () => {
     await expectInvalidGrant(responses.find((response) => response.status === 400)!, "rotation_race")
   })
 
+  it("ignores a spent token presented to revoke after the grace window", async () => {
+    const current = await (await refresh()).json()
+    vi.setSystemTime(new Date(now.getTime() + 61_000))
+    expect((await revoke(request({ token: original }, "revoke"))).status).toBe(200)
+    expect(tokens[0].revokedAt).toBeNull()
+    expect((await refresh(current.refresh_token)).status).toBe(200)
+  })
+
   it("revokes a grant when the previous token is presented to revoke", async () => {
     const current = await (await refresh()).json()
     expect((await revoke(request({ token: original }, "revoke"))).status).toBe(200)
