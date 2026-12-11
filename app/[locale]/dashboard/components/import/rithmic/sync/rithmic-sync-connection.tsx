@@ -422,9 +422,6 @@ export function RithmicSyncConnection({
       return
     }
 
-    // Save credentials and accounts locally
-    saveCredentialsAndAccounts()
-
     // Use all available accounts if allAccounts is true
     const accountsToSync = allAccounts ? availableAccounts.map(acc => acc.account_id) : selectedAccounts
 
@@ -445,6 +442,7 @@ export function RithmicSyncConnection({
       return
     }
 
+    saveCredentialsAndAccounts()
     const startDate = calculateStartDate(accountsToSync)
     console.log('Connecting to WebSocket:', wsUrl)
     connect(wsUrl, token, accountsToSync, startDate)

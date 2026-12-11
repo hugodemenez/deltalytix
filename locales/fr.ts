@@ -790,7 +790,7 @@ export default {
   "import.type.rithmicOrders.name": "Ordres Rithmic",
   "import.type.rithmicOrders.description": "CSV Ordres Rithmic",
   "import.type.rithmicOrders.details":
-    "Les champs suivants sont obligatoires : Account, Buy/Sell, Avg Price, Symbol, Update time, Qty, Commission rate",
+    "Les champs suivants sont obligatoires : Account, Buy/Sell, Avg Fill Price, Symbol, Update Time, Qty Filled, Commission Fill Rate, Order Number",
   "import.type.ninjaTrader.name": "Performance NinjaTrader",
   "import.type.ninjaTrader.description": "CSV Performance NinjaTrader",
   "import.type.tradezella.name": "TradeZella",
@@ -2988,8 +2988,14 @@ export default {
     rithmicExport: "Dans R | Trader Pro, ouvrez Recent Orders ou Order History. Faites un clic droit sur le tableau et exportez-le au format CSV.",
     tradovateReport: "Dans Tradovate, ouvrez Account Reports et sélectionnez Performance.",
     tradovateExport: "Sélectionnez le compte et la période, cliquez sur Go, puis téléchargez le CSV.",
-    ibkrStatement: "Dans le Portail Client, ouvrez Performance et rapports → Relevés et générez un relevé d’activité.",
-    ibkrExport: "Choisissez le compte et la période, puis téléchargez le relevé au format PDF.",
+    ibkrStatement: "Dans le Portail Client, ouvrez Performance et rapports → Relevés et générez un rapport de confirmation des transactions (Trade Confirmation).",
+    ibkrUnsupported: "Importez un rapport de confirmation des transactions IBKR en anglais, au format PDF, avec des transactions sur contrats à terme et une section Contract Information ou Financial Instrument Information.",
+    ibkrReadFailed: "Impossible de lire le PDF. Retirez-le et réessayez avec un rapport de confirmation des transactions IBKR non protégé dont le texte est sélectionnable.",
+    ibkrExtracting: "Extraction du texte du PDF…",
+    ibkrRemoveFile: "Retirer {name}",
+    ibkrProcessingSummary: "{orders} ordres extraits, {instruments} instruments trouvés, {trades} trades appariés",
+    ibkrNoClosedTrades: "Aucun trade clôturé dans ces relevés.",
+    ibkrExport: "Choisissez l’anglais et téléchargez le PDF. Il doit inclure des transactions sur contrats à terme et une section Contract Information ou Financial Instrument Information.",
     genericExport: "Ouvrez l’historique des opérations ou des exécutions de votre plateforme et choisissez les dates à exporter.",
     genericColumns: "Téléchargez un CSV avec les en-têtes de colonne, puis associez les colonnes lors de l’import.",
     igExport: "Dans My IG, sélectionnez le compte et la période dans l’historique des transactions, puis téléchargez le CSV.",
@@ -3081,6 +3087,8 @@ export default {
       systemLabel: "Système Rithmic",
       systemPlaceholder: "Sélectionner un système",
       systemSearchPlaceholder: "Rechercher un système…",
+      systemFallback: "Les systèmes courants sont affichés. Votre système peut être absent.",
+      retrySystems: "Relancer la recherche",
       systemSearchHelp:
         "Recherchez et choisissez le système Rithmic de votre compte.",
       noSystemFound: "Aucun système trouvé",
@@ -3393,9 +3401,9 @@ export default {
       // ... existing types ...
       pdfImport: {
         name: "Import PDF",
-        description: "Relevé PDF IBKR",
+        description: "Rapport de confirmation des transactions IBKR au format PDF",
         details:
-          "Téléchargez vos relevés PDF et laissez notre technologie OCR extraire automatiquement vos trades",
+          "Importez un rapport de confirmation des transactions en anglais, au format PDF, avec des transactions sur contrats à terme et une section Contract Information ou Financial Instrument Information.",
       },
     },
     upload: {
@@ -3440,7 +3448,7 @@ export default {
     "Importez vos fichiers PDF pour importer vos trades",
   "import.upload.dragInactive":
     "Glissez et déposez vos fichiers PDF ici, ou cliquez pour sélectionner des fichiers",
-  "import.upload.supportedFormats": "Format supporté : PDF",
+  "import.upload.supportedFormats": "Rapport de confirmation des transactions IBKR en anglais (PDF)",
   "import.processing.title": "Traitement des fichiers PDF",
   "import.processing.description":
     "Veuillez patienter pendant le traitement de vos fichiers PDF...",

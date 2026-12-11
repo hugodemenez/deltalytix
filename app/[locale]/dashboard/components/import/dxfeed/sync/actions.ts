@@ -187,7 +187,6 @@ export async function authenticateDxFeed(
     environment,
     source_ui: options?.sourceUi === 'connect_view' || options?.sourceUi === 'credentials_manager'
       ? options.sourceUi : undefined,
-    prop_firm_id: undefined as string | undefined,
   }
 
   try {
@@ -256,7 +255,6 @@ export async function authenticateDxFeed(
     const authName = data.propfirmName?.trim()
     const propfirmName = authName || detectedFirm?.name || 'DxFeed'
     const propFirmId = detectedFirm?.id || normalizeDxFeedPropfirmKey(authName) || 'dxfeed'
-    analytics.prop_firm_id = detectedFirm?.id
 
     step = 'account_fetch'
     const reportAccessToken = data.tradingRestReportToken
@@ -286,7 +284,6 @@ export async function authenticateDxFeed(
     step = 'storage'
     await persistDxFeedCredentials(resolvedUserId, JSON.stringify(credentials), login, {
       tokenExpiresAt,
-      propFirmId: detectedFirm?.id,
       accountNumbers,
       propfirmName,
     })
@@ -781,7 +778,6 @@ export async function storeDxFeedToken(
     }
     const connection = await persistDxFeedCredentials(userId, tokenJson, accountId, {
       tokenExpiresAt: options?.tokenExpiresAt,
-      propFirmId: trustedUserId(options) ? options?.propFirmId : undefined,
     })
     return { success: true, connectionId: connection.id }
   } catch (error) {
@@ -797,7 +793,6 @@ async function persistDxFeedCredentials(
   accountId: string,
   options: {
     tokenExpiresAt?: Date | null
-    propFirmId?: string
     accountNumbers?: string[]
     propfirmName?: string
   },
@@ -859,7 +854,6 @@ async function persistDxFeedCredentials(
         integration: 'dxfeed',
         environment: DXFEED_ENVIRONMENT === 0 ? 'production' : 'demo',
         is_first_connection: true,
-        prop_firm_id: options.propFirmId,
       },
     })
   }

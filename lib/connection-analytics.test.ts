@@ -17,7 +17,7 @@ vi.mock('posthog-js', () => ({ default: { capture: browserCapture, is_capturing:
 vi.mock('./posthog-server', () => ({ capturePostHogEvent: serverCapture }))
 
 const details = {
-  system_name: 'Bulenox',
+  system_name: 'Rithmic 01',
   gateway_id: 'core',
   environment: 'production',
   username: 'secret user',
@@ -49,7 +49,7 @@ describe('connection and file-import telemetry', () => {
       platform: 'rithmic-protocol',
       service: 'rithmic-protocol',
       source: 'connections_page',
-      system_name: 'Bulenox',
+      system_name: 'Rithmic 01',
       gateway_id: 'core',
       environment: 'production',
     }
@@ -62,6 +62,23 @@ describe('connection and file-import telemetry', () => {
       event: 'connection_failed',
       properties: { ...baseline, step: 'credentials_submit', error_code: 'BROKER_PERMISSION_DENIED' },
     })
+  })
+
+  it('drops free-form broker values even under recognized telemetry fields', async () => {
+    const unsafe = {
+      system_name: 'private broker system',
+      gateway_id: 'custom',
+      gateway_label: 'private.gateway.example',
+      environment: 'private environment',
+      source_ui: 'private URL',
+      prop_firm_id: 'private broker record',
+    }
+    captureConnectionFailed('rithmic-protocol', 'credentials_submit', 'BROKER_REJECTED', unsafe)
+    await captureServerConnection('synthetic-user', 'rithmic-protocol', 'credentials_submit', unsafe, 'BROKER_REJECTED')
+    for (const properties of [browserCapture.mock.calls[0][1], serverCapture.mock.calls[0][0].properties]) {
+      expect(properties.gateway_id).toBe('custom')
+      expect(JSON.stringify(properties)).not.toContain('private')
+    }
   })
 
   it('reports the importer, outcome and count using only controlled values', () => {

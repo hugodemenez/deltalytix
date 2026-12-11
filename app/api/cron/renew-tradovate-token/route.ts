@@ -12,6 +12,8 @@ import {
   withTradovateHost,
 } from '@/lib/tradovate/api-hosts';
 import { tradovateFetch } from '@/lib/tradovate/fetch';
+import { classifyConnectionError, connectionHttpError } from '@/lib/connection-errors';
+import { jsonError } from '@/lib/api/json-error';
 import { NextRequest } from 'next/server';
 
 /**
@@ -23,7 +25,12 @@ export async function GET(request: NextRequest) {
   // Verify this is a cron request
   const authHeader = request.headers.get('authorization');
   if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
-    return new Response('Unauthorized', { status: 401 });
+    return jsonError({
+      code: 'unauthorized',
+      message: 'Unauthorized',
+      hint: 'Use the configured cron authorization header.',
+      request,
+    });
   }
 
   try {
@@ -67,8 +74,13 @@ export async function GET(request: NextRequest) {
       tokenRenewals
     });
   } catch (error) {
-    console.error('Cron job error:', error);
-    return Response.json({ error: 'Cron job failed' }, { status: 500 });
+    console.error('[CRON] Tradovate renewal job failed', { errorCode: classifyConnectionError(error).code });
+    return jsonError({
+      code: 'internal_error',
+      message: 'Cron job failed',
+      hint: 'Retry the renewal job.',
+      request,
+    });
   }
 }
 
@@ -83,7 +95,6 @@ export async function GET(request: NextRequest) {
  */
 async function renewUserToken(synchronization: {
   id: string
-  externalId: string
   environment: string
   token: string | null
   apiHosts?: unknown
@@ -98,11 +109,10 @@ async function renewUserToken(synchronization: {
 
     const plaintextToken = decryptConnectionToken(synchronization.token)
     if (!plaintextToken) {
-      console.error(`[CRON] Missing token for account ${synchronization.externalId}`);
+      console.error('[CRON] Tradovate renewAccessToken missing token');
       return false;
     }
     
-    console.log(`[CRON] Attempting token renewal for account ${synchronization.externalId}`);
     
     // A connection stored before the changeover has no `apiHosts`, so this
     // first call still goes to the shared host and may be redirected. Capture
@@ -118,8 +128,10 @@ async function renewUserToken(synchronization: {
     );
 
     if (!renewal.ok) {
-      const errorText = await renewal.text();
-      console.error(`[CRON] Failed to renew token for account ${synchronization.externalId} (${renewal.status}): ${errorText}`);
+      console.error('[CRON] Tradovate renewAccessToken failed', {
+        status: renewal.status,
+        errorCode: connectionHttpError(renewal.status) ?? 'BROKER_REJECTED',
+      });
       // Only an outright rejection means the token is dead. Clearing it on a
       // 5xx, a timeout or an unfollowable redirect would disconnect the user
       // over a transient failure and force a full re-auth; leave it for the
@@ -155,7 +167,7 @@ async function renewUserToken(synchronization: {
   } catch (error) {
     // Network failures and DB hiccups say nothing about the token's validity,
     // so keep it and retry on the next run rather than forcing a re-auth.
-    console.error(`[CRON] Error renewing token for account ${synchronization.externalId}:`, error);
+    console.error('[CRON] Tradovate renewAccessToken failed', { errorCode: classifyConnectionError(error).code });
     return false;
   }
 }

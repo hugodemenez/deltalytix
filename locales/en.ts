@@ -742,7 +742,7 @@ export default {
   "import.type.rithmicOrders.name": "Rithmic Orders",
   "import.type.rithmicOrders.description": "Rithmic Orders CSV",
   "import.type.rithmicOrders.details":
-    "Following fields are mandatory: Account, Buy/Sell, Avg Price, Symbol, Update time, Qty, Commission rate",
+    "Following fields are mandatory: Account, Buy/Sell, Avg Fill Price, Symbol, Update Time, Qty Filled, Commission Fill Rate, Order Number",
   "import.type.ninjaTrader.name": "NinjaTrader Performance",
   "import.type.ninjaTrader.description": "NinjaTrader Performance CSV",
   "import.type.tradezella.name": "TradeZella",
@@ -2849,8 +2849,14 @@ export default {
     rithmicExport: "In R | Trader Pro, open Recent Orders or Order History. Right-click the grid and export it as a CSV.",
     tradovateReport: "In Tradovate, open Account Reports and choose Performance.",
     tradovateExport: "Select the account and date range, click Go, then download the CSV.",
-    ibkrStatement: "In Client Portal, go to Performance & Reports → Statements and run an Activity Statement.",
-    ibkrExport: "Choose the account and date range, then download the statement as a PDF.",
+    ibkrStatement: "In Client Portal, go to Performance & Reports → Statements and run a Trade Confirmation Report.",
+    ibkrUnsupported: "Upload an English IBKR Trade Confirmation Report PDF with futures trades and a Contract Information or Financial Instrument Information section.",
+    ibkrReadFailed: "We couldn’t read the PDF. Remove it and try an unlocked, text-based IBKR Trade Confirmation Report.",
+    ibkrExtracting: "Extracting text from PDF…",
+    ibkrRemoveFile: "Remove {name}",
+    ibkrProcessingSummary: "{orders} orders extracted, {instruments} instruments found, {trades} trades matched",
+    ibkrNoClosedTrades: "No closed trades found in these statements.",
+    ibkrExport: "Choose English and download the PDF. It must include futures trades and a Contract Information or Financial Instrument Information section.",
     genericExport: "Open your trading platform’s trade or execution history and choose the dates to export.",
     genericColumns: "Download a CSV with column headers, then match the columns when you upload it.",
     igExport: "In My IG, choose the account and date range in Transaction History, then download the CSV.",
@@ -2936,6 +2942,8 @@ export default {
       systemLabel: "Rithmic system",
       systemPlaceholder: "Select a system",
       systemSearchPlaceholder: "Search systems…",
+      systemFallback: "Showing common systems. Your system may be missing.",
+      retrySystems: "Retry discovery",
       systemSearchHelp: "Search and pick the Rithmic system your account uses.",
       noSystemFound: "No system found",
       usernameLabel: "Username",
@@ -3233,9 +3241,9 @@ export default {
   },
   "import.type.pdfImport": {
     name: "PDF Import",
-    description: "IBKR PDF statement",
+    description: "IBKR Trade Confirmation Report PDF",
     details:
-      "Upload your PDF statements and let our OCR technology extract your trades automatically",
+      "Upload an English Trade Confirmation Report PDF with futures trades and a Contract Information or Financial Instrument Information section.",
   },
   "import.upload.pdfDescription":
     "Upload your PDF statement to extract trades using OCR",
@@ -3273,7 +3281,7 @@ export default {
   "import.upload.description": "Upload your PDF files to import your trades",
   "import.upload.dragInactive":
     "Drag and drop your PDF files here, or click to select files",
-  "import.upload.supportedFormats": "Supported format: PDF",
+  "import.upload.supportedFormats": "English IBKR Trade Confirmation Report (PDF)",
   admin: {
     error: {
       invalidUserId: "Invalid user ID format",

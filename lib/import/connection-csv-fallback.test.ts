@@ -39,5 +39,13 @@ describe('connection CSV fallback', () => {
     for (const key of ['importCsv', 'importStatement', 'rithmicCredentials']) {
       expect(readCopy(locale, `connectionFallback.${key}`), key).toEqual(expect.any(String))
     }
+    const rithmicHeaders = readCopy(locale, 'import.type.rithmicOrders.details')
+    for (const header of ['Qty Filled', 'Avg Fill Price', 'Commission Fill Rate', 'Order Number']) {
+      expect(rithmicHeaders).toContain(header)
+    }
+    for (const key of ['ibkrUnsupported', 'ibkrReadFailed', 'ibkrExtracting', 'ibkrRemoveFile', 'ibkrProcessingSummary', 'ibkrNoClosedTrades']) {
+      expect(readCopy(locale, `connectionFallback.${key}`), key).toEqual(expect.any(String))
+    }
+    expect(readCopy(locale, 'connectionFallback.ibkrExport')).toMatch(/English|anglais/)
   })
 })

@@ -31,13 +31,31 @@ const INITIAL_GATEWAYS: RithmicProtocolGatewayOption[] =
 export function useRithmicProtocolConnectOptions(enabled = true) {
   const [gateways, setGateways] =
     useState<RithmicProtocolGatewayOption[]>(INITIAL_GATEWAYS)
-  const [gatewayId, setGatewayId] = useState('')
-  const [systems, setSystems] = useState<string[]>(() =>
-    getFallbackSystems(RITHMIC_PROTOCOL_CORE_GATEWAY_ID),
-  )
+  const [gatewayId, updateGatewayId] = useState('')
+  const [resolved, setResolved] = useState<{
+    gatewayId: string
+    systems: string[]
+    usedFallback: boolean
+  } | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const [systemName, setSystemName] = useState('')
   const [loadingGateways, setLoadingGateways] = useState(enabled)
-  const [loadingSystems, setLoadingSystems] = useState(false)
+  const currentOptions = resolved?.gatewayId === gatewayId ? resolved : null
+  const systems = currentOptions?.systems ?? []
+  const loadingSystems = enabled && Boolean(gatewayId) && !currentOptions
+
+  function setGatewayId(id: string) {
+    if (id === gatewayId) return
+    setSystemName('')
+    setResolved(null)
+    updateGatewayId(id)
+  }
+
+  function retrySystems() {
+    setSystemName('')
+    setResolved(null)
+    setAttempt((current) => current + 1)
+  }
 
   useEffect(() => {
     if (!enabled) return
@@ -48,17 +66,17 @@ export function useRithmicProtocolConnectOptions(enabled = true) {
         const result = await listRithmicProtocolGateways()
         if (cancelled) return
         if (result.gateways.length === 0) {
-          setGatewayId((current) => current || RITHMIC_PROTOCOL_CORE_GATEWAY_ID)
+          updateGatewayId((current) => current || RITHMIC_PROTOCOL_CORE_GATEWAY_ID)
           return
         }
         setGateways(result.gateways)
-        setGatewayId((current) =>
+        updateGatewayId((current) =>
           result.gateways.some((gateway) => gateway.id === current)
             ? current
             : result.defaultGatewayId,
         )
       } catch {
-        if (!cancelled) setGatewayId((current) => current || RITHMIC_PROTOCOL_CORE_GATEWAY_ID)
+        if (!cancelled) updateGatewayId((current) => current || RITHMIC_PROTOCOL_CORE_GATEWAY_ID)
       } finally {
         if (!cancelled) setLoadingGateways(false)
       }
@@ -73,43 +91,32 @@ export function useRithmicProtocolConnectOptions(enabled = true) {
     let cancelled = false
     void (async () => {
       try {
-        setLoadingSystems(true)
         const result = await listRithmicProtocolSystems(gatewayId)
-        if (cancelled || result.gatewayId !== gatewayId) return
-        if (result.systems.length > 0) {
-          setSystems(result.systems)
-          // Keep the user's pick when it still exists; otherwise clear so they
-          // must choose explicitly (credentials stay disabled until then).
-          setSystemName((current) =>
-            result.systems.includes(current) ? current : '',
-          )
+        if (cancelled) return
+        if (result.gatewayId === gatewayId && result.systems.length > 0) {
+          setResolved(result)
+          return
         }
-      } catch (error) {
-        console.warn('Failed to load Rithmic Protocol systems', error)
-        if (!cancelled) {
-          const fallback = getFallbackSystems(gatewayId)
-          setSystems(fallback)
-          setSystemName((current) =>
-            fallback.includes(current) ? current : '',
-          )
-        }
-      } finally {
-        if (!cancelled) setLoadingSystems(false)
+      } catch {
+        // The server action itself can fail before returning its fallback.
       }
+      if (!cancelled) setResolved({ gatewayId, systems: getFallbackSystems(gatewayId), usedFallback: true })
     })()
     return () => {
       cancelled = true
     }
-  }, [enabled, gatewayId])
+  }, [enabled, gatewayId, attempt])
 
   return {
     gateways,
     gatewayId,
     setGatewayId,
     systems,
-    systemName,
+    systemName: systems.includes(systemName) ? systemName : '',
     setSystemName,
     loadingGateways,
     loadingSystems,
+    usedFallback: currentOptions?.usedFallback ?? false,
+    retrySystems,
   }
 }

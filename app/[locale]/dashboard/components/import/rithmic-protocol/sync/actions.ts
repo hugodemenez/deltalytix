@@ -161,13 +161,14 @@ export async function listRithmicProtocolSystems(gatewayId?: string): Promise<{
   systems: string[]
   gatewayId: string
   gatewayUri: string
+  usedFallback: boolean
 }> {
   const gateway = resolveGateway(gatewayId)
   const gatewayUri = gatewayUriFor(gateway)
   try {
     const systems = await fetchAvailableSystems(gatewayUri, Date.now() + 5_000)
     if (systems.systems.length > 0) {
-      return { systems: systems.systems, gatewayId: gateway.id, gatewayUri }
+      return { systems: systems.systems, gatewayId: gateway.id, gatewayUri, usedFallback: false }
     }
   } catch (error) {
     const failure = classifyConnectionError(error)
@@ -177,6 +178,7 @@ export async function listRithmicProtocolSystems(gatewayId?: string): Promise<{
     systems: getFallbackSystems(gateway.id),
     gatewayId: gateway.id,
     gatewayUri,
+    usedFallback: true,
   }
 }
 
@@ -217,20 +219,19 @@ export async function authenticateRithmicProtocol(
       throw new ConnectionError('MISSING_APP_CONFIG', 'ENCRYPTION_KEY_MISSING', 'storage')
     }
 
-    const probe = await fetchAvailableSystems(resolvedUri, Date.now() + 5_000).catch((error) => {
+    const deadlineMs = Date.now() + 30_000
+    const probe = await fetchAvailableSystems(resolvedUri, deadlineMs - 25_000).catch((error) => {
       const failure = classifyConnectionError(error)
       logger.warn(`System-info probe failed gateway=${gateway.id} errorCode=${failure.code} upstreamCode=${failure.upstreamCode}`)
       return { systems: [] as string[], peerAddress: undefined }
     })
-    analytics.system_name = probe.systems.find((name) => name === normalizedSystemName) ?? analytics.system_name
-
     const result = await connectAndListAccounts({
       gatewayUri: resolvedUri,
       systemName: normalizedSystemName,
       username,
       password,
       pinAddress: probe.peerAddress,
-      deadlineMs: Date.now() + 25_000,
+      deadlineMs,
     })
 
     if (result.accounts.length === 0) {

@@ -2,7 +2,6 @@ import { classifyConnectionError, ConnectionError } from '@/lib/connection-error
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { lookup as dnsLookup } from 'node:dns/promises'
 import type { Socket } from 'node:net'
 import protobuf from 'protobufjs'
 import WebSocket, { type ClientOptions } from 'ws'
@@ -300,6 +299,7 @@ export class RithmicProtocolClient {
     gatewayUri: string,
     options?: { pinAddress?: string; deadlineMs?: number },
   ): Promise<void> {
+    throwIfPastDeadline(options?.deadlineMs)
     this.root = await loadRoot()
     const uri = normalizeGatewayUri(gatewayUri)
     this.gatewayUri = uri
@@ -317,16 +317,6 @@ export class RithmicProtocolClient {
       ? `wss://${pin.includes(':') ? `[${pin}]` : pin}:${parsed.port || '443'}`
       : uri
 
-    try {
-      const records = await dnsLookup(servername, { all: true })
-      console.log(
-        `[RITHMIC-PROTOCOL] dns ${servername} ${records.map((record) => `${record.family === 6 ? 'AAAA' : 'A'}:${record.address}`).join(' ') || '(none)'}`,
-      )
-    } catch (error) {
-      console.warn(
-        `[RITHMIC-PROTOCOL] dns ${servername} failed: ${error instanceof Error ? error.message : error}`,
-      )
-    }
     if (pin) {
       console.log(`[RITHMIC-PROTOCOL] pinning websocket to ${connectUrl} SNI=${servername}`)
     }
@@ -347,20 +337,12 @@ export class RithmicProtocolClient {
         options?.deadlineMs != null
           ? remainingMessageWait(options.deadlineMs)
           : null
-      const timer =
-        waitMs != null
-          ? setTimeout(() => {
-              cleanup()
-              try {
-                ws.terminate()
-              } catch {
-                ws.close()
-              }
-              reject(
-                new Error(`Timed out waiting for Rithmic message after ${waitMs}ms`),
-              )
-            }, waitMs)
-          : null
+      const onTimeout = () => {
+        cleanup()
+        reject(new ConnectionError('BROKER_TIMEOUT', 'RITHMIC_SOCKET_TIMEOUT'))
+        ws.terminate()
+      }
+      const timer = waitMs != null ? setTimeout(onTimeout, waitMs) : null
 
       const onError = (error: Error) => {
         const failure = classifyConnectionError(error)
@@ -372,6 +354,10 @@ export class RithmicProtocolClient {
         reject(error)
       }
       const onOpen = () => {
+        if (options?.deadlineMs != null && Date.now() >= options.deadlineMs) {
+          onTimeout()
+          return
+        }
         const socket = (ws as unknown as { _socket?: Socket })._socket
         this.peerAddress = socket?.remoteAddress
         console.log(`[RITHMIC-PROTOCOL] websocket open ${uri} ${describeWebSocket(ws)}`)

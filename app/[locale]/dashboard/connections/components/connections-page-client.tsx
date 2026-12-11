@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -922,7 +923,6 @@ type TradovateOAuthPending = {
   resolvedExternalId?: string
 }
 
-const CONNECTIONS_PAGE_CACHE_KEY = 'connections_page_cache_v1'
 
 function reviveDate(value: unknown): Date | null {
   if (value == null) return null
@@ -976,15 +976,6 @@ async function fetchConnectionsPageData(): Promise<ConnectionsPageData> {
     throw new Error('CONNECTIONS_LOAD_FAILED:invalid_payload')
   }
   return reviveConnectionsPageData(json)
-}
-
-function writeConnectionsPageCache(data: ConnectionsPageData) {
-  if (typeof window === 'undefined') return
-  try {
-    sessionStorage.setItem(CONNECTIONS_PAGE_CACHE_KEY, JSON.stringify(data))
-  } catch {
-    // quota / private mode — ignore
-  }
 }
 
 function readOAuthPendingFromSession(
@@ -1177,7 +1168,6 @@ export function ConnectionsPageClient({
     try {
       const next = await fetchConnectionsPageData()
       setData(next)
-      writeConnectionsPageCache(next)
       await Promise.allSettled([loadTradovate(), loadDxFeed()])
     } catch (error) {
       console.error(error)
@@ -1208,6 +1198,14 @@ export function ConnectionsPageClient({
 
   // The server checks the state against the authenticated session cookie.
   // Browser storage only reserves the correct row during the redirect.
+  useLayoutEffect(() => {
+    if (oauthCallbackHandled.current) return
+    const pending = readOAuthPendingFromSession(searchParams)
+    // Reserve the reconnect row before the browser paints the server-seeded list.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (pending) setOauthPending(pending)
+  }, [searchParams])
+
   useEffect(() => {
     const code = searchParams.get('code')
     const state = searchParams.get('state')
@@ -1260,7 +1258,6 @@ export function ConnectionsPageClient({
         ])
         if (refreshed.status === 'fulfilled') {
           setData(refreshed.value)
-          writeConnectionsPageCache(refreshed.value)
         }
       } catch (error) {
         const { code: failure } = classifyConnectionError(error)

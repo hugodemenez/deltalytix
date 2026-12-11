@@ -282,6 +282,8 @@ export function RithmicProtocolConnectForm({
     setSystemName,
     loadingGateways,
     loadingSystems,
+    usedFallback,
+    retrySystems,
   } = useRithmicProtocolConnectOptions(enabled)
   const selectedGateway = gateways.find((gateway) => gateway.id === gatewayId)
   const gatewayLabel = selectedGateway?.label ?? gatewayId
@@ -308,7 +310,7 @@ export function RithmicProtocolConnectForm({
   const validateForm = useCallback(() => {
     const errors: RithmicFieldErrors = {}
 
-    if (!systemName) {
+    if (!systems.includes(systemName)) {
       errors.system = t('rithmicProtocolSync.error.systemRequired')
     }
     if (!username.trim()) {
@@ -347,7 +349,7 @@ export function RithmicProtocolConnectForm({
     }
 
     return Object.keys(errors).length === 0
-  }, [historyStartDate, password, systemName, t, username])
+  }, [historyStartDate, password, systemName, systems, t, username])
 
   const handleConnect = useCallback(async () => {
     const connectedUsername = username
@@ -414,7 +416,7 @@ export function RithmicProtocolConnectForm({
       className="flex w-full min-w-0 flex-col space-y-5 overflow-x-hidden"
       onSubmit={(e) => {
         e.preventDefault()
-        if (validateForm()) void handleConnect()
+        if (!isLoading && !loadingGateways && !loadingSystems && validateForm()) void handleConnect()
       }}
       autoComplete="on"
       noValidate
@@ -434,7 +436,7 @@ export function RithmicProtocolConnectForm({
         <Select
           value={gatewayId}
           onValueChange={setGatewayId}
-          disabled={loadingGateways || gateways.length === 0}
+          disabled={isLoading || loadingGateways || gateways.length === 0}
         >
           <SelectTrigger
             id="rithmic-protocol-gateway"
@@ -474,7 +476,7 @@ export function RithmicProtocolConnectForm({
               setSystemName(system)
               clearFieldError('system')
             }}
-            disabled={loadingGateways}
+            disabled={isLoading || loadingGateways}
             loading={loadingSystems}
             triggerRef={systemTriggerRef}
             invalid={Boolean(fieldErrors.system)}
@@ -487,6 +489,14 @@ export function RithmicProtocolConnectForm({
             message={fieldErrors.system}
           />
         </div>
+        {usedFallback && (
+          <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground" role="status">
+            {t('rithmicProtocolSync.addAccount.systemFallback')}
+            <Button type="button" variant="link" size="sm" onClick={retrySystems} disabled={isLoading}>
+              {t('rithmicProtocolSync.addAccount.retrySystems')}
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className="min-w-0 space-y-2">
@@ -632,7 +642,7 @@ export function RithmicProtocolConnectForm({
 
       <button
         type="submit"
-        disabled={isLoading}
+        disabled={isLoading || loadingGateways || loadingSystems}
         className={primaryButtonClassName}
       >
         {isLoading ? (
