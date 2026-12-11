@@ -1,6 +1,7 @@
 import { tradeSchema, orderSchema } from './schema'
-import { type FinancialInstrument } from '../extract-orders/schema'
+import { financialInstrumentSchema, type FinancialInstrument } from '../extract-orders/schema'
 import { z } from 'zod/v3';
+import { jsonError } from '@/lib/api/json-error'
 
 export const maxDuration = 60 // Allow up to 60 seconds for AI processing
 
@@ -14,19 +15,15 @@ function matchOrdersWithFIFO(orders: Order[], instruments: FinancialInstrument[]
   );
   
   const trades: Trade[] = [];
-  const openPositions: Map<string, Order[]> = new Map(); // symbol -> orders
+  const openPositions = new Map<string, Order[]>()
   
   for (const order of sortedOrders) {
     const symbol = order.rawSymbol;
-    
-    if (!openPositions.has(symbol)) {
-      openPositions.set(symbol, []);
-    }
-    
-    const symbolOrders = openPositions.get(symbol)!;
+    const positionKey = JSON.stringify([order.accountNumber, symbol])
+    const symbolOrders = openPositions.get(positionKey) ?? []
+    openPositions.set(positionKey, symbolOrders)
     
     // Try to match with existing opposite position
-    let matched = false;
     
     for (let i = 0; i < symbolOrders.length; i++) {
       const existingOrder = symbolOrders[i];
@@ -104,7 +101,6 @@ function matchOrdersWithFIFO(orders: Order[], instruments: FinancialInstrument[]
           symbolOrders.splice(i, 1);
         }
         
-        matched = true;
         break;
       }
     }
@@ -121,64 +117,23 @@ function matchOrdersWithFIFO(orders: Order[], instruments: FinancialInstrument[]
   return trades;
 }
 
+const fifoRequestSchema = z.object({
+  orders: orderSchema.array(),
+  instruments: financialInstrumentSchema.array(),
+})
+
 export async function POST(request: Request) {
-    try {
-        const json = await request.json()
-        const { orders, instruments } = json
+  const parsed = fifoRequestSchema.safeParse(await request.json().catch(() => null))
+  if (!parsed.success) {
+    return jsonError({
+      code: 'bad_request',
+      message: 'Valid orders and instruments are required.',
+      hint: 'Use the orders and instruments returned by statement extraction.',
+      request,
+    })
+  }
 
-        if (!orders || !Array.isArray(orders)) {
-            return new Response(JSON.stringify({ error: 'No orders provided or invalid format' }), {
-                status: 400,
-                headers: { "Content-Type": "application/json" },
-            });
-        }
-
-        if (!instruments || !Array.isArray(instruments)) {
-            return new Response(JSON.stringify({ error: 'No instruments provided or invalid format' }), {
-                status: 400,
-                headers: { "Content-Type": "application/json" },
-            });
-        }
-
-        // Validate orders
-        const validOrders = orders.filter((order: any) => {
-            try {
-                orderSchema.parse(order);
-                return true;
-            } catch (error) {
-                console.warn('Order validation failed:', error, 'Order:', order);
-                return false;
-            }
-        });
-
-        console.log(`Processing ${validOrders.length} valid orders with ${instruments.length} instruments`);
-
-        // Match orders using custom FIFO algorithm
-        const trades = matchOrdersWithFIFO(validOrders, instruments);
-
-        console.log(`Generated ${trades.length} trades`);
-
-        // Validate trades
-        const validTrades = trades.filter((trade: Trade) => {
-            try {
-                tradeSchema.parse(trade);
-                return true;
-            } catch (error) {
-                console.warn('Trade validation failed:', error, 'Trade:', trade);
-                return false;
-            }
-        });
-
-        return new Response(JSON.stringify(validTrades), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-        });
-
-    } catch (error) {
-        console.error('Error processing request:', error);
-        return new Response(JSON.stringify({ error: error instanceof Error ? error.message : 'Failed to process request' }), {
-            status: 500,
-            headers: { "Content-Type": "application/json" },
-        });
-    }
-} 
+  const { orders, instruments } = parsed.data
+  const trades = matchOrdersWithFIFO(orders, instruments)
+  return Response.json(trades.filter((trade) => tradeSchema.safeParse(trade).success))
+}

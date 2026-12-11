@@ -1,7 +1,7 @@
+import { classifyConnectionError, ConnectionError } from '@/lib/connection-errors'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { lookup as dnsLookup } from 'node:dns/promises'
 import type { Socket } from 'node:net'
 import protobuf from 'protobufjs'
 import WebSocket, { type ClientOptions } from 'ws'
@@ -288,6 +288,7 @@ export class RithmicProtocolClient {
     timeout: NodeJS.Timeout
   }> = []
   private closed = false
+  private socketError: Error | undefined
   private inboundCount = 0
   private lastInboundTemplateId: number | undefined
   private gatewayUri = ''
@@ -298,12 +299,14 @@ export class RithmicProtocolClient {
     gatewayUri: string,
     options?: { pinAddress?: string; deadlineMs?: number },
   ): Promise<void> {
+    throwIfPastDeadline(options?.deadlineMs)
     this.root = await loadRoot()
     const uri = normalizeGatewayUri(gatewayUri)
     this.gatewayUri = uri
     this.inboundCount = 0
     this.lastInboundTemplateId = undefined
     this.closed = false
+    this.socketError = undefined
     this.sessionOpen = false
     this.peerAddress = undefined
 
@@ -314,16 +317,6 @@ export class RithmicProtocolClient {
       ? `wss://${pin.includes(':') ? `[${pin}]` : pin}:${parsed.port || '443'}`
       : uri
 
-    try {
-      const records = await dnsLookup(servername, { all: true })
-      console.log(
-        `[RITHMIC-PROTOCOL] dns ${servername} ${records.map((record) => `${record.family === 6 ? 'AAAA' : 'A'}:${record.address}`).join(' ') || '(none)'}`,
-      )
-    } catch (error) {
-      console.warn(
-        `[RITHMIC-PROTOCOL] dns ${servername} failed: ${error instanceof Error ? error.message : error}`,
-      )
-    }
     if (pin) {
       console.log(`[RITHMIC-PROTOCOL] pinning websocket to ${connectUrl} SNI=${servername}`)
     }
@@ -344,29 +337,27 @@ export class RithmicProtocolClient {
         options?.deadlineMs != null
           ? remainingMessageWait(options.deadlineMs)
           : null
-      const timer =
-        waitMs != null
-          ? setTimeout(() => {
-              cleanup()
-              try {
-                ws.terminate()
-              } catch {
-                ws.close()
-              }
-              reject(
-                new Error(`Timed out waiting for Rithmic message after ${waitMs}ms`),
-              )
-            }, waitMs)
-          : null
-
-      const onError = (err: Error) => {
-        console.warn(
-          `[RITHMIC-PROTOCOL] websocket error ${uri}: ${err.message}`,
-        )
+      const onTimeout = () => {
         cleanup()
-        reject(err)
+        reject(new ConnectionError('BROKER_TIMEOUT', 'RITHMIC_SOCKET_TIMEOUT'))
+        ws.terminate()
+      }
+      const timer = waitMs != null ? setTimeout(onTimeout, waitMs) : null
+
+      const onError = (error: Error) => {
+        const failure = classifyConnectionError(error)
+        console.warn(
+          `[RITHMIC-PROTOCOL] websocket error errorCode=${failure.code} upstreamCode=${failure.upstreamCode}`,
+        )
+        this.rejectWaiters(error)
+        cleanup()
+        reject(error)
       }
       const onOpen = () => {
+        if (options?.deadlineMs != null && Date.now() >= options.deadlineMs) {
+          onTimeout()
+          return
+        }
         const socket = (ws as unknown as { _socket?: Socket })._socket
         this.peerAddress = socket?.remoteAddress
         console.log(`[RITHMIC-PROTOCOL] websocket open ${uri} ${describeWebSocket(ws)}`)
@@ -376,11 +367,10 @@ export class RithmicProtocolClient {
       const cleanup = () => {
         if (timer) clearTimeout(timer)
         ws.off('open', onOpen)
-        ws.off('error', onError)
       }
 
       ws.once('open', onOpen)
-      ws.once('error', onError)
+      ws.on('error', onError)
 
       ws.on('message', (data) => {
         try {
@@ -399,16 +389,6 @@ export class RithmicProtocolClient {
               `[RITHMIC-PROTOCOL] inbound template=${base.templateId} bytes=${raw.length} n=${this.inboundCount}`,
             )
           }
-          if (base.templateId === RithmicTemplateId.REJECT) {
-            const rejected = decodeMessage<{ rpCode?: string[] }>(
-              this.root!,
-              'rti.Reject',
-              raw,
-            )
-            console.warn(
-              `[RITHMIC-PROTOCOL] reject rp_code=${rpMessage(rejected.rpCode)}`,
-            )
-          }
           const msg: InboundMessage = {
             templateId: base.templateId,
             raw,
@@ -420,28 +400,58 @@ export class RithmicProtocolClient {
           } else {
             this.queue.push(msg)
           }
-        } catch (error) {
-          console.error('[RITHMIC-PROTOCOL] Failed to decode inbound message', error)
+        } catch {
+          this.rejectWaiters(new ConnectionError('BROKER_RESPONSE_INVALID', 'RITHMIC_DECODE_ERROR'))
         }
       })
 
       ws.on('close', (code, reason) => {
         this.closed = true
+        const failure = classifyConnectionError(`Rithmic WebSocket closed (${code} ${reason.toString()})`)
+        const socketError = new ConnectionError(failure.code, `RITHMIC_WS_${code}`)
+        if (failure.code === 'BROKER_PERMISSION_DENIED') this.socketError = socketError
+        // A normal close with nothing waiting is our own disconnect, not a failure.
+        const expectedClose = this.waiters.length === 0 && (code === 1000 || code === 1005)
         console.log(
-          `[RITHMIC-PROTOCOL] websocket close ${uri} code=${code} reason=${reason?.toString() || '(none)'} inbound=${this.inboundCount}`,
+          expectedClose
+            ? `[RITHMIC-PROTOCOL] websocket closed code=${code} inbound=${this.inboundCount}`
+            : `[RITHMIC-PROTOCOL] websocket closed errorCode=${failure.code} upstreamCode=${socketError.upstreamCode} inbound=${this.inboundCount}`,
         )
-        while (this.waiters.length > 0) {
-          const waiter = this.waiters.shift()
-          if (!waiter) break
-          clearTimeout(waiter.timeout)
-          waiter.reject(
-            new Error(
-              `Rithmic WebSocket closed (${code} ${reason?.toString() || 'no reason'}) inbound=${this.inboundCount}`,
-            ),
-          )
-        }
+        this.rejectWaiters(socketError)
+        cleanup()
+        reject(socketError)
       })
     })
+  }
+
+  private rejectWaiters(error: Error) {
+    this.socketError ??= error
+    for (const waiter of this.waiters.splice(0)) {
+      clearTimeout(waiter.timeout)
+      waiter.reject(error)
+    }
+  }
+
+  private async rejectedLogin(rpCode: unknown): Promise<never> {
+    const failure = classifyConnectionError(`Rithmic login rejected: ${rpMessage(rpCode)}`)
+    if (failure.code === 'BROKER_REJECTED' && this.ws && !this.closed) {
+      // Some gateways follow an opaque ResponseLogin code with a close reason.
+      const socket = this.ws
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          clearTimeout(timer)
+          socket.off('close', finish)
+          resolve()
+        }
+        const timer = setTimeout(finish, 150)
+        socket.once('close', finish)
+      })
+    }
+    const closeCode = classifyConnectionError(this.socketError).code
+    const code = failure.code === 'BROKER_REJECTED' && closeCode === 'BROKER_PERMISSION_DENIED'
+      ? closeCode
+      : failure.code
+    throw new ConnectionError(code, 'RITHMIC_LOGIN_REJECTED')
   }
 
   private takeQueued(): InboundMessage[] {
@@ -454,6 +464,7 @@ export class RithmicProtocolClient {
     if (this.queue.length > 0) {
       return this.queue.shift()!
     }
+    if (this.socketError) throw this.socketError
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         const idx = this.waiters.findIndex((w) => w.timeout === timeout)
@@ -473,6 +484,7 @@ export class RithmicProtocolClient {
 
   private async send(typeName: string, payload: Record<string, unknown>) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.root) {
+      if (this.socketError) throw this.socketError
       throw new Error('Rithmic Protocol client is not connected')
     }
     const buf = encodeMessage(this.root, typeName, payload)
@@ -500,11 +512,11 @@ export class RithmicProtocolClient {
       password,
       appName: getRithmicProtocolAppName(),
       appVersion: getRithmicProtocolAppVersion(),
-      systemName: params.systemName,
+      systemName: params.systemName.trim(),
       infraType: params.infraType ?? ORDER_PLANT,
     })
     console.log(
-      `[RITHMIC-PROTOCOL] login sent system=${params.systemName} infra=${params.infraType ?? ORDER_PLANT} ` +
+      `[RITHMIC-PROTOCOL] login sent system_len=${params.systemName.length} infra=${params.infraType ?? ORDER_PLANT} ` +
         `app=${getRithmicProtocolAppName()}@${getRithmicProtocolAppVersion()} ` +
         `user_len=${user.length} password_len=${password.length}`,
     )
@@ -513,11 +525,12 @@ export class RithmicProtocolClient {
     try {
       msg = await this.nextMessage(messageWaitMs(params.deadlineMs))
     } catch (error) {
+      if (error instanceof ConnectionError) throw error
       const detail = error instanceof Error ? error.message : String(error)
       const hint = process.env.GITHUB_ACTIONS
         ? ' Same IPv4 peer answered system-info; RequestLogin got zero bytes back. GitHub-hosted runners egress from Azure; in-app reconnect goes through Vercel. Rithmic does not offer a customer IP allowlist — this is a network path difference.'
         : ' Check system name, app name/version, password, and that this peer can complete Protocol login.'
-      throw new Error(`Rithmic login got no ResponseLogin. ${detail}.${hint}`)
+      throw new Error(`Rithmic login got no ResponseLogin. ${detail}.${hint}`, { cause: error })
     }
     if (msg.templateId === RithmicTemplateId.REJECT) {
       const rejected = decodeMessage<{ rpCode?: string[] }>(
@@ -525,7 +538,7 @@ export class RithmicProtocolClient {
         'rti.Reject',
         msg.raw,
       )
-      throw new Error(`Rithmic login rejected: ${rpMessage(rejected.rpCode)}`)
+      return this.rejectedLogin(rejected.rpCode)
     }
     if (msg.templateId !== RithmicTemplateId.LOGIN_RESPONSE) {
       throw new Error(`Unexpected login response template ${msg.templateId}`)
@@ -538,7 +551,7 @@ export class RithmicProtocolClient {
     }>(this.root!, 'rti.ResponseLogin', msg.raw)
 
     if (!rpOk(decoded.rpCode)) {
-      throw new Error(`Rithmic login failed: ${rpMessage(decoded.rpCode)}`)
+      return this.rejectedLogin(decoded.rpCode)
     }
 
     this.sessionOpen = true
@@ -569,7 +582,8 @@ export class RithmicProtocolClient {
       userType?: number
     }>(this.root!, 'rti.ResponseLoginInfo', msg.raw)
     if (!rpOk(decoded.rpCode)) {
-      throw new Error(`Login info failed: ${rpMessage(decoded.rpCode)}`)
+      const failure = classifyConnectionError(rpMessage(decoded.rpCode))
+      throw new ConnectionError(failure.code === 'UNKNOWN' ? 'BROKER_REJECTED' : failure.code, 'RITHMIC_LOGIN_INFO_REJECTED')
     }
     return {
       fcmId: decoded.fcmId,
@@ -594,11 +608,9 @@ export class RithmicProtocolClient {
     })
 
     const accounts: RithmicProtocolAccount[] = []
-    let responseCount = 0
     for (;;) {
       const msg = await this.nextMessage(messageWaitMs(params.deadlineMs))
       if (msg.templateId === RithmicTemplateId.ACCOUNT_LIST_RESPONSE) {
-        responseCount += 1
         const decoded = decodeMessage<{
           rpCode?: string[]
           rqHandlerRpCode?: string[]
@@ -623,7 +635,8 @@ export class RithmicProtocolClient {
         // Final response carries rp_code; intermediate rows use rq_handler_rp_code.
         if (Array.isArray(decoded.rpCode) && decoded.rpCode.length > 0) {
           if (!rpOk(decoded.rpCode)) {
-            throw new Error(`Account list failed: ${rpMessage(decoded.rpCode)}`)
+            const failure = classifyConnectionError(rpMessage(decoded.rpCode))
+            throw new ConnectionError(failure.code === 'UNKNOWN' ? 'BROKER_REJECTED' : failure.code, 'RITHMIC_ACCOUNT_LIST_REJECTED')
           }
           break
         }
@@ -631,7 +644,7 @@ export class RithmicProtocolClient {
       }
 
       if (msg.templateId === RithmicTemplateId.REJECT) {
-        throw new Error('Account list rejected by Rithmic')
+        throw new ConnectionError('BROKER_REJECTED', 'RITHMIC_ACCOUNT_LIST_REJECTED')
       }
 
       // Ignore unrelated push messages during account list.
@@ -1387,12 +1400,12 @@ export class RithmicProtocolClient {
    * Pre-login probe: RequestRithmicSystemInfo → list of system_name values.
    * Rithmic expects this on a short-lived connection before RequestLogin.
    */
-  async requestSystemInfo(): Promise<string[]> {
+  async requestSystemInfo(deadlineMs?: number): Promise<string[]> {
     await this.send('rti.RequestRithmicSystemInfo', {
       templateId: RithmicTemplateId.RITHMIC_SYSTEM_INFO_REQUEST,
       userMsg: ['deltalytix-system-info'],
     })
-    const msg = await this.nextMessage()
+    const msg = await this.nextMessage(messageWaitMs(deadlineMs))
     if (msg.templateId !== RithmicTemplateId.RITHMIC_SYSTEM_INFO_RESPONSE) {
       throw new Error(`Unexpected system info template ${msg.templateId}`)
     }
@@ -1448,11 +1461,12 @@ export class RithmicProtocolClient {
  */
 export async function fetchAvailableSystems(
   gatewayUri: string,
+  deadlineMs?: number,
 ): Promise<{ systems: string[]; peerAddress?: string }> {
   const client = new RithmicProtocolClient()
   try {
-    await client.connect(gatewayUri)
-    const systems = await client.requestSystemInfo()
+    await client.connect(gatewayUri, { deadlineMs })
+    const systems = await client.requestSystemInfo(deadlineMs)
     return { systems, peerAddress: client.peerAddress }
   } finally {
     await client.disconnect()
@@ -1468,6 +1482,7 @@ export async function connectAndListAccounts(params: {
   deadlineMs?: number
 }): Promise<RithmicProtocolConnectResult> {
   const client = new RithmicProtocolClient()
+  let step: 'credentials_submit' | 'account_fetch' = 'credentials_submit'
   try {
     await client.connect(params.gatewayUri, {
       pinAddress: params.pinAddress,
@@ -1479,6 +1494,7 @@ export async function connectAndListAccounts(params: {
       password: params.password,
       deadlineMs: params.deadlineMs,
     })
+    step = 'account_fetch'
     const info = await client.loginInfo({ deadlineMs: params.deadlineMs })
     const accounts = await client.listAccounts({
       fcmId: info.fcmId || login.fcmId,
@@ -1492,6 +1508,9 @@ export async function connectAndListAccounts(params: {
       ibId: info.ibId || login.ibId,
       uniqueUserId: login.uniqueUserId,
     }
+  } catch (error) {
+    const failure = classifyConnectionError(error, step)
+    throw new ConnectionError(failure.code, failure.upstreamCode, step)
   } finally {
     await client.close()
   }

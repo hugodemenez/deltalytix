@@ -1,5 +1,9 @@
 'use server'
 
+import { classifyConnectionError, connectionHttpError, ConnectionError, type ConnectionStep } from '@/lib/connection-errors'
+import { captureServerConnection } from '@/lib/connection-analytics-server'
+import { hasConnectionTokenEncryptionKey } from '@/lib/connection-token-crypto'
+
 import { createClient } from '@/server/auth'
 import { saveTradesAction } from '@/server/database'
 import { Trade } from '@/prisma/generated/prisma/client'
@@ -102,8 +106,7 @@ function sleep(ms: number): Promise<void> {
 /**
  * `fetch` wrapper that retries on rate limiting (429). When the server sends a
  * numeric `Retry-After` header we wait exactly that long; otherwise we fall
- * back to a simple exponential backoff. Every 429 is logged with its full
- * headers so we can learn DxFeed's actual rate-limit contract. Any other
+ * back to a simple exponential backoff. Any other
  * response is returned as-is.
  */
 async function fetchWithRetry(
@@ -121,10 +124,9 @@ async function fetchWithRetry(
     }
 
     const retryAfter = response.headers.get('Retry-After')
-    const headers = Object.fromEntries(response.headers.entries())
     logger.warn(
       `Rate limited (429)${label} [attempt ${attempt + 1}/${DXFEED_MAX_RETRIES}]. ` +
-        `Retry-After=${retryAfter ?? 'none'}; headers=${JSON.stringify(headers)}`,
+        `Retry-After seconds=${Number(retryAfter) || 0}`,
     )
 
     const retryAfterSeconds = Number(retryAfter)
@@ -176,40 +178,41 @@ export async function authenticateDxFeed(
   login: string,
   password: string,
   _requestedPropFirmId?: string,
-  options?: TrustedActor,
+  options?: TrustedActor & { sourceUi?: 'connect_view' | 'credentials_manager' },
 ): Promise<DxFeedActionResult> {
-  try {
-    if (!DXFEED_AUTH_URL || !DXFEED_PLATFORM_KEY) {
-      return { error: DxFeedErrorCode.CONFIG_NOT_SET }
-    }
+  let userId = trustedUserId(options) ?? undefined
+  let step: ConnectionStep = 'credentials_submit'
+  const environment = DXFEED_ENVIRONMENT === 0 ? 'production' : 'demo'
+  const analytics = {
+    environment,
+    source_ui: options?.sourceUi === 'connect_view' || options?.sourceUi === 'credentials_manager'
+      ? options.sourceUi : undefined,
+  }
 
-    let userId = trustedUserId(options)
+  try {
     if (!userId) {
       const supabase = await createClient()
-      const { data: { user }, error: authError } = await supabase.auth.getUser()
-      if (authError || !user) {
-        return { error: DxFeedErrorCode.USER_NOT_AUTHENTICATED }
-      }
-      userId = user.id
+      const { data: { user } } = await supabase.auth.getUser()
+      userId = user?.id
     }
-    if (!userId) {
-      return { error: DxFeedErrorCode.USER_NOT_AUTHENTICATED }
-    }
+    if (!userId) throw new ConnectionError('USER_NOT_AUTHENTICATED', 'SESSION_MISSING')
     const resolvedUserId = userId
 
-    const environment = DXFEED_ENVIRONMENT === 0 ? 'production' : 'demo'
-    const authLogContext = `userId=${resolvedUserId} environment=${environment}`
+    if (!DXFEED_AUTH_URL || !DXFEED_PLATFORM_KEY || ![0, 1].includes(DXFEED_ENVIRONMENT) || !hasConnectionTokenEncryptionKey()) {
+      throw new ConnectionError('MISSING_APP_CONFIG', 'DXFEED_CONFIG_NOT_SET')
+    }
+    if (!login.trim() || !password) {
+      throw new ConnectionError('INVALID_CREDENTIALS', 'CREDENTIALS_REQUIRED')
+    }
 
     const body: DxFeedLoginRequest = {
-      login,
+      login: login.trim(),
       password,
       environment: DXFEED_ENVIRONMENT, // 0=Production, 1=Staging (demo)
       version: 3,
       withDetails: true,
       connectOnlyTrading: true,
     }
-
-    logger.info(`Sending auth request (${authLogContext})`)
 
     const response = await fetch(DXFEED_AUTH_URL, {
       method: 'POST',
@@ -218,69 +221,53 @@ export async function authenticateDxFeed(
         'PltfKey': DXFEED_PLATFORM_KEY,
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
     })
 
     if (!response.ok) {
-      const text = await response.text()
-      logger.error(
-        `Auth request failed with status ${response.status} ` +
-          `errorCode=${DxFeedErrorCode.AUTH_HTTP_ERROR} (${authLogContext})`,
-      )
-      return {
-        error: DxFeedErrorCode.AUTH_HTTP_ERROR,
-        errorParams: {
-          status: response.status,
-          detail: text?.slice(0, 200) || response.statusText,
-        },
-      }
+      throw new ConnectionError(connectionHttpError(response.status) ?? 'BROKER_REJECTED', `DXFEED_HTTP_${response.status}`)
     }
 
     const authResponse: DxFeedLoginResponse = await response.json()
     const data = authResponse.data
 
-    if (!authResponse.success || !data?.tradingRestReportToken) {
-      return {
-        error: DxFeedErrorCode.AUTH_REJECTED,
-        errorParams: { reason: authResponse.message || 'Authentication failed' },
-      }
+    if (!authResponse.success) {
+      const failure = classifyConnectionError(authResponse.message)
+      throw new ConnectionError(failure.code === 'UNKNOWN' ? 'BROKER_REJECTED' : failure.code, 'DXFEED_AUTH_REJECTED')
+    }
+    if (!data?.tradingRestReportToken) {
+      throw new ConnectionError('BROKER_RESPONSE_INVALID', 'DXFEED_REPORT_TOKEN_MISSING')
     }
 
     const tokenExpiresAt = getDxFeedTokenExpiryFromProvider(
       data.tradingRestTokenExpiration,
     )
     if (!tokenExpiresAt) {
-      return {
-        error: DxFeedErrorCode.AUTH_REJECTED,
-        errorParams: { reason: 'DxFeed did not return a valid report token expiration' },
-      }
+      throw new ConnectionError('BROKER_RESPONSE_INVALID', 'DXFEED_TOKEN_EXPIRY_INVALID')
     }
 
     const historicalHost = normalizeDxFeedHistoricalHost(data.tradingRestReportHost)
-
     if (!historicalHost) {
-      logger.warn('DxFeed v2 auth response did not include the historical report host')
-      return { error: DxFeedErrorCode.HISTORICAL_HOST_UNRESOLVED }
+      throw new ConnectionError('BROKER_RESPONSE_INVALID', 'DXFEED_HISTORICAL_HOST_UNRESOLVED')
     }
 
     const detectedFirm = detectDxFeedPropFirmFromHost(historicalHost)
     const authName = data.propfirmName?.trim()
     const propfirmName = authName || detectedFirm?.name || 'DxFeed'
-    const propFirmId =
-      detectedFirm?.id || normalizeDxFeedPropfirmKey(authName) || 'dxfeed'
+    const propFirmId = detectedFirm?.id || normalizeDxFeedPropfirmKey(authName) || 'dxfeed'
 
-    logger.info(
-      `Auth successful for ${propfirmName} (${authLogContext} historicalHost=${historicalHost})`,
-    )
-
+    step = 'account_fetch'
     const reportAccessToken = data.tradingRestReportToken
-
     const accountsResult = await getDxFeedAccounts(reportAccessToken, historicalHost)
-
-    if (!accountsResult.ok && accountsResult.unauthorized) {
-      return { error: DxFeedErrorCode.TOKEN_EXPIRED }
+    if (!accountsResult.ok) {
+      throw new ConnectionError(
+        accountsResult.failureCode ?? connectionHttpError(accountsResult.status) ?? 'BROKER_REJECTED',
+        accountsResult.upstreamCode ?? `DXFEED_ACCOUNTS_HTTP_${accountsResult.status}`,
+      )
     }
 
-    const accounts = accountsResult.ok ? accountsResult.accounts : []
+    const accounts = accountsResult.accounts
+    if (!accounts.length) throw new ConnectionError('NO_ACCOUNTS', 'DXFEED_EMPTY_ACCOUNTS')
     const accountNumbers = accounts.map(
       (a) => a.accountHeader || a.accountReference || a.accountId.toString(),
     )
@@ -294,50 +281,25 @@ export async function authenticateDxFeed(
       tokenExpirationSource: 'provider',
     }
 
-    const storeResult = await storeDxFeedToken(JSON.stringify(credentials), login, {
+    step = 'storage'
+    await persistDxFeedCredentials(resolvedUserId, JSON.stringify(credentials), login, {
       tokenExpiresAt,
-      propFirmId,
-      propFirmName: propfirmName,
-      ...serverActor(resolvedUserId),
+      accountNumbers,
+      propfirmName,
     })
-    if (storeResult.error) {
-      logger.warn('Failed to store token')
-    }
-
-    if (!storeResult.error && accountNumbers.length > 0) {
-      const connection = await prisma.connection.findUnique({
-        where: {
-          userId_service_externalId: {
-            userId: resolvedUserId,
-            service: 'dxfeed',
-            externalId: login,
-          },
-        },
-        select: { id: true },
-      })
-      if (connection) {
-        await upsertAccountsForNumbers(resolvedUserId, accountNumbers, connection.id)
-        await prisma.account.updateMany({
-          where: {
-            userId: resolvedUserId,
-            number: { in: accountNumbers },
-            connectionId: connection.id,
-          },
-          data: { propfirm: propfirmName },
-        })
-      }
-    }
-
+    await captureServerConnection(resolvedUserId, 'dxfeed', step, analytics)
     return { success: true, propFirmId, propfirmName }
   } catch (error) {
-    logger.error('Authentication error:', error)
-    return { error: DxFeedErrorCode.AUTH_UNEXPECTED }
+    const failure = classifyConnectionError(error, step)
+    logger.warn(`Authentication failed errorCode=${failure.code} upstreamCode=${failure.upstreamCode} environment=${environment}`)
+    if (userId) await captureServerConnection(userId, 'dxfeed', failure.step ?? step, analytics, failure.code)
+    return { error: failure.code }
   }
 }
 
 export type DxFeedAccountsFetchResult =
   | { ok: true; accounts: DxFeedTradingAccount[] }
-  | { ok: false; status: number; unauthorized: boolean }
+  | { ok: false; status: number; unauthorized: boolean; failureCode?: ConnectionError['code']; upstreamCode?: string }
 
 export async function getDxFeedAccounts(
   accessToken: string,
@@ -356,13 +318,12 @@ export async function getDxFeedAccounts(
 
     const response = await fetchWithRetry(
       url,
-      { headers: buildHistoricalAuthHeaders(accessToken) },
+      { headers: buildHistoricalAuthHeaders(accessToken), signal: AbortSignal.timeout(15_000) },
       { label: 'account list' },
     )
 
     if (!response.ok) {
-      const text = await response.text()
-      logger.warn(`Failed to fetch accounts (status ${response.status}): ${text}`)
+      logger.warn(`Failed to fetch accounts (status ${response.status})`)
       return {
         ok: false,
         status: response.status,
@@ -373,8 +334,9 @@ export async function getDxFeedAccounts(
     const data: DxFeedAccountListResponse | DxFeedTradingAccount[] = await response.json()
     return { ok: true, accounts: extractArrayPayload<DxFeedTradingAccount>(data) }
   } catch (error) {
-    logger.error('Error fetching DxFeed accounts:', error)
-    return { ok: false, status: 0, unauthorized: false }
+    const failure = classifyConnectionError(error, 'account_fetch')
+    logger.warn(`Error fetching accounts errorCode=${failure.code} upstreamCode=${failure.upstreamCode}`)
+    return { ok: false, status: 0, unauthorized: false, failureCode: failure.code, upstreamCode: failure.upstreamCode }
   }
 }
 
@@ -814,12 +776,32 @@ export async function storeDxFeedToken(
     if (!userId) {
       return { error: 'User not authenticated' }
     }
-    const resolvedUserId = userId
+    const connection = await persistDxFeedCredentials(userId, tokenJson, accountId, {
+      tokenExpiresAt: options?.tokenExpiresAt,
+    })
+    return { success: true, connectionId: connection.id }
+  } catch (error) {
+    const failure = classifyConnectionError(error, 'storage')
+    logger.warn(`Failed to store DxFeed token errorCode=${failure.code} upstreamCode=${failure.upstreamCode}`)
+    return { error: 'Failed to store token' }
+  }
+}
 
-    const existingConnection = await prisma.connection.findUnique({
+async function persistDxFeedCredentials(
+  userId: string,
+  tokenJson: string,
+  accountId: string,
+  options: {
+    tokenExpiresAt?: Date | null
+    accountNumbers?: string[]
+    propfirmName?: string
+  },
+) {
+  const { connection, isNew } = await prisma.$transaction(async (tx) => {
+    const existingConnection = await tx.connection.findUnique({
       where: {
         userId_service_externalId: {
-          userId: resolvedUserId,
+          userId: userId,
           service: 'dxfeed',
           externalId: accountId,
         },
@@ -827,10 +809,10 @@ export async function storeDxFeedToken(
       select: { id: true },
     })
 
-    await prisma.connection.upsert({
+    const connection = await tx.connection.upsert({
       where: {
         userId_service_externalId: {
-          userId: resolvedUserId,
+          userId: userId,
           service: 'dxfeed',
           externalId: accountId,
         },
@@ -843,7 +825,7 @@ export async function storeDxFeedToken(
         includedFeeTypes: undefined, // DxFeed has no fee differentiator
       },
       create: {
-        userId: resolvedUserId,
+        userId: userId,
         service: 'dxfeed',
         externalId: accountId,
         token: encryptConnectionToken(tokenJson),
@@ -854,25 +836,29 @@ export async function storeDxFeedToken(
       },
     })
 
-    if (!existingConnection) {
-      await capturePostHogEvent({
-        distinctId: resolvedUserId,
-        event: 'integration_connected',
-        properties: {
-          integration: 'dxfeed',
-          environment: DXFEED_ENVIRONMENT === 0 ? 'production' : 'demo',
-          is_first_connection: true,
-          prop_firm_id: options?.propFirmId,
-          prop_firm_name: options?.propFirmName,
-        },
+    if (options.accountNumbers?.length) {
+      await upsertAccountsForNumbers(userId, options.accountNumbers, connection.id, tx)
+      await tx.account.updateMany({
+        where: { userId, number: { in: options.accountNumbers }, connectionId: connection.id },
+        data: { propfirm: options.propfirmName },
       })
     }
+    return { connection, isNew: !existingConnection }
+  })
 
-    return { success: true }
-  } catch (error) {
-    logger.error('Failed to store DxFeed token:', error)
-    return { error: 'Failed to store token' }
+  if (isNew) {
+    await capturePostHogEvent({
+      distinctId: userId,
+      event: 'integration_connected',
+      properties: {
+        integration: 'dxfeed',
+        environment: DXFEED_ENVIRONMENT === 0 ? 'production' : 'demo',
+        is_first_connection: true,
+      },
+    })
   }
+
+  return connection
 }
 
 export async function getDxFeedToken(accountId: string = 'default') {

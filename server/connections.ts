@@ -1,4 +1,5 @@
-'use server'
+import 'server-only'
+import type { Prisma } from '@/prisma/generated/prisma/client'
 
 import { encryptConnectionToken } from '@/lib/connection-token-crypto'
 import { defaultDailySyncTime } from '@/lib/daily-sync-schedule'
@@ -12,7 +13,8 @@ import { supportsDailySync } from '@/app/[locale]/dashboard/connections/daily-sy
 export async function upsertAccountsForNumbers(
   userId: string,
   accountNumbers: string[],
-  connectionId?: string | null
+  connectionId?: string | null,
+  db: Pick<Prisma.TransactionClient, 'account'> = prisma,
 ): Promise<Map<string, string>> {
   const uniqueNumbers = [...new Set(accountNumbers.filter(Boolean))]
   const accountIdByNumber = new Map<string, string>()
@@ -22,7 +24,7 @@ export async function upsertAccountsForNumbers(
   }
 
   for (const number of uniqueNumbers) {
-    const account = await prisma.account.upsert({
+    const account = await db.account.upsert({
       where: {
         number_userId: {
           number,
@@ -58,7 +60,7 @@ export async function ensureConnection(params: {
   lastSyncedAt?: Date
   dailySyncTime?: Date | null
   includedFeeTypes?: unknown
-}) {
+}, db: Pick<Prisma.TransactionClient, 'connection'> = prisma) {
   const {
     userId,
     service,
@@ -74,7 +76,7 @@ export async function ensureConnection(params: {
   const encryptedToken =
     token !== undefined ? encryptConnectionToken(token) : undefined
 
-  return prisma.connection.upsert({
+  return db.connection.upsert({
     where: {
       userId_service_externalId: {
         userId,

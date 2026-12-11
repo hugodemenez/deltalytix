@@ -1,5 +1,9 @@
 'use server'
 
+import { classifyConnectionError, connectionHttpError, ConnectionError, type ConnectionStep } from '@/lib/connection-errors'
+import { captureServerConnection } from '@/lib/connection-analytics-server'
+import { hasConnectionTokenEncryptionKey } from '@/lib/connection-token-crypto'
+
 import { Trade } from '@/prisma/generated/prisma/client'
 import { prisma } from '@/lib/prisma'
 import { getUserId } from '@/server/auth'
@@ -196,93 +200,128 @@ export async function connectIbkrFlexAccount(
     try {
       userId = await getUserId()
     } catch {
-      return { error: IbkrErrorCode.USER_NOT_AUTHENTICATED }
+      return { error: IbkrErrorCode.USER_NOT_AUTHENTICATED, connectionCode: 'USER_NOT_AUTHENTICATED' }
     }
   }
 
-  const { token, queryId } = parseIbkrCredentialsInput(rawInput)
-
-  if (!token && !queryId) return { error: IbkrErrorCode.CREDENTIALS_REQUIRED }
-  if (!token || !isValidFlexToken(token)) return { error: IbkrErrorCode.TOKEN_MALFORMED }
-  if (!queryId || !isValidFlexQueryId(queryId)) {
-    return { error: IbkrErrorCode.QUERY_ID_MALFORMED }
+  let step: ConnectionStep = 'credentials_submit'
+  const fail = async (error: IbkrErrorCodeValue, errorParams?: IbkrErrorParams) => {
+    const mapped = classifyConnectionError(error, step)
+    const code = error === IbkrErrorCode.FLEX_HTTP_ERROR && typeof errorParams?.status === 'number'
+      ? connectionHttpError(errorParams.status) ?? 'BROKER_REJECTED'
+      : mapped.code
+    const upstreamCode = typeof errorParams?.status === 'number'
+      ? `IBKR_HTTP_${errorParams.status}`
+      : typeof errorParams?.code === 'string' && /^\d{4}$/.test(errorParams.code)
+        ? `IBKR_FLEX_${errorParams.code}` : error
+    logger.info(`Connection failed errorCode=${code} upstreamCode=${upstreamCode} step=${step}`)
+    await captureServerConnection(userId, SERVICE, step, undefined, code)
+    return { error, connectionCode: code, errorParams }
   }
 
-  const existing = await prisma.connection.findUnique({
-    where: { userId_service_externalId: { userId, service: SERVICE, externalId: queryId } },
-    select: { id: true },
-  })
+  try {
+    if (!hasConnectionTokenEncryptionKey()) {
+      throw new ConnectionError('MISSING_APP_CONFIG', 'ENCRYPTION_KEY_MISSING', 'storage')
+    }
 
-  const result = await loadFlexTrades({ token, queryId })
-  if (!result.ok) {
-    return { error: result.error, errorParams: result.errorParams }
-  }
+    const { token, queryId } = parseIbkrCredentialsInput(rawInput)
+    if (!token && !queryId) return fail(IbkrErrorCode.CREDENTIALS_REQUIRED)
+    if (!token || !isValidFlexToken(token)) return fail(IbkrErrorCode.TOKEN_MALFORMED)
+    if (!queryId || !isValidFlexQueryId(queryId)) return fail(IbkrErrorCode.QUERY_ID_MALFORMED)
 
-  const credentials: IbkrStoredCredentials = {
-    token,
-    queryId,
-    accountNumbers: result.stats.accountIds,
-    currencies: result.stats.currencies,
-  }
+    step = 'account_fetch'
+    const result = await loadFlexTrades({ token, queryId })
+    if (!result.ok) return fail(result.error, result.errorParams)
 
-  const connection = await ensureConnection({
-    userId,
-    service: SERVICE,
-    externalId: queryId,
-    token: JSON.stringify(credentials),
-    // Flex never reports a token's expiry, so we clear any "rejected" marker
-    // here and let a future 1012/1015 response set it again.
-    tokenExpiresAt: null,
-  })
+    step = 'storage'
+    const existing = await prisma.connection.findUnique({
+      where: { userId_service_externalId: { userId, service: SERVICE, externalId: queryId } },
+      select: { id: true },
+    })
 
-  // Register the IBKR account numbers so trades land against real accounts.
-  if (result.stats.accountIds.length > 0) {
-    await upsertAccountsForNumbers(userId, result.stats.accountIds, connection.id)
-  }
+    const credentials: IbkrStoredCredentials = {
+      token,
+      queryId,
+      accountNumbers: result.stats.accountIds,
+      currencies: result.stats.currencies,
+    }
 
-  const saved =
-    result.trades.length > 0
-      ? await persistTrades(result.trades, userId, connection.id)
-      : { savedCount: 0, tradesCount: 0 }
+    const connection = await prisma.$transaction(async (tx) => {
+      const connection = await ensureConnection({
+        userId,
+        service: SERVICE,
+        externalId: queryId,
+        token: JSON.stringify(credentials),
+        // Flex never reports a token's expiry, so we clear any "rejected" marker
+        // here and let a future 1012/1015 response set it again.
+        tokenExpiresAt: null,
+      }, tx)
 
-  // The connection itself is good even if saving hit a problem; report the
-  // save failure but keep the credentials so the user can retry the sync.
-  if (saved.error) {
+      // Register the IBKR account numbers so trades land against real accounts.
+      if (result.stats.accountIds.length > 0) {
+        await upsertAccountsForNumbers(userId, result.stats.accountIds, connection.id, tx)
+      }
+
+      return connection
+    })
+
+    await invalidateConnectionsPageCache(userId)
+    await captureServerConnection(userId, SERVICE, step)
+    step = 'initial_sync'
+
+    const saved =
+      result.trades.length > 0
+        ? await persistTrades(result.trades, userId, connection.id).catch((): PersistResult => ({
+            savedCount: 0,
+            tradesCount: result.trades.length,
+            error: IbkrErrorCode.SAVE_TRADES_FAILED,
+          }))
+        : { savedCount: 0, tradesCount: 0 }
+
+    // The connection itself is good even if saving hit a problem; report the
+    // save failure but keep the credentials so the user can retry the sync.
+    if (saved.error) {
+      await fail(saved.error)
+      return {
+        success: true,
+        accountId: queryId,
+        stats: result.stats,
+        savedCount: 0,
+        tradesCount: saved.tradesCount,
+        error: saved.error,
+        connectionCode: 'STORAGE_FAILED',
+        errorParams: saved.errorParams,
+      }
+    }
+
+    await capturePostHogEvent({
+      distinctId: userId,
+      event: 'integration_connected',
+      properties: {
+        integration: 'ibkr',
+        is_first_connection: !existing,
+        matched_trades: result.stats.matchedTrades,
+        saved_trades: saved.savedCount,
+        account_count: result.stats.accountIds.length,
+      },
+    })
+
+    logger.info(
+      `Connected: imported ${saved.savedCount}/${result.stats.matchedTrades} trades across ${result.stats.accountIds.length} account(s)`,
+    )
+
     return {
       success: true,
       accountId: queryId,
       stats: result.stats,
-      savedCount: 0,
+      savedCount: saved.savedCount,
       tradesCount: saved.tradesCount,
-      error: saved.error,
-      errorParams: saved.errorParams,
     }
-  }
-
-  await capturePostHogEvent({
-    distinctId: userId,
-    event: 'integration_connected',
-    properties: {
-      integration: 'ibkr',
-      is_first_connection: !existing,
-      matched_trades: result.stats.matchedTrades,
-      saved_trades: saved.savedCount,
-      account_count: result.stats.accountIds.length,
-    },
-  })
-
-  await invalidateConnectionsPageCache(userId)
-
-  logger.info(
-    `Connected query ${queryId}: imported ${saved.savedCount}/${result.stats.matchedTrades} trades across ${result.stats.accountIds.length} account(s)`,
-  )
-
-  return {
-    success: true,
-    accountId: queryId,
-    stats: result.stats,
-    savedCount: saved.savedCount,
-    tradesCount: saved.tradesCount,
+  } catch (error) {
+    const failure = classifyConnectionError(error, step)
+    logger.info(`Connection failed errorCode=${failure.code} upstreamCode=${failure.upstreamCode} step=${failure.step ?? step}`)
+    await captureServerConnection(userId, SERVICE, failure.step ?? step, undefined, failure.code)
+    return { error: IbkrErrorCode.UNKNOWN, connectionCode: failure.code }
   }
 }
 

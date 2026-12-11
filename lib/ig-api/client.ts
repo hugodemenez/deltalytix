@@ -73,7 +73,7 @@ export async function createIgSession(params: {
 
   if (!response.ok) {
     throw new IgApiError(
-      "AUTH_FAILED",
+      "IG_SESSION_REJECTED",
       await readErrorMessage(response),
       response.status,
     );
@@ -83,7 +83,7 @@ export async function createIgSession(params: {
   const securityToken = response.headers.get("X-SECURITY-TOKEN");
   if (!cst || !securityToken) {
     throw new IgApiError(
-      "AUTH_FAILED",
+      "BROKER_RESPONSE_INVALID",
       "IG session response was missing CST or X-SECURITY-TOKEN headers",
       response.status,
     );

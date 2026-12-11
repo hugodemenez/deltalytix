@@ -1,3 +1,4 @@
+import { classifyConnectionError } from './connection-errors'
 /**
  * IBKR Flex Web Service v3 client.
  *
@@ -44,8 +45,6 @@ const REQUEST_TIMEOUT_MS = Math.max(
 const logger = {
   info: (message: string) => console.log(`[IBKR-FLEX] ${message}`),
   warn: (message: string) => console.warn(`[IBKR-FLEX] ${message}`),
-  error: (message: string, error?: unknown) =>
-    console.error(`[IBKR-FLEX] ${message}`, error instanceof Error ? error.message : ''),
 }
 
 export interface FlexFailure {
@@ -68,7 +67,6 @@ function readFlexError(xml: string): FlexFailure | null {
   if (status && status.toLowerCase() !== 'fail') return null
 
   const errorCode = extractText(xml, 'ErrorCode')
-  const errorMessage = extractText(xml, 'ErrorMessage')
 
   // A success payload has no Status element at all (GetStatement returns the
   // report directly), so only treat this as an error if IBKR said so.
@@ -77,8 +75,7 @@ function readFlexError(xml: string): FlexFailure | null {
   return {
     error: mapFlexNumericError(errorCode),
     errorParams: {
-      code: errorCode ?? 'unknown',
-      detail: errorMessage ?? 'No detail provided',
+      code: errorCode && /^\d{4}$/.test(errorCode) ? errorCode : 'unknown',
     },
   }
 }
@@ -106,8 +103,13 @@ async function flexFetch(url: string): Promise<FlexResult<{ body: string }>> {
 
     return { ok: true, body: await response.text() }
   } catch (error) {
-    logger.error('Flex request failed', error)
-    return { ok: false, error: IbkrErrorCode.FLEX_UNREACHABLE }
+    const failure = classifyConnectionError(error)
+    logger.warn(`Flex request failed errorCode=${failure.code} upstreamCode=${failure.upstreamCode}`)
+    return {
+      ok: false,
+      error: failure.code === 'BROKER_TIMEOUT'
+        ? IbkrErrorCode.FLEX_STATEMENT_TIMEOUT : IbkrErrorCode.FLEX_UNREACHABLE,
+    }
   }
 }
 

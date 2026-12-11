@@ -36,10 +36,9 @@ import {
   DrawerTitle,
 } from '@/components/ui/drawer'
 import { useIsMobile } from '@/hooks/use-mobile'
-import {
-  captureConnectionCreated,
-  captureConnectionFailed,
-} from '@/lib/connection-analytics'
+import { captureConnectionFailed } from '@/lib/connection-analytics'
+import { asConnectionErrorCode, classifyConnectionError, type ConnectionErrorCode } from '@/lib/connection-errors'
+import { ConnectionCsvFallback } from '../../components/connection-csv-fallback'
 import { useRithmicProtocolSyncContext } from '@/context/rithmic-protocol-sync-context'
 import { toast } from 'sonner'
 import { authenticateRithmicProtocol } from './actions'
@@ -141,6 +140,7 @@ function SystemPicker({
       type="button"
       role="combobox"
       aria-expanded={open}
+      aria-controls={open ? "rithmic-protocol-system-list" : undefined}
       aria-invalid={invalid}
       aria-describedby={describedBy}
       disabled={disabled || loading || systems.length === 0}
@@ -168,7 +168,7 @@ function SystemPicker({
         onValueChange={setSearch}
         className="text-base sm:text-sm"
       />
-      <CommandList className="max-h-[min(320px,50vh)] overflow-y-auto overflow-x-hidden">
+      <CommandList id="rithmic-protocol-system-list" className="max-h-[min(320px,50vh)] overflow-y-auto overflow-x-hidden">
         <CommandEmpty>
           {t('rithmicProtocolSync.addAccount.noSystemFound')}
         </CommandEmpty>
@@ -203,6 +203,7 @@ function SystemPicker({
           type="button"
           role="combobox"
           aria-expanded={open}
+          aria-controls={open ? "rithmic-protocol-system-list" : undefined}
           aria-invalid={invalid}
           aria-describedby={describedBy}
           disabled={disabled || loading || systems.length === 0}
@@ -281,11 +282,14 @@ export function RithmicProtocolConnectForm({
     setSystemName,
     loadingGateways,
     loadingSystems,
+    usedFallback,
+    retrySystems,
   } = useRithmicProtocolConnectOptions(enabled)
   const selectedGateway = gateways.find((gateway) => gateway.id === gatewayId)
   const gatewayLabel = selectedGateway?.label ?? gatewayId
   const gatewayEnvironment = selectedGateway?.environment ?? 'production'
   const [isLoading, setIsLoading] = useState(false)
+  const [failure, setFailure] = useState<ConnectionErrorCode | null>(null)
   const [fieldErrors, setFieldErrors] = useState<RithmicFieldErrors>({})
   const systemTriggerRef = useRef<HTMLButtonElement>(null)
   const usernameInputRef = useRef<HTMLInputElement>(null)
@@ -306,7 +310,7 @@ export function RithmicProtocolConnectForm({
   const validateForm = useCallback(() => {
     const errors: RithmicFieldErrors = {}
 
-    if (!systemName) {
+    if (!systems.includes(systemName)) {
       errors.system = t('rithmicProtocolSync.error.systemRequired')
     }
     if (!username.trim()) {
@@ -345,13 +349,12 @@ export function RithmicProtocolConnectForm({
     }
 
     return Object.keys(errors).length === 0
-  }, [historyStartDate, password, systemName, t, username])
+  }, [historyStartDate, password, systemName, systems, t, username])
 
   const handleConnect = useCallback(async () => {
     const connectedUsername = username
     const analyticsContext = {
       source_ui: sourceUi,
-      system_name: systemName,
       gateway_id: gatewayId,
       gateway_label: gatewayLabel,
       environment: gatewayEnvironment,
@@ -359,50 +362,36 @@ export function RithmicProtocolConnectForm({
 
     try {
       setIsLoading(true)
+      setFailure(null)
       const result = await authenticateRithmicProtocol(
         username,
         password,
         systemName,
         historyStartDate,
         gatewayId,
+        { sourceUi },
       )
 
       if ('error' in result && result.error) {
-        captureConnectionFailed('rithmic-protocol', {
-          ...analyticsContext,
-          error_code: result.error,
-        })
-        const translate = t as (
-          key: string,
-          params?: Record<string, string | number>,
-        ) => string
-        toast.error(
-          translate(`rithmicProtocolSync.errors.${result.error}`, {
-            reason: String(result.errorParams?.reason ?? ''),
-          }),
-        )
+        setFailure(asConnectionErrorCode(result.error) ?? 'UNKNOWN')
         return
       }
 
       toast.success(t('rithmicProtocolSync.connected'))
-      captureConnectionCreated('rithmic-protocol', analyticsContext)
       setUsername('')
       setPassword('')
       setShowPassword(false)
       setHistoryStartDate('')
       setSystemName('')
       setFieldErrors({})
-      await loadAccounts()
+      await Promise.allSettled([loadAccounts()])
       onConnected?.()
       // One sync pulls every trading account stored on this connection.
       void performSyncForAccount(connectedUsername)
     } catch (error) {
-      console.error('Rithmic Protocol connect error:', error)
-      captureConnectionFailed('rithmic-protocol', {
-        ...analyticsContext,
-        error_code: 'UNEXPECTED_ERROR',
-      })
-      toast.error(t('rithmicProtocolSync.error.authFailed'))
+      const { code } = classifyConnectionError(error)
+      captureConnectionFailed('rithmic-protocol', 'credentials_submit', code, analyticsContext)
+      setFailure(code)
     } finally {
       setIsLoading(false)
     }
@@ -427,7 +416,7 @@ export function RithmicProtocolConnectForm({
       className="flex w-full min-w-0 flex-col space-y-5 overflow-x-hidden"
       onSubmit={(e) => {
         e.preventDefault()
-        if (validateForm()) void handleConnect()
+        if (!isLoading && !loadingGateways && !loadingSystems && validateForm()) void handleConnect()
       }}
       autoComplete="on"
       noValidate
@@ -447,7 +436,7 @@ export function RithmicProtocolConnectForm({
         <Select
           value={gatewayId}
           onValueChange={setGatewayId}
-          disabled={loadingGateways || gateways.length === 0}
+          disabled={isLoading || loadingGateways || gateways.length === 0}
         >
           <SelectTrigger
             id="rithmic-protocol-gateway"
@@ -487,7 +476,7 @@ export function RithmicProtocolConnectForm({
               setSystemName(system)
               clearFieldError('system')
             }}
-            disabled={loadingGateways}
+            disabled={isLoading || loadingGateways}
             loading={loadingSystems}
             triggerRef={systemTriggerRef}
             invalid={Boolean(fieldErrors.system)}
@@ -500,6 +489,14 @@ export function RithmicProtocolConnectForm({
             message={fieldErrors.system}
           />
         </div>
+        {usedFallback && (
+          <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground" role="status">
+            {t('rithmicProtocolSync.addAccount.systemFallback')}
+            <Button type="button" variant="link" size="sm" onClick={retrySystems} disabled={isLoading}>
+              {t('rithmicProtocolSync.addAccount.retrySystems')}
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className="min-w-0 space-y-2">
@@ -645,7 +642,7 @@ export function RithmicProtocolConnectForm({
 
       <button
         type="submit"
-        disabled={isLoading}
+        disabled={isLoading || loadingGateways || loadingSystems}
         className={primaryButtonClassName}
       >
         {isLoading ? (
@@ -657,6 +654,7 @@ export function RithmicProtocolConnectForm({
           t('rithmicProtocolSync.addAccount.connect')
         )}
       </button>
+      {failure && <ConnectionCsvFallback platform="rithmic-protocol" code={failure} />}
     </form>
   )
 }

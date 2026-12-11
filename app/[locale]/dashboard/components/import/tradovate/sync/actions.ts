@@ -1,8 +1,11 @@
 'use server'
 
+import { cookies } from 'next/headers'
+import { classifyConnectionError, connectionHttpError, ConnectionError, type ConnectionStep } from '@/lib/connection-errors'
+import { captureServerConnection } from '@/lib/connection-analytics-server'
 import { createClient } from '@/server/auth'
 import { saveTradesAction } from '@/server/database'
-import { Trade, TickDetails } from '@/prisma/generated/prisma/client'
+import type { Trade, TickDetails, Prisma } from '@/prisma/generated/prisma/client'
 import crypto from 'crypto'
 import { generateDeterministicTradeId } from '@/lib/trade-id-utils'
 import {
@@ -24,6 +27,7 @@ import { capturePostHogEvent } from '@/lib/posthog-server'
 import {
   decryptConnectionToken,
   encryptConnectionToken,
+  hasConnectionTokenEncryptionKey,
 } from '@/lib/connection-token-crypto'
 import { serverActor, trustedUserId, type TrustedActor } from "@/lib/api/server-actor"
 import {
@@ -34,7 +38,6 @@ import {
   normalizeHostContext,
   normalizeTradovateEnvironment,
   parseTradovateApiHosts,
-  readApiHostsFromAuthResponse,
   tradovateTradingRestBaseUrl,
   withTradovateHost,
 } from '@/lib/tradovate/api-hosts'
@@ -69,24 +72,35 @@ function formatDuration(seconds: number): string {
 const TRADOVATE_CLIENT_ID = process.env.TRADOVATE_CLIENT_ID
 const TRADOVATE_CLIENT_SECRET = process.env.TRADOVATE_CLIENT_SECRET
 const TRADOVATE_REDIRECT_URI = process.env.TRADOVATE_REDIRECT_URI
+const OAUTH_STATE_COOKIE_PREFIX = 'tradovate_oauth_state'
+
+function oauthStateDigest(userId: string, state: string): string {
+  return crypto.createHash('sha256').update(JSON.stringify([userId, state])).digest('hex')
+}
+
+function tradovateConnectFailure(error: unknown, step: ConnectionStep, environment: TradovateEnvironment) {
+  const failure = classifyConnectionError(error, step)
+  logger.warn(`Connection failed errorCode=${failure.code} upstreamCode=${failure.upstreamCode} step=${step} environment=${environment}`)
+  return { error: failure.code, step }
+}
 
 // Debug mode configuration - enabled in development or when explicitly set
 const DEBUG_MODE = process.env.NODE_ENV === 'development' || process.env.TRADOVATE_DEBUG === 'true'
 
 // Logger utility for conditional logging
 const logger = {
-  debug: (message: string, data?: any) => {
+  debug: (message: string, data?: unknown) => {
     if (DEBUG_MODE) {
       console.log(`[TRADOVATE-DEBUG] ${message}`, data)
     }
   },
-  info: (message: string, data?: any) => {
+  info: (message: string, data?: unknown) => {
     console.log(`[TRADOVATE] ${message}`, data)
   },
-  warn: (message: string, error?: any) => {
+  warn: (message: string, error?: unknown) => {
     console.warn(`[TRADOVATE] ${message}`, error)
   },
-  error: (message: string, error?: any) => {
+  error: (message: string, error?: unknown) => {
     console.error(`[TRADOVATE] ${message}`, error)
   }
 }
@@ -112,7 +126,7 @@ function encodeOAuthState(environment: TradovateEnvironment, nonce: string): str
 }
 
 function decodeEnvironmentFromState(state: string): TradovateEnvironment {
-  const [prefix] = state.split('.')
+  const prefix = typeof state === 'string' ? state.split('.')[0] : undefined
   return normalizeEnvironment(prefix)
 }
 
@@ -146,6 +160,7 @@ interface TradovateOAuthResult {
   refreshToken?: string
   expiresAt?: string
   error?: string
+  step?: ConnectionStep
   authUrl?: string
   state?: string
   accountId?: string
@@ -160,12 +175,6 @@ type TradovateAuthMe = {
   fullName?: string
   email?: string
   organizationName?: string
-}
-
-
-interface TradovateAccountsResult {
-  accounts?: TradovateAccount[]
-  error?: string
 }
 
 
@@ -206,9 +215,22 @@ interface TradovateFillPair {
   active: boolean
 }
 
+interface TradovateFill {
+  id: number
+  orderId: number
+  contractId: number
+  timestamp: string
+  qty: number
+}
+
+interface TradovateOrder {
+  id: number
+  accountId: number
+}
+
 // Combined fill data with details and commission
 interface Fill {
-  details: any
+  details: TradovateFill
   commission: number
   /** True when a broker fee record was found for this fill (amount may still be 0). */
   hasFeeRecord: boolean
@@ -379,7 +401,7 @@ async function getFillPairs(accessToken: string, environment: TradovateEnvInput 
 }
 
 // Helper function to fetch multiple fills by IDs in batch with fallback
-async function getFillsByIds(accessToken: string, fillIds: number[], environment: TradovateEnvInput = 'demo'): Promise<any[]> {
+async function getFillsByIds(accessToken: string, fillIds: number[], environment: TradovateEnvInput = 'demo'): Promise<TradovateFill[]> {
   console.warn('getFillsByIds')
   try {
     if (fillIds.length === 0) return []
@@ -387,7 +409,7 @@ async function getFillsByIds(accessToken: string, fillIds: number[], environment
     const apiBaseUrl = getApiBaseUrl(environment)
     const BATCH_SIZE = 5 // Limit batch size to 5 IDs at a time
     
-    const fills: any[] = []
+    const fills: TradovateFill[] = []
     
     // Process in batches of 5 IDs
     for (let i = 0; i < fillIds.length; i += BATCH_SIZE) {
@@ -457,7 +479,7 @@ async function getFillsByIds(accessToken: string, fillIds: number[], environment
 }
 
 // Helper function to fetch individual fill details (kept for backward compatibility)
-async function getFillById(accessToken: string, fillId: number, environment: TradovateEnvInput = 'demo'): Promise<any | null> {
+async function getFillById(accessToken: string, fillId: number, environment: TradovateEnvInput = 'demo'): Promise<TradovateFill | null> {
   try {
     const apiBaseUrl = getApiBaseUrl(environment)
     const params = new URLSearchParams({ id: String(fillId) }).toString()
@@ -481,7 +503,7 @@ async function getFillById(accessToken: string, fillId: number, environment: Tra
 }
 
 // Helper function to fetch multiple orders by IDs in batch with fallback
-async function getOrdersByIds(accessToken: string, orderIds: number[], environment: TradovateEnvInput = 'demo'): Promise<any[]> {
+async function getOrdersByIds(accessToken: string, orderIds: number[], environment: TradovateEnvInput = 'demo'): Promise<TradovateOrder[]> {
   try {
     if (orderIds.length === 0) return []
 
@@ -489,7 +511,7 @@ async function getOrdersByIds(accessToken: string, orderIds: number[], environme
     console.warn('getOrdersByIds', JSON.stringify(orderIds))
     const BATCH_SIZE = 5 // Limit batch size to 5 IDs at a time
     
-    const orders: any[] = []
+    const orders: TradovateOrder[] = []
     
     // Process in batches of 5 IDs
     for (let i = 0; i < orderIds.length; i += BATCH_SIZE) {
@@ -559,7 +581,7 @@ async function getOrdersByIds(accessToken: string, orderIds: number[], environme
 }
 
 // Helper function to fetch order details by orderId (kept for backward compatibility)
-async function getOrderById(accessToken: string, orderId: number, environment: TradovateEnvInput = 'demo'): Promise<any | null> {
+async function getOrderById(accessToken: string, orderId: number, environment: TradovateEnvInput = 'demo'): Promise<TradovateOrder | null> {
   try {
     const apiBaseUrl = getApiBaseUrl(environment)
     const params = new URLSearchParams({ id: String(orderId) }).toString()
@@ -634,67 +656,37 @@ export async function getTradovateUsername(accessToken: string, environment: Tra
 
 
 export async function initiateTradovateOAuth(
-  accountId: string = 'default',
-  environment: TradovateEnvironment = 'demo'
+  requestedEnvironment: TradovateEnvironment = 'demo'
 ): Promise<TradovateOAuthResult> {
+  const environment = normalizeEnvironment(requestedEnvironment)
   try {
-    console.log(`Initiating Tradovate OAuth (${environment})...`)
-    console.log('Environment variables check:', {
-      hasClientId: !!TRADOVATE_CLIENT_ID,
-      hasRedirectUri: !!TRADOVATE_REDIRECT_URI,
-      clientId: TRADOVATE_CLIENT_ID, // This is safe to log for debugging
-      redirectUri: TRADOVATE_REDIRECT_URI
-    })
-
-    if (!TRADOVATE_CLIENT_ID || !TRADOVATE_REDIRECT_URI) {
-      console.error('Missing environment variables:', {
-        TRADOVATE_CLIENT_ID: !!TRADOVATE_CLIENT_ID,
-        TRADOVATE_REDIRECT_URI: !!TRADOVATE_REDIRECT_URI
-      })
-      return { error: 'Tradovate OAuth credentials not configured' }
-    }
-
-    // Generate state parameter for security, encoding the chosen environment so it
-    // can be recovered in the callback (the state round-trips through the redirect)
-    const nonce = crypto.randomBytes(32).toString('hex')
-    const state = encodeOAuthState(environment, nonce)
-    console.log('Generated OAuth state:', state.substring(0, 16) + '...')
-    
-    // Verify user is authenticated
     const supabase = await createClient()
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user?.id) throw new ConnectionError('USER_NOT_AUTHENTICATED', 'SESSION_MISSING')
 
-    if (authError || !user) {
-      console.error('User authentication failed:', { authError, hasUser: !!user })
-      return { error: 'User not authenticated' }
+    if (!TRADOVATE_CLIENT_ID || !TRADOVATE_CLIENT_SECRET || !TRADOVATE_REDIRECT_URI || !hasConnectionTokenEncryptionKey()) {
+      throw new ConnectionError('MISSING_APP_CONFIG', 'TRADOVATE_OAUTH_CONFIG_MISSING')
     }
 
-    console.log('User authenticated:', { userId: user.id })
+    const state = encodeOAuthState(environment, crypto.randomBytes(32).toString('hex'))
+    const authUrl = new URL(`${TRADOVATE_OAUTH_AUTHORIZE_ORIGIN}/oauth`)
+    authUrl.searchParams.set('response_type', 'code')
+    authUrl.searchParams.set('client_id', TRADOVATE_CLIENT_ID)
+    authUrl.searchParams.set('redirect_uri', TRADOVATE_REDIRECT_URI)
+    authUrl.searchParams.set('scope', 'read write')
+    authUrl.searchParams.set('state', state)
 
-    // OAuth authorize is shared. The first token exchange still uses the
-    // historical env host; subsequent calls read `apiHosts` from the response.
-    const authBaseUrl = TRADOVATE_OAUTH_AUTHORIZE_ORIGIN
-    const apiBaseUrl = getApiBaseUrl(environment)
-    console.log('Using auth URL:', authBaseUrl)
-    console.log('Using API URL:', apiBaseUrl)
-    
-    const authUrl = new URL(`${authBaseUrl}/oauth`)
-    authUrl.searchParams.append('response_type', 'code')
-    authUrl.searchParams.append('client_id', TRADOVATE_CLIENT_ID)
-    authUrl.searchParams.append('redirect_uri', TRADOVATE_REDIRECT_URI)
-    authUrl.searchParams.append('scope', 'read write')
-    authUrl.searchParams.append('state', state)
-
-    console.log('Generated OAuth URL:', authUrl.toString())
-
+    const jar = await cookies()
+    jar.set(`${OAUTH_STATE_COOKIE_PREFIX}_${state}`, oauthStateDigest(user.id, state), {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 600,
+    })
     return { authUrl: authUrl.toString(), state }
   } catch (error) {
-    console.error('Failed to initiate Tradovate OAuth:', {
-      error: error instanceof Error ? error.message : 'Unknown error',
-      stack: error instanceof Error ? error.stack : undefined,
-      errorType: typeof error
-    })
-    return { error: 'Failed to initiate OAuth flow' }
+    return tradovateConnectFailure(error, 'oauth_start', environment)
   }
 }
 
@@ -705,6 +697,7 @@ async function fetchTradovateAuthMe(
 ): Promise<TradovateAuthMe | null> {
   try {
     const response = await tradovateFetch(`${apiBaseUrl}/v1/auth/me`, {
+      signal: AbortSignal.timeout(15_000),
       headers: {
         Authorization: `Bearer ${accessToken}`,
         Accept: 'application/json',
@@ -714,18 +707,17 @@ async function fetchTradovateAuthMe(
       logger.warn('Tradovate auth/me failed', {
         label,
         status: response.status,
-        statusText: response.statusText,
       })
       return null
     }
     const me = (await response.json()) as TradovateAuthMe
     if (me.errorText) {
-      logger.warn('Tradovate auth/me errorText', { label, errorText: me.errorText })
+      logger.warn('Tradovate auth/me errorText', { label })
       return me // return with errorText so caller can decide to retry live
     }
     return me
   } catch (error) {
-    logger.warn('Tradovate auth/me threw', error)
+    tradovateConnectFailure(error, 'account_fetch', normalizeEnvironment(label))
     return null
   }
 }
@@ -769,6 +761,7 @@ async function getFirstTradovateAccountName(
   try {
     const apiBaseUrl = getApiBaseUrl(environment)
     const response = await tradovateFetch(`${apiBaseUrl}/v1/account/list`, {
+      signal: AbortSignal.timeout(15_000),
       headers: {
         Authorization: `Bearer ${accessToken}`,
         Accept: 'application/json',
@@ -789,29 +782,31 @@ async function getFirstTradovateAccountName(
 
 export async function getPropfirmName(accessToken: string, environment: TradovateEnvInput = 'demo'): Promise<string> {
   const apiBaseUrl = getApiBaseUrl(environment)
-  const response = await tradovateFetch(`${apiBaseUrl}/v1/organization/list`, {
-    headers: {
-      'Authorization': `Bearer ${accessToken}`,
-      'Accept': 'application/json'
-    }
-  })
-
-  if (response.ok) {
-    const organizations = await response.json() as { id: number; name: string }[]
-    console.log('organizations', organizations)
-    if (Array.isArray(organizations) && organizations.length > 0) {
-      return organizations[0].name
-    }
-  } else {
-    logger.warn('organization/list failed, falling back to auth/me', {
-      status: response.status,
-      statusText: response.statusText,
+  try {
+    const response = await tradovateFetch(`${apiBaseUrl}/v1/organization/list`, {
+      signal: AbortSignal.timeout(15_000),
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+      },
     })
+    if (response.ok) {
+      const organizations = await response.json()
+      const name = Array.isArray(organizations) ? organizations[0]?.name : undefined
+      if (typeof name === 'string' && name.trim()) return name
+    } else {
+      logger.warn('organization/list failed', {
+        status: response.status,
+        errorCode: connectionHttpError(response.status) ?? 'BROKER_REJECTED',
+      })
+    }
+  } catch (error) {
+    logger.warn('organization/list failed', { errorCode: classifyConnectionError(error).code })
   }
 
   const me = await getTradovateAuthMe(accessToken, environment)
   // Organization is optional. Skip Tradovate's generic "TDV" label — not useful as a title.
-  const orgFromMe = me?.organizationName?.trim()
+  const orgFromMe = typeof me?.organizationName === 'string' ? me.organizationName.trim() : ''
   const meaningfulOrg =
     orgFromMe && orgFromMe.toUpperCase() !== 'TDV' ? orgFromMe : ''
   if (meaningfulOrg) {
@@ -832,36 +827,37 @@ export async function getPropfirmName(accessToken: string, environment: Tradovat
 }
 
 export async function handleTradovateCallback(code: string, state: string): Promise<TradovateOAuthResult> {
+  const environment = decodeEnvironmentFromState(state)
+  let step: ConnectionStep = 'oauth_callback'
+  let userId: string | undefined
   try {
-    // Recover the environment chosen at initiation from the state parameter
-    const environment = decodeEnvironmentFromState(state)
-    console.log(`Processing Tradovate OAuth callback (${environment}):`, {
-      hasCode: !!code,
-      hasState: !!state,
-      state: state?.substring(0, 16) + '...'
-    })
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user?.id) throw new ConnectionError('USER_NOT_AUTHENTICATED', 'SESSION_MISSING')
+    userId = user.id
 
-    // Validate environment variables first
-    if (!TRADOVATE_CLIENT_ID || !TRADOVATE_CLIENT_SECRET || !TRADOVATE_REDIRECT_URI) {
-      console.error('Missing Tradovate OAuth environment variables:', {
-        hasClientId: !!TRADOVATE_CLIENT_ID,
-        hasClientSecret: !!TRADOVATE_CLIENT_SECRET,
-        hasRedirectUri: !!TRADOVATE_REDIRECT_URI
-      })
-      return { error: 'Tradovate OAuth credentials not configured' }
+    if (typeof code !== 'string' || !code || typeof state !== 'string' || !/^(demo|live)\.[a-f0-9]{64}$/.test(state)) {
+      throw new ConnectionError('OAUTH_STATE_INVALID', 'OAUTH_STATE_MISMATCH')
+    }
+    const jar = await cookies()
+    const cookieName = `${OAUTH_STATE_COOKIE_PREFIX}_${state}`
+    const digest = oauthStateDigest(user.id, state)
+    if (jar.get(cookieName)?.value === digest) {
+      jar.delete(cookieName)
+    } else if (jar.get(OAUTH_STATE_COOKIE_PREFIX)?.value === digest) {
+      // Allow authorizations started just before deployment to finish.
+      jar.delete(OAUTH_STATE_COOKIE_PREFIX)
+    } else {
+      throw new ConnectionError('OAUTH_STATE_INVALID', 'OAUTH_STATE_MISMATCH')
     }
 
-    const supabase = await createClient()
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-
-    if (authError || !user) {
-      console.error('User authentication failed in callback:', { authError, hasUser: !!user })
-      return { error: 'User not authenticated' }
+    step = 'token_exchange'
+    if (!TRADOVATE_CLIENT_ID || !TRADOVATE_CLIENT_SECRET || !TRADOVATE_REDIRECT_URI || !hasConnectionTokenEncryptionKey()) {
+      throw new ConnectionError('MISSING_APP_CONFIG', 'TRADOVATE_OAUTH_CONFIG_MISSING')
     }
 
     // First hop still uses the shared env host; `apiHosts` is not known yet.
     const apiBaseUrl = getApiBaseUrl(environment)
-    console.log('Exchanging code for tokens:', { apiBaseUrl, environment, userId: user.id })
     
     // Hosts are unknown until this responds, so the first hop uses the shared
     // host and may be redirected. Note where it lands in case the body omits
@@ -869,6 +865,7 @@ export async function handleTradovateCallback(code: string, state: string): Prom
     const redirected: { host: string | null } = { host: null }
     const tokenResponse = await tradovateFetch(`${apiBaseUrl}/auth/oauthtoken`, {
       method: 'POST',
+      signal: AbortSignal.timeout(15_000),
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         'Authorization': `Basic ${Buffer.from(`${TRADOVATE_CLIENT_ID}:${TRADOVATE_CLIENT_SECRET}`).toString('base64')}`
@@ -884,109 +881,47 @@ export async function handleTradovateCallback(code: string, state: string): Prom
       onHostRedirect: (host) => { redirected.host = host },
     })
 
+    const tokens = await tokenResponse.json().catch(() => null) as
+      (TradovateTokenResponse & { error?: string; 'p-ticket'?: string; 'p-captcha'?: boolean }) | null
+    if (tokens?.['p-captcha']) throw new ConnectionError('CAPTCHA_REQUIRED', 'TRADOVATE_CAPTCHA')
+    if (tokens?.['p-ticket']) throw new ConnectionError('RATE_LIMITED', 'TRADOVATE_PENALTY_TICKET')
     if (!tokenResponse.ok) {
-      const errorText = await tokenResponse.text()
-      console.error('Token exchange failed:', {
-        status: tokenResponse.status,
-        statusText: tokenResponse.statusText,
-        errorText,
-        url: tokenResponse.url
-      })
-      return { error: `Failed to exchange code for tokens: ${tokenResponse.status} ${tokenResponse.statusText}` }
+      const httpCode = connectionHttpError(tokenResponse.status)
+      throw new ConnectionError(
+        httpCode === 'RATE_LIMITED' || httpCode === 'BROKER_TIMEOUT' ? httpCode : 'TOKEN_EXCHANGE_FAILED',
+        `TRADOVATE_HTTP_${tokenResponse.status}`,
+      )
+    }
+    if (!tokens?.access_token || !Number.isFinite(tokens.expires_in) || tokens.expires_in <= 0) {
+      throw new ConnectionError('TOKEN_EXCHANGE_FAILED', 'TRADOVATE_INVALID_TOKEN_RESPONSE')
     }
 
-    let tokens: TradovateTokenResponse
-    try {
-      tokens = await tokenResponse.json()
-    } catch (parseError) {
-      console.error('Failed to parse token response:', parseError)
-      return { error: 'Invalid response format from Tradovate' }
-    }
-
-    console.log('Token exchange response:', { 
-      hasAccessToken: !!tokens?.access_token,
-      hasRefreshToken: !!tokens?.refresh_token,
-      expiresIn: tokens?.expires_in,
-      scope: tokens?.scope,
-      hasApiHosts: !!readApiHostsFromAuthResponse(tokens),
-      fullResponse: tokens
-    })
-    
-    // Validate the token response structure
-    if (!tokens || typeof tokens !== 'object') {
-      console.error('Invalid token response structure:', tokens)
-      return { error: 'Invalid token response structure from Tradovate' }
-    }
-
-    if (!tokens.access_token || !tokens.refresh_token || !tokens.expires_in) {
-      console.error('Missing required token fields:', {
-        hasAccessToken: !!tokens.access_token,
-        hasRefreshToken: !!tokens.refresh_token,
-        hasExpiresIn: !!tokens.expires_in,
-        tokens
-      })
-      return { error: 'Invalid token response from Tradovate - missing required fields' }
-    }
-    
-    // Calculate expiration time
-    const expiresAt = formatDateForAPI(new Date(Date.now() + (tokens.expires_in * 1000)))
+    const expiresAt = formatDateForAPI(new Date(Date.now() + tokens.expires_in * 1000))
     const apiHosts = hostsAfterAuthResponse(
-      redirected.host
-        ? withTradovateHost(null, 'trading', environment, redirected.host)
-        : null,
+      redirected.host ? withTradovateHost(null, 'trading', environment, redirected.host) : null,
       tokens,
     )
-    const hostContext = { environment, apiHosts }
+    step = 'account_fetch'
+    const propfirm = await getPropfirmName(tokens.access_token, { environment, apiHosts })
+    const { accounts, resolvedEnvironment, failure, unavailableEnvironments } =
+      await getTradovateAccountsFromBothEnvironments(tokens.access_token, environment, apiHosts)
+    if (!accounts.length) {
+      throw failure ?? new ConnectionError('NO_ACCOUNTS', 'TRADOVATE_EMPTY_ACCOUNTS')
+    }
 
-    // Org is optional. Resolve a stable externalId (org → auth/me → account → env fallback).
-    const propfirm = await getPropfirmName(tokens.access_token, hostContext)
-
-    // Store token in database
-    const storeResult = await storeTradovateToken(
-      tokens.access_token,
-      expiresAt,
-      environment,
-      propfirm, //accountId
-      apiHosts,
+    step = 'storage'
+    const connection = await persistTradovateToken(
+      user.id, tokens.access_token, expiresAt, resolvedEnvironment, propfirm, apiHosts,
+      accounts.map(tradovateAccountLabel), unavailableEnvironments,
     )
-    if (storeResult.error) {
-      logger.warn('Failed to store token in database:', storeResult.error)
-      // Continue anyway - token is still valid for this session
-    } else {
-      try {
-        const userId = await getUserId()
-        await linkTradovateAccountsToConnection({
-          userId,
-          accessToken: tokens.access_token,
-          environment,
-          connectionExternalId: propfirm,
-          apiHosts,
-        })
-      } catch (linkError) {
-        logger.warn('Failed to link Tradovate accounts after OAuth:', linkError)
-      }
-    }
+    await invalidateConnectionsPageCache(user.id)
+    await captureServerConnection(user.id, 'tradovate', step, { environment: connection.environment })
 
-    try {
-      await invalidateConnectionsPageCache()
-    } catch {
-      // non-fatal — connections page will soft-refresh
-    }
-
-    return {
-      accessToken: tokens.access_token,
-      refreshToken: tokens.refresh_token,
-      expiresAt,
-      accountId: propfirm,
-      connectionRegistered: true,
-    }
+    return { accountId: connection.externalId, connectionRegistered: true }
   } catch (error) {
-    console.error('Failed to handle OAuth callback:', {
-      error: error instanceof Error ? error.message : 'Unknown error',
-      stack: error instanceof Error ? error.stack : undefined,
-      errorType: typeof error
-    })
-    return { error: `Failed to process OAuth callback: ${error instanceof Error ? error.message : 'Unknown error'}` }
+    const result = tradovateConnectFailure(error, step, environment)
+    if (userId) await captureServerConnection(userId, 'tradovate', step, { environment }, result.error)
+    return result
   }
 }
 
@@ -1009,24 +944,21 @@ export async function renewTradovateAccessToken(
     });
 
     if (!renewal.ok) {
-      const errorText = await renewal.text()
-      logger.error('Token renewal failed:', { status: renewal.status, errorText })
+      logger.error('renewAccessToken failed', {
+        status: renewal.status,
+        errorCode: connectionHttpError(renewal.status) ?? 'BROKER_REJECTED',
+      })
       return { error: `Failed to renew token: ${renewal.status} ${renewal.statusText}` };
     }
 
     const renewalData = await renewal.json();
     
     if (renewalData.errorText) {
-      logger.error('Token renewal error:', renewalData.errorText);
+      logger.error('renewAccessToken rejected', { status: renewal.status, errorCode: 'BROKER_REJECTED' })
       return { error: `Token renewal failed: ${renewalData.errorText}` };
     }
 
-    logger.info('Token renewed successfully', {
-      userStatus: renewalData.userStatus,
-      userId: renewalData.userId,
-      hasLive: renewalData.hasLive,
-      hasApiHosts: !!readApiHostsFromAuthResponse(renewalData),
-    });
+    logger.info('renewAccessToken succeeded', { status: renewal.status })
 
     const nextHosts = hostsAfterAuthResponse(apiHosts, renewalData)
 
@@ -1050,7 +982,7 @@ export async function renewTradovateAccessToken(
       // The access token is renewed in place
     };
   } catch (error) {
-    logger.error('Failed to renew Tradovate token:', error);
+    logger.error('renewAccessToken failed', { errorCode: classifyConnectionError(error).code })
     return { error: `Failed to renew token: ${error instanceof Error ? error.message : 'Unknown error'}` };
   }
 }
@@ -1089,32 +1021,29 @@ export async function refreshTradovateToken(
     })
 
     if (!tokenResponse.ok) {
-      const errorText = await tokenResponse.text()
-      logger.error('Token refresh failed:', { status: tokenResponse.status, statusText: tokenResponse.statusText, errorText })
+      logger.error('refresh token failed', {
+        status: tokenResponse.status,
+        errorCode: connectionHttpError(tokenResponse.status) ?? 'TOKEN_EXCHANGE_FAILED',
+      })
       return { error: `Failed to refresh token: ${tokenResponse.status} ${tokenResponse.statusText}` }
     }
 
     let tokens: TradovateTokenResponse
     try {
       tokens = await tokenResponse.json()
-    } catch (parseError) {
-      logger.error('Failed to parse refresh token response:', parseError)
+    } catch {
+      logger.error('refresh token failed', { status: tokenResponse.status, errorCode: 'BROKER_RESPONSE_INVALID' })
       return { error: 'Invalid response format from Tradovate' }
     }
 
     // Validate the token response structure
     if (!tokens || typeof tokens !== 'object') {
-      logger.error('Invalid refresh token response structure:', tokens)
+      logger.error('refresh token failed', { status: tokenResponse.status, errorCode: 'BROKER_RESPONSE_INVALID' })
       return { error: 'Invalid refresh token response structure from Tradovate' }
     }
 
     if (!tokens.access_token || !tokens.refresh_token || !tokens.expires_in) {
-      logger.error('Missing required fields in refresh token response:', {
-        hasAccessToken: !!tokens.access_token,
-        hasRefreshToken: !!tokens.refresh_token,
-        hasExpiresIn: !!tokens.expires_in,
-        tokens
-      })
+      logger.error('refresh token failed', { status: tokenResponse.status, errorCode: 'BROKER_RESPONSE_INVALID' })
       return { error: 'Invalid refresh token response from Tradovate - missing required fields' }
     }
     
@@ -1127,7 +1056,7 @@ export async function refreshTradovateToken(
       expiresAt
     }
   } catch (error) {
-    logger.error('Failed to refresh Tradovate token:', error)
+    logger.error('refresh token failed', { errorCode: classifyConnectionError(error).code })
     return { error: `Failed to refresh token: ${error instanceof Error ? error.message : 'Unknown error'}` }
   }
 }
@@ -1166,56 +1095,30 @@ export async function testTradovateAuth(accessToken: string, environment: Tradov
   }
 }
 
-export async function getTradovateAccounts(accessToken: string, environment: TradovateEnvInput = 'demo'): Promise<TradovateAccountsResult> {
+export async function getTradovateAccounts(
+  accessToken: string,
+  environment: TradovateEnvInput = 'demo'
+) {
   try {
-    const apiBaseUrl = getApiBaseUrl(environment)
-    console.log(`Fetching Tradovate accounts (${normalizeHostContext(environment).environment}):`, {
-      apiBaseUrl,
-      hasToken: !!accessToken,
-      tokenPrefix: accessToken?.substring(0, 10) + '...'
+    const response = await tradovateFetch(`${getApiBaseUrl(environment)}/v1/account/list`, {
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(15_000),
     })
-    
-    // Use simple account list endpoint that we validated works
-    const response = await tradovateFetch(`${apiBaseUrl}/v1/account/list`, {
-      headers: {
-        'Authorization': `Bearer ${accessToken}`,
-        'Accept': 'application/json'
-      }
-    })
-    
-    console.log('Account list response:', {
-      status: response.status,
-      statusText: response.statusText,
-      ok: response.ok
-    })
-    
     if (!response.ok) {
-      const errorText = await response.text()
-      console.error('Failed to fetch accounts:', { status: response.status, errorText })
-      return { error: `Failed to fetch accounts: ${errorText}` }
+      throw new ConnectionError(
+        connectionHttpError(response.status) ?? 'BROKER_REJECTED',
+        `TRADOVATE_ACCOUNTS_HTTP_${response.status}`,
+      )
     }
-
-    const accounts = await response.json()
-    console.log('Received accounts from Tradovate:', { 
-      accountCount: accounts.length,
-      sampleAccount: accounts[0]
-    })
-    
-    if (!Array.isArray(accounts) || accounts.length === 0) {
-      console.log('No accounts returned from Tradovate')
-      return { error: `No accounts found on ${normalizeHostContext(environment).environment} environment` }
+    const accounts = await response.json() as TradovateAccount[]
+    if (!Array.isArray(accounts)) {
+      throw new ConnectionError('BROKER_RESPONSE_INVALID', 'TRADOVATE_INVALID_ACCOUNTS')
     }
-
-    console.log('Final accounts result:', {
-      isArray: Array.isArray(accounts),
-      length: accounts.length,
-      accounts: accounts
-    })
-    
-    return { accounts }
+    return { accounts, error: accounts.length ? undefined : 'NO_ACCOUNTS' }
   } catch (error) {
-    console.error('Failed to get Tradovate accounts:', error)
-    return { error: 'Failed to get accounts' }
+    const failure = classifyConnectionError(error, 'account_fetch')
+    logger.warn(`Account list failed errorCode=${failure.code} upstreamCode=${failure.upstreamCode}`)
+    return { error: failure.code, upstreamCode: failure.upstreamCode }
   }
 }
 
@@ -1233,10 +1136,10 @@ async function getTradovateAccountsFromBothEnvironments(
   apiHosts?: TradovateApiHosts | null,
 ): Promise<{
   accounts: TradovateAccount[]
-  /** Env to store for sync when only one side has accounts; else preferred. */
+  /** Switch only when the other environment has accounts and this one is confirmed empty. */
   resolvedEnvironment: TradovateEnvironment
-  demoCount: number
-  liveCount: number
+  unavailableEnvironments: TradovateEnvironment[]
+  failure?: ConnectionError
 }> {
   const [demoResult, liveResult] = await Promise.all([
     getTradovateAccounts(accessToken, { environment: 'demo', apiHosts }),
@@ -1256,18 +1159,24 @@ async function getTradovateAccountsFromBothEnvironments(
 
   const accounts = Array.from(byLabel.values())
   let resolvedEnvironment = preferredEnvironment
-  if (demoAccounts.length > 0 && liveAccounts.length === 0) {
+  if (demoAccounts.length > 0 && liveResult.accounts?.length === 0) {
     resolvedEnvironment = 'demo'
-  } else if (liveAccounts.length > 0 && demoAccounts.length === 0) {
+  } else if (liveAccounts.length > 0 && demoResult.accounts?.length === 0) {
     resolvedEnvironment = 'live'
   }
-
-
+  const preferred = preferredEnvironment === 'live' ? liveResult : demoResult
+  const alternate = preferredEnvironment === 'live' ? demoResult : liveResult
+  const failure = preferred.upstreamCode ? preferred : alternate
+  const unavailableEnvironments: TradovateEnvironment[] = []
+  if (!demoResult.accounts) unavailableEnvironments.push('demo')
+  if (!liveResult.accounts) unavailableEnvironments.push('live')
   return {
     accounts,
     resolvedEnvironment,
-    demoCount: demoAccounts.length,
-    liveCount: liveAccounts.length,
+    unavailableEnvironments,
+    failure: failure?.upstreamCode
+      ? new ConnectionError(failure.error, failure.upstreamCode)
+      : undefined,
   }
 }
 
@@ -1284,7 +1193,7 @@ async function linkTradovateAccountsToConnection(params: {
   apiHosts?: TradovateApiHosts | null
 }): Promise<void> {
   const { userId, accessToken, environment, connectionId, connectionExternalId, apiHosts } = params
-  const { accounts, resolvedEnvironment, demoCount, liveCount } =
+  const { accounts, resolvedEnvironment } =
     await getTradovateAccountsFromBothEnvironments(accessToken, environment, apiHosts)
   if (!accounts.length) {
     return
@@ -1328,7 +1237,7 @@ async function buildTradesFromFillPairs(
   fillPairs: TradovateFillPair[],
   contracts: Map<number, TradovateContract>,
   fillsById: Map<number, Fill>,
-  ordersById: Map<number, any>,
+  ordersById: Map<number, TradovateOrder>,
   accountsById: Map<number, TradovateAccount>,
   userId: string,
   tickDetails: TickDetails[]
@@ -1549,69 +1458,103 @@ export async function storeTradovateToken(
     if (!userId) {
       return { error: 'User not authenticated' }
     }
-    const resolvedUserId = userId
+    const connection = await persistTradovateToken(userId, accessToken, expiresAt, environment, accountId, apiHosts)
+    return { success: true, connectionId: connection.id }
+  } catch (error) {
+    tradovateConnectFailure(error, 'storage', environment)
+    return { error: 'Failed to store token' }
+  }
+}
 
-    const existingConnection = await prisma.connection.findUnique({
+async function persistTradovateToken(
+  userId: string,
+  accessToken: string,
+  expiresAt: string,
+  environment: TradovateEnvironment,
+  accountId: string,
+  apiHosts?: TradovateApiHosts | null,
+  accountNumbers: string[] = [],
+  unavailableEnvironments: TradovateEnvironment[] = [],
+) {
+  const { connection, isNew } = await prisma.$transaction(async (tx) => {
+    const existingConnection = await tx.connection.findUnique({
       where: {
         userId_service_externalId: {
-          userId: resolvedUserId,
+          userId: userId,
           service: 'tradovate',
           externalId: accountId
         }
       },
-      select: { id: true }
+      select: { externalId: true, environment: true },
     })
 
+    // Linked accounts can identify a reconnect even if the optional metadata
+    // produced a different external ID this time.
+    const linkedConnections = !existingConnection && accountNumbers.length
+      ? await tx.connection.findMany({
+          where: {
+            userId,
+            service: 'tradovate',
+            accounts: { some: { userId, number: { in: accountNumbers } } },
+          },
+          select: { externalId: true, environment: true },
+          take: 2,
+        })
+      : []
+    const existing = existingConnection ?? (linkedConnections.length === 1 ? linkedConnections[0] : undefined)
+    const externalId = existing?.externalId ?? accountId
+    const storedEnvironment = existing ? normalizeEnvironment(existing.environment) : environment
+    const syncEnvironment = unavailableEnvironments.includes(storedEnvironment) ? storedEnvironment : environment
     const parsedHosts = parseTradovateApiHosts(apiHosts)
     const hostsUpdate = parsedHosts ? { apiHosts: parsedHosts } : {}
 
     // Store token in Connection table
-    await prisma.connection.upsert({
+    const connection = await tx.connection.upsert({
       where: {
         userId_service_externalId: {
-          userId: resolvedUserId,
+          userId: userId,
           service: 'tradovate',
-          externalId: accountId
+          externalId,
         }
       },
       update: {
         token: encryptConnectionToken(accessToken),
         tokenExpiresAt: new Date(expiresAt),
-        environment,
+        environment: syncEnvironment,
         lastSyncedAt: new Date(),
         updatedAt: new Date(),
         ...hostsUpdate,
       },
       create: {
-        userId: resolvedUserId,
+        userId: userId,
         service: 'tradovate',
-        externalId: accountId,
+        externalId,
         token: encryptConnectionToken(accessToken),
         tokenExpiresAt: new Date(expiresAt),
-        environment,
+        environment: syncEnvironment,
         lastSyncedAt: new Date(),
         dailySyncTime: defaultDailySyncTime(),
         ...hostsUpdate,
       }
     })
 
-    if (!existingConnection) {
-      await capturePostHogEvent({
-        distinctId: resolvedUserId,
-        event: 'integration_connected',
-        properties: {
-          integration: 'tradovate',
-          environment,
-          is_first_connection: true,
-        },
-      })
-    }
+    await upsertAccountsForNumbers(userId, accountNumbers, connection.id, tx)
+    return { connection, isNew: !existing }
+  })
 
-    return { success: true }
-  } catch (error) {
-    console.error('Failed to store Tradovate token:', error)
-    return { error: 'Failed to store token' }
+  if (isNew) {
+    await capturePostHogEvent({
+      distinctId: userId,
+      event: 'integration_connected',
+      properties: {
+        integration: 'tradovate',
+        environment,
+        is_first_connection: true,
+      },
+    })
   }
+
+  return connection
 }
 
 export async function getTradovateToken(accountId: string = 'default') {
@@ -1716,7 +1659,7 @@ export async function removeTradovateToken(accountId?: string) {
       return { error: 'User not authenticated' }
     }
 
-    const whereClause: any = {
+    const whereClause: Prisma.ConnectionWhereInput = {
       userId: user.id,
       service: 'tradovate'
     }
@@ -1808,12 +1751,6 @@ export async function setCustomTradovateToken(
       return result
     }
 
-    logger.info(`Custom Tradovate token set for account ${accountId}`, {
-      accountId,
-      environment,
-      expiresAt: expirationDate.toISOString()
-    })
-
     return { 
       success: true, 
       message: `Custom token set for account ${accountId}`,
@@ -1821,8 +1758,7 @@ export async function setCustomTradovateToken(
       expiresAt: expirationDate.toISOString()
     }
   } catch (error) {
-    console.error('Failed to set custom Tradovate token:', error)
-    return { error: 'Failed to set custom token' }
+    return tradovateConnectFailure(error, 'storage', normalizeEnvironment(environment))
   }
 }
 
@@ -1860,22 +1796,14 @@ export async function testCustomTradovateToken(
         environment,
         userData: Array.isArray(userData) ? userData.length : 1
       }
-    } else {
-      const errorText = await response.text()
-      logger.warn('Custom token test failed', {
-        status: response.status,
-        statusText: response.statusText,
-        errorText
-      })
-      
-      return { 
-        error: `Token test failed: ${response.status} ${response.statusText}`,
-        details: errorText
-      }
     }
+    const error = new ConnectionError(
+      connectionHttpError(response.status) ?? 'BROKER_REJECTED',
+      `TRADOVATE_HTTP_${response.status}`,
+    )
+    return tradovateConnectFailure(error, 'credentials_submit', normalizeEnvironment(environment))
   } catch (error) {
-    logger.error('Failed to test custom Tradovate token:', error)
-    return { error: `Failed to test token: ${error instanceof Error ? error.message : 'Unknown error'}` }
+    return tradovateConnectFailure(error, 'credentials_submit', normalizeEnvironment(environment))
   }
 }
 
@@ -2092,7 +2020,7 @@ export async function getTradovateTrades(
 
     // Fetch only sell order details in batch
     const sellOrders = await getOrdersByIds(accessToken, Array.from(sellOrderIds), hostContext)
-    const ordersById = new Map<number, any>()
+    const ordersById = new Map<number, TradovateOrder>()
     sellOrders.forEach(order => {
       ordersById.set(order.id, order)
       logger.debug(`Order ${order.id}: accountId=${order.accountId}`)

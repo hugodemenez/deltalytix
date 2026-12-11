@@ -6,14 +6,11 @@ import { useI18n } from '@/locales/client'
 import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { getDxFeedErrorToastContent } from '@/lib/dxfeed-client-messages'
 import { showToastWithCopy } from '@/lib/toast-copy'
 import { useDxFeedSyncContext } from '@/context/dxfeed-sync-context'
-import {
-  captureConnectionCreated,
-  captureConnectionFailed,
-} from '@/lib/connection-analytics'
-import { DxFeedErrorCode } from '@/lib/dxfeed-errors'
+import { captureConnectionFailed } from '@/lib/connection-analytics'
+import { asConnectionErrorCode, classifyConnectionError, type ConnectionErrorCode } from '@/lib/connection-errors'
+import { ConnectionCsvFallback } from '../../components/connection-csv-fallback'
 import { getDxFeedConnectFieldErrors } from '@/lib/dxfeed-connect-fields'
 import { authenticateDxFeed } from './actions'
 
@@ -67,6 +64,7 @@ export function DxFeedConnectForm({
   const [loginUsername, setLoginUsername] = useState(initialUsername ?? '')
   const [loginPassword, setLoginPassword] = useState('')
   const [isLoading, setIsLoading] = useState(false)
+  const [failure, setFailure] = useState<ConnectionErrorCode | null>(null)
   const [fieldErrors, setFieldErrors] = useState<DxFeedFieldErrors>({})
   const usernameInputRef = useRef<HTMLInputElement>(null)
   const passwordInputRef = useRef<HTMLInputElement>(null)
@@ -111,54 +109,26 @@ export function DxFeedConnectForm({
   const handleConnect = useCallback(async () => {
     try {
       setIsLoading(true)
-      const result = await authenticateDxFeed(loginUsername, loginPassword)
+      setFailure(null)
+      const result = await authenticateDxFeed(loginUsername, loginPassword, undefined, { sourceUi })
 
       if (result.error) {
-        captureConnectionFailed('dxfeed', {
-          source_ui: sourceUi,
-          prop_firm_id: result.propFirmId,
-          prop_firm_name: result.propfirmName,
-          error_code: result.error,
-          http_status:
-            typeof result.errorParams?.status === 'number'
-              ? result.errorParams.status
-              : undefined,
-        })
-        const { title, description } = getDxFeedErrorToastContent(
-          t,
-          result.error,
-          result.errorParams,
-        )
-        showToastWithCopy('error', title, {
-          description,
-          copyLabel: t('common.copy'),
-        })
+        setFailure(asConnectionErrorCode(result.error) ?? 'UNKNOWN')
         return
       }
 
       showToastWithCopy('success', t('dxfeedSync.connected'), {
         copyLabel: t('common.copy'),
       })
-      captureConnectionCreated('dxfeed', {
-        source_ui: sourceUi,
-        prop_firm_id: result.propFirmId,
-        prop_firm_name: result.propfirmName,
-      })
       setLoginUsername('')
       setLoginPassword('')
       setFieldErrors({})
-      await loadAccounts()
+      await Promise.allSettled([loadAccounts()])
       onConnected?.()
     } catch (error) {
-      console.error('DxFeed connect error:', error)
-      captureConnectionFailed('dxfeed', {
-        source_ui: sourceUi,
-        error_code: DxFeedErrorCode.AUTH_UNEXPECTED,
-      })
-      showToastWithCopy('error', t('dxfeedSync.error.authFailed'), {
-        description: t('dxfeedSync.errors.hintCheckCredentials'),
-        copyLabel: t('common.copy'),
-      })
+      const { code } = classifyConnectionError(error)
+      captureConnectionFailed('dxfeed', 'credentials_submit', code, { source_ui: sourceUi })
+      setFailure(code)
     } finally {
       setIsLoading(false)
     }
@@ -269,6 +239,7 @@ export function DxFeedConnectForm({
           t('dxfeedSync.addAccount.connect')
         )}
       </button>
+      {failure && <ConnectionCsvFallback platform="dxfeed" code={failure} />}
     </form>
   )
 }

@@ -33,7 +33,9 @@ import { useI18n } from "@/locales/client";
 import { toast } from "sonner";
 import { connectIgFromBrowser } from "./connect-ig-browser";
 import { useIgSyncContext } from "@/context/ig-sync-context";
-import { captureConnectionCreated } from "@/lib/connection-analytics";
+import { captureConnectionCreated, captureConnectionFailed } from "@/lib/connection-analytics";
+import { classifyConnectionError, type ConnectionErrorCode } from "@/lib/connection-errors";
+import { ConnectionCsvFallback } from "../../components/connection-csv-fallback";
 import type { IgApiEnvironment } from "@/lib/ig-api/types";
 import { IgApiKeyFieldHelp, IgConnectIntro, IgFaq } from "./ig-faq";
 
@@ -66,6 +68,7 @@ export function IgCredentialsManager() {
     string | null
   >(null);
   const t = useI18n();
+  const [failure, setFailure] = useState<{ code: ConnectionErrorCode; message?: string } | null>(null);
 
   const handleRemoveConnection = useCallback(
     async (accountId: string) => {
@@ -90,6 +93,7 @@ export function IgCredentialsManager() {
     }
 
     const connectedIdentifier = identifier.trim();
+    setFailure(null);
     try {
       setIsLoading(true);
       const result = await connectIgFromBrowser({
@@ -104,25 +108,24 @@ export function IgCredentialsManager() {
           key: string,
           params?: Record<string, string | number>,
         ) => string;
-        toast.error(
-          translate(`igSync.errors.${result.error}`, {
-            ...(result.errorParams ?? {}),
-          }),
-        );
+        const { code } = classifyConnectionError(result.error);
+        captureConnectionFailed("ig", result.step ?? "credentials_submit", code, { environment });
+        setFailure({ code, message: translate(`igSync.errors.${result.error}`, result.errorParams) });
         return;
       }
 
       toast.success(t("igSync.connected"));
-      captureConnectionCreated("ig");
+      captureConnectionCreated("ig", "storage", { environment });
       setIsAddDialogOpen(false);
       setIdentifier("");
       setPassword("");
       setApiKey("");
-      await loadAccounts();
+      await Promise.allSettled([loadAccounts()]);
       void performSyncForAccount(connectedIdentifier);
     } catch (error) {
-      console.error("IG add account error:", error);
-      toast.error(t("igSync.error.authFailed"));
+      const { code } = classifyConnectionError(error);
+      captureConnectionFailed("ig", "credentials_submit", code, { environment });
+      setFailure({ code });
     } finally {
       setIsLoading(false);
     }
@@ -372,6 +375,7 @@ export function IgCredentialsManager() {
 
             <IgFaq />
           </div>
+          {failure && <ConnectionCsvFallback platform="ig" {...failure} />}
         </DialogContent>
       </Dialog>
 

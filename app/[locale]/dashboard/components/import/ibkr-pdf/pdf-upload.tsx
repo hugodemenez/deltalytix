@@ -1,100 +1,67 @@
 "use client"
 
-import React, { useState, useCallback, useEffect } from 'react'
+import React, { useCallback } from 'react'
 import { useDropzone } from 'react-dropzone'
 import { useI18n } from '@/locales/client'
 import { Button } from "@/components/ui/button"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { AlertCircle, FileText, Upload, X } from 'lucide-react'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { FileText, Loader2, Upload, X } from 'lucide-react'
 import { ScrollArea } from "@/components/ui/scroll-area"
 
+export interface PdfUploadEntry {
+  file: File
+  /** Undefined while extracting, null if extraction failed. */
+  text?: string | null
+}
+
 interface PdfUploadProps {
-  setText: React.Dispatch<React.SetStateAction<string>>
-  setFiles: React.Dispatch<React.SetStateAction<File[]>>
+  entries: PdfUploadEntry[]
+  setEntries: React.Dispatch<React.SetStateAction<PdfUploadEntry[]>>
+  onStart: () => void
+  onParseFailure: () => void
 }
 
 export default function PdfUpload({
-  setText,
-  setFiles,
+  entries,
+  setEntries,
+  onStart,
+  onParseFailure,
 }: PdfUploadProps) {
   const t = useI18n()
-  const [files, setLocalFiles] = useState<File[]>([])
-  const [rawOcrData, setRawOcrData] = useState<string>('')
-  const [showRawData, setShowRawData] = useState(false)
-  const [showProcessing, setShowProcessing] = useState(false)
-  const [processingStatus, setProcessingStatus] = useState<{
-    status: string
-    step: string
-    message: string
-    progress: number
-  } | null>(null)
 
   const onDrop = useCallback(async (acceptedFiles: File[]) => {
-    setText('')
-    const pdfFiles = acceptedFiles.filter(file => file.type === 'application/pdf')
-    setLocalFiles(prev => [...prev, ...pdfFiles])
-    setFiles(prev => [...prev, ...pdfFiles])
-    // Process each PDF file to extract text
-    for (const file of pdfFiles) {
+    const added = acceptedFiles.map((file): PdfUploadEntry => ({ file }))
+    if (added.length === 0) return
+    onStart()
+    setEntries((current) => [...current, ...added])
+
+    for (const entry of added) {
+      let text: string | null = null
       try {
-        setShowProcessing(true)
-        setProcessingStatus({
-          status: 'processing',
-          step: 'ocr',
-          message: `Processing ${file.name}...`,
-          progress: 0
+        const content = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onerror = () => reject(new Error('Could not read the PDF'))
+          reader.onload = () => resolve(String(reader.result).split(',', 2)[1] ?? '')
+          reader.readAsDataURL(entry.file)
         })
-
-        const formData = new FormData()
-        formData.append('attachments', file)
-
-        // Convert file to base64
-        const arrayBuffer = await file.arrayBuffer()
-        const base64Content = btoa(
-          String.fromCharCode(...new Uint8Array(arrayBuffer))
-        )
-
         const response = await fetch('/api/imports/ibkr/ocr', {
           method: 'POST',
           body: JSON.stringify({
-            attachments: [{
-              name: file.name,
-              type: file.type,
-              content: base64Content
-            }]
+            attachments: [{ name: entry.file.name, type: 'application/pdf', content }],
           }),
-          headers: {
-            'Content-Type': 'application/json'
-          }
+          headers: { 'Content-Type': 'application/json' },
         })
-
-        if (!response.ok) {
-          throw new Error(`Failed to process ${file.name}`)
-        }
-
+        if (!response.ok) throw new Error('PDF extraction failed')
         const data = await response.json()
-        setRawOcrData(prev => prev + '\n\n' + data.text)
-        setText(prev => prev + '\n\n' + data.text)
-
-        setProcessingStatus({
-          status: 'success',
-          step: 'ocr',
-          message: `Successfully processed ${file.name}`,
-          progress: 100
-        })
-      } catch (error) {
-        console.error('Error processing PDF:', error)
-        setProcessingStatus({
-          status: 'error',
-          step: 'ocr',
-          message: `Failed to process ${file.name}: ${error instanceof Error ? error.message : 'Unknown error'}`,
-          progress: 0
-        })
+        if (typeof data.text !== 'string' || !data.text.trim()) throw new Error('Empty PDF text')
+        text = data.text
+      } catch {
+        onParseFailure()
       }
+      // A file removed while extraction was running stays removed.
+      setEntries((current) => current.map((item) => item === entry ? { ...item, text } : item))
     }
-    setShowProcessing(false)
-  }, [setLocalFiles, setText])
+  }, [onStart, onParseFailure, setEntries])
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
@@ -103,12 +70,6 @@ export default function PdfUpload({
     },
     multiple: true
   })
-
-  const removeFile = useCallback((index: number) => {
-    setLocalFiles(prev => prev.filter((_, i) => i !== index))
-    setFiles(prev => prev.filter((_, i) => i !== index))
-  }, [setLocalFiles, setFiles])
-
 
   return (
     <div className="flex flex-col h-full">
@@ -142,17 +103,20 @@ export default function PdfUpload({
         </div>
       </div>
 
-      {showProcessing && processingStatus && (
-        <Alert className="mb-4">
-          <AlertCircle className="h-4 w-4" />
-          <AlertTitle>{processingStatus.message}</AlertTitle>
-          <AlertDescription>
-            {processingStatus.step === 'ocr' && 'Extracting text from PDF...'}
-          </AlertDescription>
+      {entries.some(({ text }) => text === undefined) && (
+        <Alert className="mb-4" role="status">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          <AlertTitle>{t('connectionFallback.ibkrExtracting')}</AlertTitle>
         </Alert>
       )}
 
-      {files.length > 0 && (
+      {entries.some(({ text }) => text === null) && (
+        <Alert className="mb-4" variant="destructive">
+          <AlertDescription>{t('connectionFallback.ibkrReadFailed')}</AlertDescription>
+        </Alert>
+      )}
+
+      {entries.length > 0 && (
         <div className="flex-1 min-h-0">
           <div className="flex-none mb-2">
             <h3 className="text-sm font-medium">
@@ -161,7 +125,7 @@ export default function PdfUpload({
           </div>
           <ScrollArea className="h-[calc(100%-2rem)] rounded-md border">
             <div className="p-2 space-y-1">
-              {files.map((file, index) => (
+              {entries.map(({ file }, index) => (
                 <div
                   key={index}
                   className="flex items-center justify-between p-2 rounded-lg bg-muted/50"
@@ -176,7 +140,9 @@ export default function PdfUpload({
                   <Button
                     variant="ghost"
                     size="icon"
-                    onClick={() => removeFile(index)}
+                    type="button"
+                    aria-label={t('connectionFallback.ibkrRemoveFile', { name: file.name })}
+                    onClick={() => setEntries((current) => current.filter((_, i) => i !== index))}
                     className="h-6 w-6 flex-none"
                   >
                     <X className="h-3 w-3" />
@@ -187,19 +153,6 @@ export default function PdfUpload({
           </ScrollArea>
         </div>
       )}
-
-      <Dialog open={showRawData} onOpenChange={setShowRawData}>
-        <DialogContent className="max-w-3xl max-h-[80vh]">
-          <DialogHeader>
-            <DialogTitle>{t('import.upload.rawOcrData')}</DialogTitle>
-          </DialogHeader>
-          <ScrollArea className="h-[60vh]">
-            <pre className="p-4 bg-muted rounded-lg overflow-x-auto">
-              {rawOcrData}
-            </pre>
-          </ScrollArea>
-        </DialogContent>
-      </Dialog>
     </div>
   )
-} 
+}
