@@ -112,7 +112,12 @@ async function handleCheckoutSession(lookup_key: string, user: any, websiteURL: 
             buildReturnUrl(
                 websiteURL,
                 'pricing',
-                { consent_required: 'true', lookup_key },
+                {
+                    consent_required: 'true',
+                    lookup_key,
+                    ...(referral ? { referral } : {}),
+                    ...(promo_code ? { promo_code } : {}),
+                },
                 signupSuccess,
             ),
             303

@@ -1,0 +1,52 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  user: { id: "user_1", email: "jane@example.com" } as { id: string; email: string } | null,
+  send: vi.fn(async () => true),
+}));
+
+vi.mock("@/server/auth", () => ({
+  createClient: async () => ({
+    auth: { getUser: async () => ({ data: { user: mocks.user } }) },
+  }),
+}));
+vi.mock("@/lib/contract-emails", () => ({
+  contractLocale: (value: unknown) => (value === "fr" ? "fr" : "en"),
+  sendWithdrawalEmails: mocks.send,
+}));
+
+import { submitWithdrawal } from "./actions";
+
+describe("submitWithdrawal", () => {
+  beforeEach(() => {
+    mocks.user = { id: "user_1", email: "jane@example.com" };
+    mocks.send.mockReset();
+    mocks.send.mockResolvedValue(true);
+  });
+
+  it("acknowledges a signed-in withdrawal with a server timestamp", async () => {
+    const result = await submitWithdrawal({ name: " Jane Doe ", contractReference: "Plus monthly", locale: "fr" });
+    expect(result.status).toBe("ok");
+    expect(mocks.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "user_1",
+        name: "Jane Doe",
+        email: "jane@example.com",
+        contractReference: "Plus monthly",
+        locale: "fr",
+      }),
+    );
+  });
+
+  it("asks signed-out visitors to sign in", async () => {
+    mocks.user = null;
+    expect(await submitWithdrawal({ name: "Jane", locale: "en" })).toEqual({ status: "unauthenticated" });
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("rejects an empty name and reports email failures", async () => {
+    expect(await submitWithdrawal({ name: "  ", locale: "en" })).toEqual({ status: "invalid" });
+    mocks.send.mockResolvedValue(false);
+    expect((await submitWithdrawal({ name: "Jane", locale: "en" })).status).toBe("error");
+  });
+});

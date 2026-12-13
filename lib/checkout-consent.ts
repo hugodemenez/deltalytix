@@ -128,15 +128,15 @@ export function buildCheckoutConsentMetadata(
 }
 
 const SUBMIT_MESSAGE: Record<ConsentLocale, string> = {
-  en: "By paying, you confirm that you accepted the Deltalytix Terms of Service and expressly requested immediate access. You acknowledged that you lose your 14-day right of withdrawal once digital content is supplied or the service is fully performed; if you withdraw earlier from a service that has started, you owe an amount proportionate to the service provided (French Consumer Code L221-25 and L221-28).",
-  fr: "En payant, vous confirmez avoir accepté les Conditions d'utilisation de Deltalytix et demandé expressément un accès immédiat. Vous avez reconnu perdre votre droit de rétractation de 14 jours dès la fourniture du contenu numérique ou la pleine exécution du service ; en cas de rétractation antérieure pour un service déjà commencé, vous devez un montant proportionnel au service fourni (Code de la consommation, art. L221-25 et L221-28).",
+  en: "By paying, you confirm that you accepted the Deltalytix Terms of Service and expressly requested that the service start immediately, during the 14-day withdrawal period. If you withdraw, you pay for the service provided until then; you lose the right of withdrawal once the service has been fully performed (French Consumer Code L221-25 and L221-28 1°).",
+  fr: "En payant, vous confirmez avoir accepté les Conditions générales de Deltalytix et demandé expressément que l'exécution du service commence immédiatement, pendant le délai de rétractation de 14 jours. En cas de rétractation, vous payez le service fourni jusque-là ; vous perdez le droit de rétractation une fois le service pleinement exécuté (Code de la consommation, art. L221-25 et L221-28 1°).",
 };
 
 const TOS_ACCEPTANCE_MESSAGE: Record<ConsentLocale, (termsUrl: string) => string> = {
   en: (termsUrl) =>
-    "I accept the [Terms of Service](" + termsUrl + "), request immediate access and acknowledge the loss of my 14-day right of withdrawal as described there.",
+    "I accept the [Terms of Service](" + termsUrl + ") and expressly request that the service start immediately, with the withdrawal-right consequences described there.",
   fr: (termsUrl) =>
-    "J'accepte les [Conditions d'utilisation](" + termsUrl + "), je demande un accès immédiat et je reconnais la perte de mon droit de rétractation de 14 jours dans les conditions qui y sont décrites.",
+    "J'accepte les [Conditions générales](" + termsUrl + ") et demande expressément que l'exécution du service commence immédiatement, avec les conséquences sur le droit de rétractation qui y sont décrites.",
 };
 
 /**

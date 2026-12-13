@@ -20,6 +20,7 @@ export function submitBillingCheckout(
   lookupKey: string,
   referralCode: string | null | undefined,
   consentLocale: string,
+  promoCode?: string | null,
 ) {
   const form = document.createElement("form");
   form.method = "POST";
@@ -28,6 +29,9 @@ export function submitBillingCheckout(
   appendHidden(form, "lookup_key", lookupKey);
   if (referralCode) {
     appendHidden(form, "referral", referralCode);
+  }
+  if (promoCode) {
+    appendHidden(form, "promo_code", promoCode);
   }
   for (const [name, value] of checkoutConsentEntries(consentLocale)) {
     appendHidden(form, name, value);

@@ -13,6 +13,28 @@ import {
   attributionToPostHogProperties,
   resolveCheckoutRevenueMajor,
 } from "@/lib/attribution";
+import { contractLocale, sendCheckoutConfirmationEmail } from "@/lib/contract-emails";
+
+// Contract confirmation on a durable medium (Code de la consommation L221-13),
+// including the recorded request for immediate performance. Never throws.
+async function sendContractConfirmation(
+  data: Stripe.Checkout.Session,
+  planLabel: string,
+  completedAtSeconds: number,
+) {
+  await sendCheckoutConfirmationEmail(data.customer_details?.email, {
+    locale: contractLocale(data.metadata?.consent_locale ?? data.locale),
+    sessionId: data.id,
+    mode: data.mode === 'payment' ? 'payment' : 'subscription',
+    planLabel,
+    amountTotal: data.amount_total,
+    currency: data.currency,
+    completedAt: new Date(completedAtSeconds * 1000).toISOString(),
+    consentAcceptedAt: data.metadata?.consent_accepted_at ?? null,
+    termsVersion: data.metadata?.terms_version ?? null,
+    websiteOrigin: process.env.NEXT_PUBLIC_APP_URL || 'https://www.deltalytix.app',
+  });
+}
 
 // Helper function to get current period end from subscription items
 function getCurrentPeriodEnd(subscription: Stripe.Subscription): number {
@@ -137,6 +159,8 @@ export async function POST(req: Request) {
 
             console.log('subscription created/updated', subscription)
 
+            await sendContractConfirmation(data, `${productName} · ${interval}`, event.created)
+
             if (user?.id) {
               const attribution = attributionFromStripeMetadata(data.metadata);
               const attributionProps = attributionToPostHogProperties(attribution);
@@ -241,6 +265,8 @@ export async function POST(req: Request) {
                 });
 
                 console.log('lifetime subscription created/updated')
+
+                await sendContractConfirmation(data, `${productName} · lifetime`, event.created)
 
                 if (user?.id) {
                   const attribution = attributionFromStripeMetadata(data.metadata);

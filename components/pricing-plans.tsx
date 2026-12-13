@@ -100,6 +100,14 @@ export default function PricingPlans({
     EMPTY_CHECKOUT_CONSENT,
   );
   const [consentHighlight, setConsentHighlight] = useState(false);
+  // Exact checkout the route bounced for missing consent, so resuming keeps
+  // the same price (currency included), referral and promo code.
+  const [resumeCheckout, setResumeCheckout] = useState<{
+    lookupKey: string;
+    period: BillingPeriod;
+    referral: string | null;
+    promoCode: string | null;
+  } | null>(null);
   const consentComplete = isCheckoutConsentComplete(consent);
   const [loadedPromo, setLoadedPromo] = useState<BackToWorkPricingDisplay | null>(
     promoProp ?? null,
@@ -138,10 +146,21 @@ export default function PricingPlans({
       | BillingPeriod
       | undefined;
     // Deferred so the URL read stays a one-off sync from the address bar.
+    const lookupKey = params.get("lookup_key");
+    const validPeriod =
+      period && (BILLING_PERIODS as readonly string[]).includes(period)
+        ? period
+        : null;
     const timer = window.setTimeout(() => {
       setConsentHighlight(true);
-      if (period && (BILLING_PERIODS as readonly string[]).includes(period)) {
-        setChosenPeriod(period);
+      if (validPeriod && lookupKey) {
+        setChosenPeriod(validPeriod);
+        setResumeCheckout({
+          lookupKey,
+          period: validPeriod,
+          referral: params.get("referral"),
+          promoCode: params.get("promo_code"),
+        });
       }
     }, 0);
     return () => window.clearTimeout(timer);
@@ -195,7 +214,16 @@ export default function PricingPlans({
     }
 
     if (!currentSubscription) {
-      submitBillingCheckout(lookupKey, referralCode, locale);
+      const resume =
+        resumeCheckout && lookupKey.split("_")[1] === resumeCheckout.period
+          ? resumeCheckout
+          : null;
+      submitBillingCheckout(
+        resume?.lookupKey ?? lookupKey,
+        resume?.referral ?? referralCode,
+        locale,
+        resume?.promoCode,
+      );
       return;
     }
 
