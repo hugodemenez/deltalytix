@@ -104,7 +104,6 @@ export default function PricingPlans({
   // the same price (currency included), referral and promo code.
   const [resumeCheckout, setResumeCheckout] = useState<{
     lookupKey: string;
-    period: BillingPeriod;
     referral: string | null;
     promoCode: string | null;
   } | null>(null);
@@ -157,7 +156,6 @@ export default function PricingPlans({
         setChosenPeriod(validPeriod);
         setResumeCheckout({
           lookupKey,
-          period: validPeriod,
           referral: params.get("referral"),
           promoCode: params.get("promo_code"),
         });
@@ -214,12 +212,14 @@ export default function PricingPlans({
     }
 
     if (!currentSubscription) {
+      // Only resume the bounced checkout when the card shows that exact price
+      // (same period and currency); otherwise submit what the buyer sees.
       const resume =
-        resumeCheckout && lookupKey.split("_")[1] === resumeCheckout.period
+        resumeCheckout && resumeCheckout.lookupKey === lookupKey
           ? resumeCheckout
           : null;
       submitBillingCheckout(
-        resume?.lookupKey ?? lookupKey,
+        lookupKey,
         resume?.referral ?? referralCode,
         locale,
         resume?.promoCode,

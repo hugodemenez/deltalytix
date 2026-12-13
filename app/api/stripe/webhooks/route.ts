@@ -21,6 +21,7 @@ async function sendContractConfirmation(
   data: Stripe.Checkout.Session,
   planLabel: string,
   completedAtSeconds: number,
+  recurring?: { amount: number | null; interval: 'month' | 'quarter' | 'year' },
 ) {
   await sendCheckoutConfirmationEmail(data.customer_details?.email, {
     locale: contractLocale(data.metadata?.consent_locale ?? data.locale),
@@ -33,6 +34,8 @@ async function sendContractConfirmation(
     consentAcceptedAt: data.metadata?.consent_accepted_at ?? null,
     termsVersion: data.metadata?.terms_version ?? null,
     websiteOrigin: process.env.NEXT_PUBLIC_APP_URL || 'https://www.deltalytix.app',
+    recurringAmount: recurring?.amount ?? null,
+    recurringInterval: recurring?.interval ?? null,
   });
 }
 
@@ -132,6 +135,12 @@ export async function POST(req: Request) {
 
             const currentPeriodEnd = getCurrentPeriodEnd(subscription);
 
+            // Confirm the contract on a durable medium before access starts.
+            await sendContractConfirmation(data, `${productName} · ${interval}`, event.created, {
+              amount: price.unit_amount,
+              interval: interval === 'quarter' || interval === 'year' ? interval : 'month',
+            })
+
             // We should register subscription as a business subscription if it is a business subscription
             // Otherwise it will interfer with the user subscription (! user can have both a business subscription and a user subscription)
             // And multiple business subscriptions for the same user will be registered as different subscriptions in the database
@@ -158,8 +167,6 @@ export async function POST(req: Request) {
             });
 
             console.log('subscription created/updated', subscription)
-
-            await sendContractConfirmation(data, `${productName} · ${interval}`, event.created)
 
             if (user?.id) {
               const attribution = attributionFromStripeMetadata(data.metadata);
@@ -238,6 +245,9 @@ export async function POST(req: Request) {
                   where: { email: data.customer_details?.email as string },
                 });
 
+                // Confirm the contract on a durable medium before access starts.
+                await sendContractConfirmation(data, `${productName} · lifetime`, event.created)
+
                 // For lifetime plans, set end date far in the future (100 years)
                 const lifetimeEndDate = new Date();
                 lifetimeEndDate.setFullYear(lifetimeEndDate.getFullYear() + 100);
@@ -265,8 +275,6 @@ export async function POST(req: Request) {
                 });
 
                 console.log('lifetime subscription created/updated')
-
-                await sendContractConfirmation(data, `${productName} · lifetime`, event.created)
 
                 if (user?.id) {
                   const attribution = attributionFromStripeMetadata(data.metadata);

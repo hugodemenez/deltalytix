@@ -33,9 +33,17 @@ describe("submitWithdrawal", () => {
         name: "Jane Doe",
         email: "jane@example.com",
         contractReference: "Plus monthly",
+        ackEmail: "jane@example.com",
         locale: "fr",
       }),
     );
+  });
+
+  it("sends the acknowledgement to the address the consumer gives", async () => {
+    const result = await submitWithdrawal({ name: "Jane", ackEmail: "other@example.com", locale: "en" });
+    expect(result).toMatchObject({ status: "ok", email: "other@example.com" });
+    expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({ ackEmail: "other@example.com", email: "jane@example.com" }));
+    expect(await submitWithdrawal({ name: "Jane", ackEmail: "not-an-email", locale: "en" })).toEqual({ status: "invalid" });
   });
 
   it("asks signed-out visitors to sign in", async () => {

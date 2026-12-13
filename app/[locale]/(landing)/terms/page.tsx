@@ -118,6 +118,7 @@ export default function TermsOfService() {
           <li>{t('terms.sections.serviceAvailability.condition3')}</li>
         </ul>
         <p className="mt-2">{t('terms.sections.serviceAvailability.notice')}</p>
+        <p className="mt-2">{t('terms.sections.serviceAvailability.consumerChanges')}</p>
       </section>
 
       <section className="mb-6">

@@ -44,15 +44,15 @@ export default {
             },
             withdrawal: {
                 title: "6. Right of Withdrawal (Consumers)",
-                intro: "If you are a consumer, you have the right to withdraw from the contract within 14 days of its conclusion, without giving any reason (Articles L221-18 et seq. of the French Consumer Code).",
+                intro: "If you are a consumer, you have the right to withdraw from the contract within 14 days of its conclusion, without giving any reason (Articles L221-18 et seq. of the French Consumer Code). This period is extended where the law so provides (Articles L221-19 and L221-20).",
                 immediateAccess: "Deltalytix is a digital service that you can use immediately after payment. At checkout, we therefore ask you to accept these Terms and to expressly request that the service start immediately, during the withdrawal period. We record this request, its date and the version of these Terms with your order, and confirm it to you by email.",
-                services: "Requesting immediate access does not remove your right of withdrawal. If you withdraw within the 14 days after asking us to start, you must pay an amount proportionate to the service provided until you informed us of your withdrawal, calculated on the basis of the total price agreed in the contract (Article L221-25). You lose your right of withdrawal only if the service has been fully performed before the end of the withdrawal period, following your prior express request and your express acknowledgement that you lose the right once the service is fully performed (Article L221-28 1°).",
-                howTo: "To exercise this right, use our online withdrawal function before the 14-day period expires, or send us any other clear statement of your decision, for example by email to contact@deltalytix.app, using the model form below if you wish. We acknowledge receipt of a withdrawal made online without delay, on a durable medium (by email).",
+                services: "Requesting immediate access does not remove your right of withdrawal. If you withdraw during the withdrawal period after asking us to start, you must pay an amount proportionate to the service provided until you informed us of your withdrawal, calculated on the basis of the total price agreed in the contract (Article L221-25). You lose your right of withdrawal only if the service has been fully performed before the end of the withdrawal period, following your prior express request and your express acknowledgement that you lose the right once the service is fully performed (Article L221-28 1°).",
+                howTo: "To exercise this right, use our online withdrawal function before the withdrawal period expires, or send us any other clear statement of your decision, for example by email to contact@deltalytix.app, using the model form below if you wish. We acknowledge receipt of a withdrawal made online without delay, on a durable medium (by email).",
                 onlineFunction: "Withdraw from the contract here",
                 refund: "We will refund the amounts due, less any proportionate amount owed under this section, within 14 days of receiving your decision, using the same means of payment you used, at no cost to you (Article L221-24).",
                 modelForm: {
                     title: "Model withdrawal form",
-                    content: "(Complete and return this form only if you wish to withdraw from the contract.) To Hugo DEMENEZ – Deltalytix, contact@deltalytix.app: I hereby give notice that I withdraw from my contract for the supply of the following service: [plan]. Ordered on: [date]. Name: [name]. Email address of the Deltalytix account: [email]. Date: [date]."
+                    content: "(Complete and return this form only if you wish to withdraw from the contract.) To Hugo DEMENEZ – Deltalytix, contact@deltalytix.app: I hereby give notice that I withdraw from my contract for the supply of the following service: [plan]. Ordered on: [date]. Name of consumer: [name]. Address of consumer: [address]. Email address of the Deltalytix account: [email]. Signature of consumer (only if this form is notified on paper): [signature]. Date: [date]."
                 }
             },
             conformity: {
@@ -81,10 +81,11 @@ export default {
             serviceAvailability: {
                 title: "12. Service Availability and Continuity",
                 description: "While we strive to maintain continuous service operation, we cannot guarantee perpetual availability. We reserve the right to:",
-                condition1: "Modify, suspend, or discontinue any part of the service with appropriate notice.",
+                condition1: "Modify, suspend, or discontinue any part of the service with appropriate notice, subject to the next paragraph.",
                 condition2: "Perform maintenance that may temporarily interrupt service availability.",
                 condition3: "Cease operations due to business, technical, or legal reasons beyond our reasonable control.",
-                notice: "Users will be notified of any planned service interruptions or discontinuation as far in advance as reasonably possible."
+                notice: "Users will be notified of any planned service interruptions or discontinuation as far in advance as reasonably possible.",
+                consumerChanges: "For consumers, we change the digital service beyond what is needed to keep it in conformity only for a valid reason (security, legal or regulatory compliance, fixing defects, or improving or adapting features), at no additional cost to you, and with clear information about the change. If a change negatively affects your access to or use of the service more than minimally, we inform you reasonably in advance, on a durable medium (by email), of its characteristics and date and of your rights; you may then terminate the contract free of charge within 30 days of that information or of the change if later, and we refund the part of the price corresponding to the period of supply remaining after termination (Articles L224-25-25 and L224-25-26 of the French Consumer Code)."
             },
             disputes: {
                 title: "13. Complaints and Consumer Mediation",
@@ -96,7 +97,7 @@ export default {
             },
             changesTerms: {
                 title: "15. Changes to Terms",
-                content: "We may update these Terms of Service, for example to reflect changes to the service or to the law. We will notify you of significant changes by email or in the service before they apply. Changes do not apply retroactively to a billing period already paid, and if you do not accept them you may cancel your subscription before they take effect."
+                content: "We may update these Terms of Service, for example to reflect changes to the service or to the law. We will notify you of significant changes by email before they apply. Changes do not apply retroactively to a billing period already paid; if you do not accept them you may cancel your subscription before they take effect. Changes to the service itself follow Section 12."
             }
         },
         lastUpdated: "Last updated: ",
@@ -116,7 +117,8 @@ export default {
             submitting: "Sending…",
             success: "Your withdrawal request was received on {date}. We sent an acknowledgement of receipt to {email}.",
             error: "We could not record your request. Please try again or email contact@deltalytix.app.",
-            nameRequired: "Enter your full name."
+            nameRequired: "Enter your full name and, if you change it, a valid email address.",
+            ackEmailLabel: "Email for the acknowledgement (optional, defaults to your account email)"
         },
         checkoutConsent: {
             termsPrefix: "I accept the ",

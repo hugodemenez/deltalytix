@@ -12,6 +12,7 @@ export function WithdrawalForm() {
   const locale = useCurrentLocale();
   const [name, setName] = useState("");
   const [reference, setReference] = useState("");
+  const [ackEmail, setAckEmail] = useState("");
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<WithdrawalResult | null>(null);
 
@@ -40,7 +41,12 @@ export function WithdrawalForm() {
         setPending(true);
         try {
           setResult(
-            await submitWithdrawal({ name, contractReference: reference, locale }),
+            await submitWithdrawal({
+              name,
+              contractReference: reference,
+              ackEmail,
+              locale,
+            }),
           );
         } catch {
           setResult({ status: "error" });
@@ -71,6 +77,20 @@ export function WithdrawalForm() {
           value={reference}
           maxLength={500}
           onChange={(event) => setReference(event.target.value)}
+          className="text-base sm:text-sm"
+        />
+      </div>
+      <div className="space-y-1.5">
+        <label htmlFor="withdrawal-ack-email" className="text-sm font-medium">
+          {t("terms.withdrawalFunction.ackEmailLabel")}
+        </label>
+        <Input
+          id="withdrawal-ack-email"
+          type="email"
+          value={ackEmail}
+          maxLength={254}
+          autoComplete="email"
+          onChange={(event) => setAckEmail(event.target.value)}
           className="text-base sm:text-sm"
         />
       </div>

@@ -44,15 +44,15 @@ export default {
             },
             withdrawal: {
                 title: "6. Droit de rétractation (consommateurs)",
-                intro: "Si vous êtes un consommateur, vous disposez d'un délai de 14 jours à compter de la conclusion du contrat pour exercer votre droit de rétractation, sans avoir à motiver votre décision (articles L221-18 et suivants du Code de la consommation).",
+                intro: "Si vous êtes un consommateur, vous disposez d'un délai de 14 jours à compter de la conclusion du contrat pour exercer votre droit de rétractation, sans avoir à motiver votre décision (articles L221-18 et suivants du Code de la consommation). Ce délai est prolongé dans les cas prévus par la loi (articles L221-19 et L221-20).",
                 immediateAccess: "Deltalytix est un service numérique utilisable immédiatement après le paiement. Lors du paiement, nous vous demandons donc d'accepter les présentes Conditions et de demander expressément que l'exécution du service commence immédiatement, pendant le délai de rétractation. Nous enregistrons cette demande, sa date et la version des présentes Conditions avec votre commande, et vous la confirmons par email.",
-                services: "Demander un accès immédiat ne supprime pas votre droit de rétractation. Si vous vous rétractez dans les 14 jours après nous avoir demandé de commencer, vous devez payer un montant proportionnel au service fourni jusqu'à la communication de votre décision de vous rétracter, calculé sur la base du prix total convenu dans le contrat (article L221-25). Vous ne perdez votre droit de rétractation que si le service a été pleinement exécuté avant la fin du délai de rétractation, à la suite de votre accord préalable exprès et de votre renoncement exprès à ce droit une fois le service pleinement exécuté (article L221-28 1°).",
-                howTo: "Pour exercer ce droit, utilisez notre fonctionnalité de rétractation en ligne avant l'expiration du délai de 14 jours, ou notifiez-nous votre décision par toute autre déclaration dénuée d'ambiguïté, par exemple par email à contact@deltalytix.app, en utilisant si vous le souhaitez le modèle de formulaire ci-dessous. Nous accusons réception sans délai, sur un support durable (par email), d'une rétractation effectuée en ligne.",
+                services: "Demander un accès immédiat ne supprime pas votre droit de rétractation. Si vous vous rétractez pendant le délai de rétractation après nous avoir demandé de commencer, vous devez payer un montant proportionnel au service fourni jusqu'à la communication de votre décision de vous rétracter, calculé sur la base du prix total convenu dans le contrat (article L221-25). Vous ne perdez votre droit de rétractation que si le service a été pleinement exécuté avant la fin du délai de rétractation, à la suite de votre accord préalable exprès et de votre renoncement exprès à ce droit une fois le service pleinement exécuté (article L221-28 1°).",
+                howTo: "Pour exercer ce droit, utilisez notre fonctionnalité de rétractation en ligne avant l'expiration du délai de rétractation, ou notifiez-nous votre décision par toute autre déclaration dénuée d'ambiguïté, par exemple par email à contact@deltalytix.app, en utilisant si vous le souhaitez le modèle de formulaire ci-dessous. Nous accusons réception sans délai, sur un support durable (par email), d'une rétractation effectuée en ligne.",
                 onlineFunction: "Renoncer au contrat ici",
                 refund: "Nous vous rembourserons les sommes dues, déduction faite du montant proportionnel éventuellement dû au titre du présent article, dans un délai de 14 jours à compter de la réception de votre décision, en utilisant le même moyen de paiement que celui utilisé pour la transaction initiale, sans frais pour vous (article L221-24).",
                 modelForm: {
                     title: "Modèle de formulaire de rétractation",
-                    content: "(Veuillez compléter et renvoyer le présent formulaire uniquement si vous souhaitez vous rétracter du contrat.) À l'attention de Hugo DEMENEZ – Deltalytix, contact@deltalytix.app : Je vous notifie par la présente ma rétractation du contrat portant sur la prestation de services ci-dessous : [plan]. Commandé le : [date]. Nom : [nom]. Adresse email du compte Deltalytix : [email]. Date : [date]."
+                    content: "(Veuillez compléter et renvoyer le présent formulaire uniquement si vous souhaitez vous rétracter du contrat.) À l'attention de Hugo DEMENEZ – Deltalytix, contact@deltalytix.app : Je vous notifie par la présente ma rétractation du contrat portant sur la prestation de services ci-dessous : [plan]. Commandé le : [date]. Nom du consommateur : [nom]. Adresse du consommateur : [adresse]. Adresse email du compte Deltalytix : [email]. Signature du consommateur (uniquement en cas de notification du présent formulaire sur papier) : [signature]. Date : [date]."
                 }
             },
             conformity: {
@@ -81,10 +81,11 @@ export default {
             serviceAvailability: {
                 title: "12. Disponibilité et continuité du service",
                 description: "Bien que nous nous efforcions de maintenir un fonctionnement continu du service, nous ne pouvons garantir une disponibilité perpétuelle. Nous nous réservons le droit de :",
-                condition1: "Modifier, suspendre ou interrompre toute partie du service avec un préavis approprié.",
+                condition1: "Modifier, suspendre ou interrompre toute partie du service avec un préavis approprié, sous réserve du paragraphe suivant.",
                 condition2: "Effectuer une maintenance qui peut temporairement interrompre la disponibilité du service.",
                 condition3: "Cesser les opérations en raison de raisons commerciales, techniques ou légales indépendantes de notre contrôle raisonnable.",
-                notice: "Les utilisateurs seront informés de toute interruption ou cessation de service planifiée aussi longtemps à l'avance que raisonnablement possible."
+                notice: "Les utilisateurs seront informés de toute interruption ou cessation de service planifiée aussi longtemps à l'avance que raisonnablement possible.",
+                consumerChanges: "À l'égard des consommateurs, nous ne modifions le service numérique au-delà de ce qui est nécessaire au maintien de sa conformité que pour un motif légitime (sécurité, conformité légale ou réglementaire, correction de défauts, amélioration ou adaptation des fonctionnalités), sans coût supplémentaire pour vous et avec une information claire sur la modification. Si une modification a une incidence négative plus que mineure sur votre accès au service ou son utilisation, nous vous en informons dans un délai raisonnable à l'avance, sur un support durable (par email), avec ses caractéristiques, sa date et vos droits ; vous pouvez alors résoudre le contrat sans frais dans les 30 jours suivant cette information ou la modification si elle est postérieure, et nous vous remboursons la part du prix correspondant à la période de fourniture restant à courir après la résolution (articles L224-25-25 et L224-25-26 du Code de la consommation)."
             },
             disputes: {
                 title: "13. Réclamations et médiation de la consommation",
@@ -96,7 +97,7 @@ export default {
             },
             changesTerms: {
                 title: "15. Modifications des conditions",
-                content: "Nous pouvons modifier les présentes Conditions, par exemple pour tenir compte d'évolutions du service ou de la loi. Nous vous informerons de toute modification importante par email ou dans le service avant son application. Les modifications ne s'appliquent pas rétroactivement à une période de facturation déjà payée, et si vous ne les acceptez pas, vous pouvez résilier votre abonnement avant leur entrée en vigueur."
+                content: "Nous pouvons modifier les présentes Conditions, par exemple pour tenir compte d'évolutions du service ou de la loi. Nous vous informerons de toute modification importante par email avant son application. Les modifications ne s'appliquent pas rétroactivement à une période de facturation déjà payée ; si vous ne les acceptez pas, vous pouvez résilier votre abonnement avant leur entrée en vigueur. Les modifications du service lui-même relèvent de l'article 12."
             }
         },
         lastUpdated: "Dernière mise à jour : ",
@@ -116,7 +117,8 @@ export default {
             submitting: "Envoi…",
             success: "Votre demande de rétractation a été reçue le {date}. Nous avons envoyé un accusé de réception à {email}.",
             error: "Nous n'avons pas pu enregistrer votre demande. Réessayez ou écrivez à contact@deltalytix.app.",
-            nameRequired: "Indiquez votre nom complet."
+            nameRequired: "Indiquez votre nom complet et, si vous la modifiez, une adresse email valide.",
+            ackEmailLabel: "Email pour l'accusé de réception (facultatif, par défaut l'email de votre compte)"
         },
         checkoutConsent: {
             termsPrefix: "J'accepte les ",

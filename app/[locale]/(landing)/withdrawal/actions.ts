@@ -18,11 +18,19 @@ const MAX_REFERENCE = 500;
  * acknowledge receipt by email (durable medium) with the content and the
  * date and time of the request, and copy our inbox to process the refund.
  */
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export async function submitWithdrawal(input: {
   name: string;
   contractReference?: string;
+  /** Where to send the acknowledgement; defaults to the account email. */
+  ackEmail?: string;
   locale: string;
 }): Promise<WithdrawalResult> {
+  const ackEmailInput = typeof input?.ackEmail === "string" ? input.ackEmail.trim() : "";
+  if (ackEmailInput && (ackEmailInput.length > 254 || !EMAIL_PATTERN.test(ackEmailInput))) {
+    return { status: "invalid" };
+  }
   const name = typeof input?.name === "string" ? input.name.trim() : "";
   const contractReference =
     typeof input?.contractReference === "string" ? input.contractReference.trim() : "";
@@ -40,10 +48,12 @@ export async function submitWithdrawal(input: {
 
   const submittedAt = new Date().toISOString();
   console.info("[withdrawal] request received", { userId: user.id, submittedAt });
+  const ackEmail = ackEmailInput || user.email;
   const sent = await sendWithdrawalEmails({
     userId: user.id,
     name,
     email: user.email,
+    ackEmail,
     contractReference,
     submittedAt,
     locale: contractLocale(input?.locale),
@@ -51,5 +61,5 @@ export async function submitWithdrawal(input: {
   if (!sent) {
     return { status: "error" };
   }
-  return { status: "ok", submittedAt, email: user.email };
+  return { status: "ok", submittedAt, email: ackEmail };
 }

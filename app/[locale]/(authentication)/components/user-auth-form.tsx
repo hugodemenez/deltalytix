@@ -141,6 +141,19 @@ export function UserAuthForm({ className, ...props }: UserAuthFormProps) {
             : nextUrl
     }
 
+    /* Password and code sign-ins finish in the page (magic link and OAuth use
+       the callback), so a pending checkout has to be resumed here too. The
+       checkout endpoint is a route handler that redirects to Stripe, so it
+       needs a full navigation rather than a client-side push. */
+    function navigateAfterAuth(isNewUser: boolean) {
+        const destination = signupRedirectPath(getAuthNextPath(), isNewUser)
+        if (isSubscription) {
+            window.location.assign(destination)
+        } else {
+            router.push(destination)
+        }
+    }
+
     const form = useForm<z.infer<typeof formSchema>>({
         resolver: zodResolver(formSchema),
         defaultValues: {
@@ -305,7 +318,7 @@ export function UserAuthForm({ className, ...props }: UserAuthFormProps) {
             router.refresh()
             // This action doubles as registration when the account does not
             // exist yet, so it can legitimately return a brand-new user.
-            router.push(signupRedirectPath(nextUrl, result?.isNewUser ?? false))
+            navigateAfterAuth(result?.isNewUser ?? false)
             setLastAuthPreference('password')
         } catch (error) {
             console.error(error)
@@ -347,7 +360,7 @@ export function UserAuthForm({ className, ...props }: UserAuthFormProps) {
                 description: "Successfully verified. Redirecting...",
             })
             router.refresh()
-            router.push(signupRedirectPath(nextUrl, result?.isNewUser ?? false))
+            navigateAfterAuth(result?.isNewUser ?? false)
         } catch (error) {
             console.error(error)
             toast.error("Error", {

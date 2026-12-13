@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildCancellationConfirmationEmail,
   buildCheckoutConfirmationEmail,
   buildWithdrawalAcknowledgementEmail,
   contractLocale,
@@ -28,6 +29,21 @@ describe("buildCheckoutConfirmationEmail", () => {
     expect(email.text).toContain("https://www.deltalytix.app/fr/withdrawal");
     expect(email.text).toContain("Modèle de formulaire de rétractation");
     expect(email.text).toMatch(/renouvelé automatiquement/);
+    expect(email.text).toContain("Adresse du consommateur");
+  });
+
+  it("states the recurring amount and stays neutral for sessions without recorded consent", () => {
+    const email = buildCheckoutConfirmationEmail({
+      ...base,
+      locale: "en",
+      mode: "subscription",
+      consentAcceptedAt: null,
+      recurringAmount: 2900,
+      recurringInterval: "month",
+    });
+    expect(email.text).toContain("€29.00 / month");
+    expect(email.text).not.toContain("expressly requested");
+    expect(email.text).not.toContain("L221-25");
   });
 
   it("describes Lifetime as non-renewing and escapes HTML (EN)", () => {
@@ -57,6 +73,20 @@ describe("buildWithdrawalAcknowledgementEmail", () => {
     expect(email.text).toContain("jane@example.com");
     expect(email.text).toContain("(not specified)");
     expect(email.text).toMatch(/13 December 2026/);
+  });
+});
+
+describe("buildCancellationConfirmationEmail", () => {
+  it("states receipt, end date and effects", () => {
+    const email = buildCancellationConfirmationEmail({
+      locale: "fr",
+      subscriptionId: "sub_1",
+      receivedAt: "2026-12-13T11:00:00.000Z",
+      endsAt: "2027-01-13T11:00:00.000Z",
+    });
+    expect(email.text).toContain("sub_1");
+    expect(email.text).toMatch(/13 janvier 2027/);
+    expect(email.text).toMatch(/Effets de la résiliation/);
   });
 });
 

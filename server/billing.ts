@@ -5,6 +5,7 @@ import { cookies } from 'next/headers'
 import { stripe } from '@/server/stripe'
 import { prisma } from '@/lib/prisma'
 import Stripe from 'stripe'
+import { contractLocale, sendCancellationConfirmationEmail } from '@/lib/contract-emails'
 import { isLocalDashboardAuthBypassEnabled } from '@/lib/local-dashboard-auth'
 import {
   mapStripePaymentRecord,
@@ -362,10 +363,41 @@ function createLifetimeSubscriptionData(localSubscription: any, invoices: any[])
 
 export async function updateSubscription(action: 'pause' | 'resume' | 'cancel', subscriptionId: string) {
   try {
+    // Only the subscription's own customer may change it.
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user?.email) {
+      return { success: false, error: 'Unauthorized' }
+    }
+    const existing = await stripe.subscriptions.retrieve(subscriptionId, {
+      expand: ['customer'],
+    })
+    const customer = existing.customer
+    const customerEmail =
+      typeof customer === 'object' && customer && !('deleted' in customer && customer.deleted)
+        ? (customer as Stripe.Customer).email
+        : null
+    if (!customerEmail || customerEmail.toLowerCase() !== user.email.toLowerCase()) {
+      return { success: false, error: 'Failed to update subscription' }
+    }
+
     if (action === 'pause' || action === 'cancel') {
       // Cancel at period end for all subscriptions
-      await stripe.subscriptions.update(subscriptionId, {
+      const updated = await stripe.subscriptions.update(subscriptionId, {
         cancel_at_period_end: true
+      })
+      // Confirm the termination, its end date and its effects on a durable
+      // medium (Code de la consommation L215-1-1). Never blocks the cancel.
+      const endSeconds =
+        updated.items?.data?.[0]?.current_period_end ?? updated.cancel_at ?? null
+      const dbUser = await prisma.user
+        .findUnique({ where: { email: user.email }, select: { language: true } })
+        .catch(() => null)
+      await sendCancellationConfirmationEmail(user.email, {
+        locale: contractLocale(dbUser?.language),
+        subscriptionId,
+        receivedAt: new Date().toISOString(),
+        endsAt: endSeconds ? new Date(endSeconds * 1000).toISOString() : null,
       })
     } else if (action === 'resume') {
       await stripe.subscriptions.update(subscriptionId, {

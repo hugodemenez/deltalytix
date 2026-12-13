@@ -70,6 +70,14 @@ export type CheckoutConfirmationInput = {
   consentAcceptedAt?: string | null;
   termsVersion?: string | null;
   websiteOrigin: string;
+  /** Recurring charge for subscriptions, in minor units, and its interval. */
+  recurringAmount?: number | null;
+  recurringInterval?: "month" | "quarter" | "year" | null;
+};
+
+const INTERVAL_LABEL: Record<ContractLocale, Record<"month" | "quarter" | "year", string>> = {
+  en: { month: "month", quarter: "quarter", year: "year" },
+  fr: { month: "mois", quarter: "trimestre", year: "an" },
 };
 
 export function buildCheckoutConfirmationEmail(input: CheckoutConfirmationInput) {
@@ -79,6 +87,13 @@ export function buildCheckoutConfirmationEmail(input: CheckoutConfirmationInput)
   const withdrawalUrl = origin + "/" + input.locale + "/withdrawal";
   const amount = formatAmount(input.amountTotal, input.currency, input.locale);
   const subscription = input.mode === "subscription";
+  const consented = Boolean(input.consentAcceptedAt);
+  const recurring =
+    input.recurringInterval && formatAmount(input.recurringAmount, input.currency, input.locale)
+      ? formatAmount(input.recurringAmount, input.currency, input.locale) +
+        " / " +
+        INTERVAL_LABEL[input.locale][input.recurringInterval]
+      : null;
 
   const paragraphs = fr
     ? [
@@ -86,14 +101,16 @@ export function buildCheckoutConfirmationEmail(input: CheckoutConfirmationInput)
         "Nous vous confirmons votre commande Deltalytix, conclue avec Hugo DEMENEZ (entreprise individuelle), exploitant de Deltalytix, contact@deltalytix.app.",
         "Commande : " + input.planLabel + (amount ? " — " + amount : "") + "\nDate : " + formatDate(input.completedAt, "fr") + "\nRéférence : " + input.sessionId,
         subscription
-          ? "Votre abonnement est renouvelé automatiquement à la fin de chaque période, au prix alors en vigueur, sauf résiliation. Vous pouvez le résilier à tout moment, gratuitement, depuis la section Facturation de votre compte ; vous conservez l'accès jusqu'à la fin de la période payée."
+          ? "Votre abonnement est renouvelé automatiquement à la fin de chaque période" + (recurring ? ", au prix de " + recurring + " (toute évolution de prix vous étant notifiée à l'avance)" : ", au prix alors en vigueur") + ", sauf résiliation. Vous pouvez le résilier à tout moment, gratuitement, depuis la section Facturation de votre compte ; vous conservez l'accès jusqu'à la fin de la période payée."
           : "Le plan à vie est un paiement unique, sans renouvellement.",
-        input.consentAcceptedAt
-          ? "Le " + formatDate(input.consentAcceptedAt, "fr") + ", vous avez accepté nos Conditions générales (version du " + (input.termsVersion ?? "") + ") et demandé expressément que l'exécution du service commence immédiatement, pendant le délai de rétractation de 14 jours."
-          : "Vous avez accepté nos Conditions générales lors du paiement.",
-        "Droit de rétractation : vous disposez de 14 jours à compter de la conclusion du contrat pour vous rétracter, sans motif. Ayant demandé un accès immédiat, vous devrez, en cas de rétractation, payer un montant proportionnel au service fourni jusqu'à la communication de votre décision (article L221-25 du Code de la consommation) ; vous perdez ce droit une fois le service pleinement exécuté (article L221-28 1°). Nous vous rembourserons le reste dans les 14 jours, par le même moyen de paiement.",
+        consented
+          ? "Le " + formatDate(input.consentAcceptedAt as string, "fr") + ", vous avez accepté nos Conditions générales (version du " + (input.termsVersion ?? "") + ") et demandé expressément que l'exécution du service commence immédiatement, pendant le délai de rétractation de 14 jours."
+          : "Nos Conditions générales s'appliquent à votre commande.",
+        consented
+          ? "Droit de rétractation : vous disposez de 14 jours à compter de la conclusion du contrat pour vous rétracter, sans motif. Ayant demandé un accès immédiat, vous devrez, en cas de rétractation pendant ce délai, payer un montant proportionnel au service fourni jusqu'à la communication de votre décision (article L221-25 du Code de la consommation) ; vous perdez ce droit une fois le service pleinement exécuté (article L221-28 1°). Nous vous rembourserons le reste dans les 14 jours, par le même moyen de paiement."
+          : "Droit de rétractation : vous disposez de 14 jours à compter de la conclusion du contrat pour vous rétracter, sans motif. Nous vous rembourserons dans les 14 jours, par le même moyen de paiement.",
         "Pour vous rétracter : " + withdrawalUrl + " (« Renoncer au contrat ici »), ou par email à contact@deltalytix.app.",
-        "Modèle de formulaire de rétractation — (Veuillez compléter et renvoyer le présent formulaire uniquement si vous souhaitez vous rétracter du contrat.) À l'attention de Hugo DEMENEZ – Deltalytix, contact@deltalytix.app : Je vous notifie par la présente ma rétractation du contrat portant sur la prestation de services ci-dessous : [plan]. Commandé le : [date]. Nom : [nom]. Adresse email du compte Deltalytix : [email]. Date : [date].",
+        "Modèle de formulaire de rétractation — (Veuillez compléter et renvoyer le présent formulaire uniquement si vous souhaitez vous rétracter du contrat.) À l'attention de Hugo DEMENEZ – Deltalytix, contact@deltalytix.app : Je vous notifie par la présente ma rétractation du contrat portant sur la prestation de services ci-dessous : [plan]. Commandé le : [date]. Nom du consommateur : [nom]. Adresse du consommateur : [adresse]. Adresse email du compte Deltalytix : [email]. Signature du consommateur (uniquement en cas de notification du présent formulaire sur papier) : [signature]. Date : [date].",
         "Conditions générales : " + termsUrl,
         "Hugo, Deltalytix",
       ]
@@ -102,14 +119,16 @@ export function buildCheckoutConfirmationEmail(input: CheckoutConfirmationInput)
         "This email confirms your Deltalytix order, concluded with Hugo DEMENEZ (sole proprietorship), operator of Deltalytix, contact@deltalytix.app.",
         "Order: " + input.planLabel + (amount ? " — " + amount : "") + "\nDate: " + formatDate(input.completedAt, "en") + "\nReference: " + input.sessionId,
         subscription
-          ? "Your subscription renews automatically at the end of each period at the price then in force unless you cancel. You can cancel at any time, free of charge, from the Billing section of your account; you keep access until the end of the paid period."
+          ? "Your subscription renews automatically at the end of each period" + (recurring ? " at " + recurring + " (we notify any price change in advance)" : " at the price then in force") + " unless you cancel. You can cancel at any time, free of charge, from the Billing section of your account; you keep access until the end of the paid period."
           : "The Lifetime plan is a one-time payment and does not renew.",
-        input.consentAcceptedAt
-          ? "On " + formatDate(input.consentAcceptedAt, "en") + ", you accepted our Terms of Service (version " + (input.termsVersion ?? "") + ") and expressly requested that the service start immediately, during the 14-day withdrawal period."
-          : "You accepted our Terms of Service at checkout.",
-        "Right of withdrawal: you have 14 days from the conclusion of the contract to withdraw without giving any reason. Because you requested immediate access, if you withdraw you must pay an amount proportionate to the service provided until you inform us (Article L221-25 of the French Consumer Code); you lose this right once the service has been fully performed (Article L221-28 1°). We refund the rest within 14 days using the same means of payment.",
+        consented
+          ? "On " + formatDate(input.consentAcceptedAt as string, "en") + ", you accepted our Terms of Service (version " + (input.termsVersion ?? "") + ") and expressly requested that the service start immediately, during the 14-day withdrawal period."
+          : "Our Terms of Service apply to your order.",
+        consented
+          ? "Right of withdrawal: you have 14 days from the conclusion of the contract to withdraw without giving any reason. Because you requested immediate access, if you withdraw during that period you must pay an amount proportionate to the service provided until you inform us (Article L221-25 of the French Consumer Code); you lose this right once the service has been fully performed (Article L221-28 1°). We refund the rest within 14 days using the same means of payment."
+          : "Right of withdrawal: you have 14 days from the conclusion of the contract to withdraw without giving any reason. We refund you within 14 days using the same means of payment.",
         "To withdraw: " + withdrawalUrl + " (\"Withdraw from the contract here\"), or email contact@deltalytix.app.",
-        "Model withdrawal form — (Complete and return this form only if you wish to withdraw from the contract.) To Hugo DEMENEZ – Deltalytix, contact@deltalytix.app: I hereby give notice that I withdraw from my contract for the supply of the following service: [plan]. Ordered on: [date]. Name: [name]. Email address of the Deltalytix account: [email]. Date: [date].",
+        "Model withdrawal form — (Complete and return this form only if you wish to withdraw from the contract.) To Hugo DEMENEZ – Deltalytix, contact@deltalytix.app: I hereby give notice that I withdraw from my contract for the supply of the following service: [plan]. Ordered on: [date]. Name of consumer: [name]. Address of consumer: [address]. Email address of the Deltalytix account: [email]. Signature of consumer (only if this form is notified on paper): [signature]. Date: [date].",
         "Terms of Service: " + termsUrl,
         "Hugo, Deltalytix",
       ];
@@ -153,6 +172,43 @@ export function buildWithdrawalAcknowledgementEmail(input: WithdrawalAcknowledge
   };
 }
 
+export type CancellationConfirmationInput = {
+  locale: ContractLocale;
+  subscriptionId: string;
+  receivedAt: string;
+  endsAt: string | null;
+};
+
+/** Termination confirmation (Code de la consommation L215-1-1). */
+export function buildCancellationConfirmationEmail(input: CancellationConfirmationInput) {
+  const fr = input.locale === "fr";
+  const received = formatDate(input.receivedAt, input.locale);
+  const ends = input.endsAt ? formatDate(input.endsAt, input.locale) : null;
+  const paragraphs = fr
+    ? [
+        "Bonjour,",
+        "Nous confirmons la réception, le " + received + ", de votre demande de résiliation de votre abonnement Deltalytix (référence " + input.subscriptionId + ").",
+        ends
+          ? "Votre abonnement prendra fin le " + ends + ". Il ne sera pas renouvelé et aucun nouveau prélèvement ne sera effectué."
+          : "Votre abonnement prendra fin à l'issue de la période en cours. Il ne sera pas renouvelé et aucun nouveau prélèvement ne sera effectué.",
+        "Effets de la résiliation : vous conservez l'accès aux fonctionnalités payantes jusqu'à cette date, puis votre compte passe au plan gratuit. La période en cours n'est pas remboursée, sans préjudice de vos droits légaux.",
+        "Hugo, Deltalytix — contact@deltalytix.app",
+      ]
+    : [
+        "Hello,",
+        "We confirm receipt, on " + received + ", of your request to cancel your Deltalytix subscription (reference " + input.subscriptionId + ").",
+        ends
+          ? "Your subscription will end on " + ends + ". It will not renew and you will not be charged again."
+          : "Your subscription will end at the end of the current period. It will not renew and you will not be charged again.",
+        "Effects of cancellation: you keep access to paid features until that date, after which your account moves to the free plan. The current period is not refunded, without prejudice to your statutory rights.",
+        "Hugo, Deltalytix — contact@deltalytix.app",
+      ];
+  return {
+    subject: fr ? "Confirmation de la résiliation de votre abonnement Deltalytix" : "Your Deltalytix cancellation is confirmed",
+    ...toEmail(paragraphs),
+  };
+}
+
 let client: Resend | null = null;
 function resend(): Resend | null {
   if (!process.env.RESEND_API_KEY) return null;
@@ -189,7 +245,7 @@ export async function sendCheckoutConfirmationEmail(
 
 /** Acknowledgement to the consumer plus a copy to our inbox. */
 export async function sendWithdrawalEmails(
-  input: WithdrawalAcknowledgementInput & { userId: string },
+  input: WithdrawalAcknowledgementInput & { userId: string; ackEmail: string },
 ): Promise<boolean> {
   const api = resend();
   if (!api) {
@@ -198,12 +254,9 @@ export async function sendWithdrawalEmails(
   }
   const ack = buildWithdrawalAcknowledgementEmail(input);
   const key = "withdrawal/" + input.userId + "/" + input.submittedAt;
-  const [toConsumer, toUs] = await Promise.all([
-    api.emails.send(
-      { from: FROM, to: input.email, replyTo: REPLY_TO, subject: ack.subject, html: ack.html, text: ack.text },
-      { idempotencyKey: key + "/ack" },
-    ),
-    api.emails.send(
+  // Our copy first: the consumer only gets an acknowledgement once we
+  // actually hold the declaration.
+  const toUs = await api.emails.send(
       {
         from: FROM,
         to: WITHDRAWAL_INBOX,
@@ -211,15 +264,50 @@ export async function sendWithdrawalEmails(
         subject: "[Withdrawal] " + input.email,
         text:
           "Withdrawal request via the online function\nReceived: " + input.submittedAt +
-          "\nUser id: " + input.userId + "\nName: " + input.name + "\nEmail: " + input.email +
+          "\nUser id: " + input.userId + "\nName: " + input.name + "\nAccount email: " + input.email +
+          "\nAcknowledgement sent to: " + input.ackEmail +
           "\nContract or order: " + (input.contractReference || "(not specified)") + "\nLocale: " + input.locale,
       },
       { idempotencyKey: key + "/inbox" },
-    ),
-  ]);
-  if (toConsumer.error || toUs.error) {
-    console.error("[contract-emails] withdrawal emails failed", toConsumer.error, toUs.error);
+  );
+  if (toUs.error) {
+    console.error("[contract-emails] withdrawal inbox copy failed", toUs.error);
+    return false;
+  }
+  const toConsumer = await api.emails.send(
+    { from: FROM, to: input.ackEmail, replyTo: REPLY_TO, subject: ack.subject, html: ack.html, text: ack.text },
+    { idempotencyKey: key + "/ack" },
+  );
+  if (toConsumer.error) {
+    console.error("[contract-emails] withdrawal acknowledgement failed", toConsumer.error);
     return false;
   }
   return true;
+}
+
+/** Never throws. */
+export async function sendCancellationConfirmationEmail(
+  to: string,
+  input: CancellationConfirmationInput,
+): Promise<boolean> {
+  const api = resend();
+  if (!api) {
+    console.error("[contract-emails] cancellation confirmation not sent: missing RESEND_API_KEY", input.subscriptionId);
+    return false;
+  }
+  try {
+    const email = buildCancellationConfirmationEmail(input);
+    const { error } = await api.emails.send(
+      { from: FROM, to, replyTo: REPLY_TO, subject: email.subject, html: email.html, text: email.text },
+      { idempotencyKey: "cancellation/" + input.subscriptionId + "/" + (input.endsAt ?? input.receivedAt) },
+    );
+    if (error) {
+      console.error("[contract-emails] cancellation confirmation failed", input.subscriptionId, error);
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.error("[contract-emails] cancellation confirmation failed", input.subscriptionId, error);
+    return false;
+  }
 }
