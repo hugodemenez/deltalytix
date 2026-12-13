@@ -137,7 +137,9 @@ export async function POST(req: Request) {
 
             // Confirm the contract on a durable medium before access starts.
             await sendContractConfirmation(data, `${productName} · ${interval}`, event.created, {
-              amount: price.unit_amount,
+              // With a discount the renewal amount depends on the promotion's
+              // duration, so the email describes it instead of a figure.
+              amount: (data.total_details?.amount_discount ?? 0) > 0 ? null : price.unit_amount,
               interval: interval === 'quarter' || interval === 'year' ? interval : 'month',
             })
 

@@ -85,7 +85,7 @@ export default {
                 condition2: "Effectuer une maintenance qui peut temporairement interrompre la disponibilité du service.",
                 condition3: "Cesser les opérations en raison de raisons commerciales, techniques ou légales indépendantes de notre contrôle raisonnable.",
                 notice: "Les utilisateurs seront informés de toute interruption ou cessation de service planifiée aussi longtemps à l'avance que raisonnablement possible.",
-                consumerChanges: "À l'égard des consommateurs, nous ne modifions le service numérique au-delà de ce qui est nécessaire au maintien de sa conformité que pour un motif légitime (sécurité, conformité légale ou réglementaire, correction de défauts, amélioration ou adaptation des fonctionnalités), sans coût supplémentaire pour vous et avec une information claire sur la modification. Si une modification a une incidence négative plus que mineure sur votre accès au service ou son utilisation, nous vous en informons dans un délai raisonnable à l'avance, sur un support durable (par email), avec ses caractéristiques, sa date et vos droits ; vous pouvez alors résoudre le contrat sans frais dans les 30 jours suivant cette information ou la modification si elle est postérieure, et nous vous remboursons la part du prix correspondant à la période de fourniture restant à courir après la résolution (articles L224-25-25 et L224-25-26 du Code de la consommation)."
+                consumerChanges: "À l'égard des consommateurs, nous ne modifions le service numérique au-delà de ce qui est nécessaire au maintien de sa conformité que pour un motif légitime (sécurité, conformité légale ou réglementaire, correction de défauts, amélioration ou adaptation des fonctionnalités), sans coût supplémentaire pour vous. Nous vous informons de toute modification de ce type de manière claire et compréhensible, dans un délai raisonnable à l'avance et sur un support durable (par email), avec ses caractéristiques et sa date. Lorsqu'une modification a une incidence négative sur votre accès au service ou son utilisation, nous vous informons également de vos droits ; si cette incidence est plus que mineure, vous pouvez résoudre le contrat sans frais dans les 30 jours suivant cette information ou la modification si elle est postérieure, et nous vous remboursons la part du prix correspondant à la période de fourniture restant à courir après la résolution (articles L224-25-25 et L224-25-26 du Code de la consommation)."
             },
             disputes: {
                 title: "13. Réclamations et médiation de la consommation",
@@ -116,9 +116,17 @@ export default {
             confirm: "Confirmer la rétractation",
             submitting: "Envoi…",
             success: "Votre demande de rétractation a été reçue le {date}. Nous avons envoyé un accusé de réception à {email}.",
+            successAckPending: "Votre demande de rétractation a été reçue le {date}. L'accusé de réception automatique à {email} n'a pas pu être envoyé ; nous vous l'enverrons par email sous peu. Inutile de renvoyer la demande.",
             error: "Nous n'avons pas pu enregistrer votre demande. Réessayez ou écrivez à contact@deltalytix.app.",
             nameRequired: "Indiquez votre nom complet et, si vous la modifiez, une adresse email valide.",
             ackEmailLabel: "Email pour l'accusé de réception (facultatif, par défaut l'email de votre compte)"
+        },
+        cancellationReview: {
+            title: "Avant de confirmer",
+            contract: "Contrat : abonnement {plan} (référence {reference})",
+            effective: "La résiliation prend effet à la fin de la période en cours, le {date}. Vous conservez l'accès payant jusque-là et ne serez plus débité.",
+            emailLabel: "Email pour la confirmation (facultatif, par défaut l'email de votre compte)",
+            invalidEmail: "Saisissez une adresse email valide ou laissez ce champ vide."
         },
         checkoutConsent: {
             termsPrefix: "J'accepte les ",

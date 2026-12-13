@@ -56,6 +56,12 @@ describe("updateSubscription", () => {
     );
   });
 
+  it("sends the confirmation to the address the consumer gives", async () => {
+    await updateSubscription("cancel", "sub_1", "me@example.org");
+    expect(mocks.sendCancellation).toHaveBeenCalledWith("me@example.org", expect.anything());
+    expect((await updateSubscription("cancel", "sub_1", "nope")).success).toBe(false);
+  });
+
   it("refuses to change someone else's subscription", async () => {
     mocks.customerEmail = "victim@example.com";
     expect((await updateSubscription("cancel", "sub_1")).success).toBe(false);

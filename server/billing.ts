@@ -361,8 +361,17 @@ function createLifetimeSubscriptionData(localSubscription: any, invoices: any[])
   } as SubscriptionWithPrice
 }
 
-export async function updateSubscription(action: 'pause' | 'resume' | 'cancel', subscriptionId: string) {
+export async function updateSubscription(
+  action: 'pause' | 'resume' | 'cancel',
+  subscriptionId: string,
+  /** Where to send the cancellation confirmation; defaults to the account email. */
+  confirmationEmail?: string,
+) {
   try {
+    const requestedEmail = typeof confirmationEmail === 'string' ? confirmationEmail.trim() : ''
+    if (requestedEmail && (requestedEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(requestedEmail))) {
+      return { success: false, error: 'Invalid confirmation email' }
+    }
     // Only the subscription's own customer may change it.
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
@@ -393,7 +402,7 @@ export async function updateSubscription(action: 'pause' | 'resume' | 'cancel', 
       const dbUser = await prisma.user
         .findUnique({ where: { email: user.email }, select: { language: true } })
         .catch(() => null)
-      await sendCancellationConfirmationEmail(user.email, {
+      await sendCancellationConfirmationEmail(requestedEmail || user.email, {
         locale: contractLocale(dbUser?.language),
         subscriptionId,
         receivedAt: new Date().toISOString(),

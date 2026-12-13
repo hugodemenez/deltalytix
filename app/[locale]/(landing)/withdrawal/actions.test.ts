@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   user: { id: "user_1", email: "jane@example.com" } as { id: string; email: string } | null,
-  send: vi.fn(async () => true),
+  send: vi.fn(async (): Promise<string> => "acknowledged"),
 }));
 
 vi.mock("@/server/auth", () => ({
@@ -21,7 +21,7 @@ describe("submitWithdrawal", () => {
   beforeEach(() => {
     mocks.user = { id: "user_1", email: "jane@example.com" };
     mocks.send.mockReset();
-    mocks.send.mockResolvedValue(true);
+    mocks.send.mockResolvedValue("acknowledged");
   });
 
   it("acknowledges a signed-in withdrawal with a server timestamp", async () => {
@@ -41,7 +41,7 @@ describe("submitWithdrawal", () => {
 
   it("sends the acknowledgement to the address the consumer gives", async () => {
     const result = await submitWithdrawal({ name: "Jane", ackEmail: "other@example.com", locale: "en" });
-    expect(result).toMatchObject({ status: "ok", email: "other@example.com" });
+    expect(result).toMatchObject({ status: "ok", email: "other@example.com", ackSent: true });
     expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({ ackEmail: "other@example.com", email: "jane@example.com" }));
     expect(await submitWithdrawal({ name: "Jane", ackEmail: "not-an-email", locale: "en" })).toEqual({ status: "invalid" });
   });
@@ -54,7 +54,12 @@ describe("submitWithdrawal", () => {
 
   it("rejects an empty name and reports email failures", async () => {
     expect(await submitWithdrawal({ name: "  ", locale: "en" })).toEqual({ status: "invalid" });
-    mocks.send.mockResolvedValue(false);
+    mocks.send.mockResolvedValue("failed");
     expect((await submitWithdrawal({ name: "Jane", locale: "en" })).status).toBe("error");
+  });
+
+  it("keeps a received declaration when only the acknowledgement failed", async () => {
+    mocks.send.mockResolvedValue("received_ack_failed");
+    expect(await submitWithdrawal({ name: "Jane", locale: "en" })).toMatchObject({ status: "ok", ackSent: false });
   });
 });

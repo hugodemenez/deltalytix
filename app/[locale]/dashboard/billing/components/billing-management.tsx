@@ -39,6 +39,10 @@ export default function BillingManagement() {
   const [cancelOpen, setCancelOpen] = useState(false)
   const [cancellationReason, setCancellationReason] = useState('')
   const [feedback, setFeedback] = useState('')
+  const [confirmationEmail, setConfirmationEmail] = useState('')
+  const confirmationEmailInvalid =
+    confirmationEmail.trim() !== '' &&
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(confirmationEmail.trim())
 
   const formatDate = (timestamp: number) =>
     new Date(timestamp * 1000).toLocaleDateString(
@@ -69,7 +73,11 @@ export default function BillingManagement() {
     if (!subscription?.id) return
 
     try {
-      const result = await updateSubscription(action, subscription.id)
+      const result = await updateSubscription(
+        action,
+        subscription.id,
+        action === 'cancel' ? confirmationEmail.trim() || undefined : undefined
+      )
       if (!result.success) throw new Error(result.error)
 
       if (action === 'cancel') {
@@ -252,6 +260,44 @@ export default function BillingManagement() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
+            {subscription ? (
+              <div
+                data-cancellation-review
+                className="space-y-1 rounded-[4px] border border-[#E5E5E5] bg-[#FAFAFA] px-3 py-2 text-sm dark:border-border dark:bg-muted/30"
+              >
+                <p className="font-medium">{t('terms.cancellationReview.title')}</p>
+                <p className="text-[#686D67] dark:text-muted-foreground">
+                  {t('terms.cancellationReview.contract', {
+                    plan: subscription.plan.name,
+                    reference: subscription.id,
+                  })}
+                </p>
+                <p className="text-[#686D67] dark:text-muted-foreground">
+                  {t('terms.cancellationReview.effective', {
+                    date: formatDate(subscription.current_period_end),
+                  })}
+                </p>
+              </div>
+            ) : null}
+            <label className="block space-y-2 text-sm">
+              <span className="font-medium">
+                {t('terms.cancellationReview.emailLabel')}
+              </span>
+              <input
+                type="email"
+                autoComplete="email"
+                maxLength={254}
+                className="w-full rounded-[4px] border border-[#E5E5E5] bg-white px-3 py-2 text-base dark:border-border dark:bg-background sm:text-sm"
+                value={confirmationEmail}
+                onChange={(event) => setConfirmationEmail(event.target.value)}
+                aria-invalid={confirmationEmailInvalid}
+              />
+              {confirmationEmailInvalid ? (
+                <span role="alert" className="block text-red-600 dark:text-red-400">
+                  {t('terms.cancellationReview.invalidEmail')}
+                </span>
+              ) : null}
+            </label>
             <label className="block space-y-2 text-sm">
               <span className="font-medium">
                 {t('billing.cancellationReason')}
@@ -300,6 +346,7 @@ export default function BillingManagement() {
             <Button
               variant="destructive"
               className="rounded-[4px]"
+              disabled={confirmationEmailInvalid}
               onClick={() => {
                 setCancelOpen(false)
                 void handleSubscriptionAction('cancel')

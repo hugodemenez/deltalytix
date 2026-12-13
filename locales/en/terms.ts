@@ -85,7 +85,7 @@ export default {
                 condition2: "Perform maintenance that may temporarily interrupt service availability.",
                 condition3: "Cease operations due to business, technical, or legal reasons beyond our reasonable control.",
                 notice: "Users will be notified of any planned service interruptions or discontinuation as far in advance as reasonably possible.",
-                consumerChanges: "For consumers, we change the digital service beyond what is needed to keep it in conformity only for a valid reason (security, legal or regulatory compliance, fixing defects, or improving or adapting features), at no additional cost to you, and with clear information about the change. If a change negatively affects your access to or use of the service more than minimally, we inform you reasonably in advance, on a durable medium (by email), of its characteristics and date and of your rights; you may then terminate the contract free of charge within 30 days of that information or of the change if later, and we refund the part of the price corresponding to the period of supply remaining after termination (Articles L224-25-25 and L224-25-26 of the French Consumer Code)."
+                consumerChanges: "For consumers, we change the digital service beyond what is needed to keep it in conformity only for a valid reason (security, legal or regulatory compliance, fixing defects, or improving or adapting features), at no additional cost to you. We inform you of any such change clearly and comprehensibly, reasonably in advance and on a durable medium (by email), with its characteristics and date. Where a change negatively affects your access to or use of the service, we also inform you of your rights; if that effect is more than minor, you may terminate the contract free of charge within 30 days of that information or of the change if later, and we refund the part of the price corresponding to the period of supply remaining after termination (Articles L224-25-25 and L224-25-26 of the French Consumer Code)."
             },
             disputes: {
                 title: "13. Complaints and Consumer Mediation",
@@ -116,9 +116,17 @@ export default {
             confirm: "Confirm withdrawal",
             submitting: "Sending…",
             success: "Your withdrawal request was received on {date}. We sent an acknowledgement of receipt to {email}.",
+            successAckPending: "Your withdrawal request was received on {date}. Our automatic acknowledgement to {email} could not be sent; we will send it to you by email shortly. You do not need to submit again.",
             error: "We could not record your request. Please try again or email contact@deltalytix.app.",
             nameRequired: "Enter your full name and, if you change it, a valid email address.",
             ackEmailLabel: "Email for the acknowledgement (optional, defaults to your account email)"
+        },
+        cancellationReview: {
+            title: "Before you confirm",
+            contract: "Contract: {plan} subscription (reference {reference})",
+            effective: "Cancellation takes effect at the end of the current period, on {date}. You keep paid access until then and will not be charged again.",
+            emailLabel: "Email for the confirmation (optional, defaults to your account email)",
+            invalidEmail: "Enter a valid email address or leave this field empty."
         },
         checkoutConsent: {
             termsPrefix: "I accept the ",

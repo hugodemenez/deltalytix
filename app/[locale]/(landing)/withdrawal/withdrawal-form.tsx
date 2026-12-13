@@ -24,7 +24,9 @@ export function WithdrawalForm() {
     }).format(new Date(result.submittedAt));
     return (
       <p role="status" className="rounded-sm border p-4 text-sm">
-        {t("terms.withdrawalFunction.success", { date, email: result.email })}
+        {result.ackSent
+          ? t("terms.withdrawalFunction.success", { date, email: result.email })
+          : t("terms.withdrawalFunction.successAckPending", { date, email: result.email })}
       </p>
     );
   }

@@ -4,7 +4,7 @@ import { createClient } from "@/server/auth";
 import { contractLocale, sendWithdrawalEmails } from "@/lib/contract-emails";
 
 export type WithdrawalResult =
-  | { status: "ok"; submittedAt: string; email: string }
+  | { status: "ok"; submittedAt: string; email: string; ackSent: boolean }
   | { status: "unauthenticated" }
   | { status: "invalid" }
   | { status: "error" };
@@ -49,7 +49,7 @@ export async function submitWithdrawal(input: {
   const submittedAt = new Date().toISOString();
   console.info("[withdrawal] request received", { userId: user.id, submittedAt });
   const ackEmail = ackEmailInput || user.email;
-  const sent = await sendWithdrawalEmails({
+  const delivery = await sendWithdrawalEmails({
     userId: user.id,
     name,
     email: user.email,
@@ -58,8 +58,13 @@ export async function submitWithdrawal(input: {
     submittedAt,
     locale: contractLocale(input?.locale),
   });
-  if (!sent) {
+  if (delivery === "failed") {
     return { status: "error" };
   }
-  return { status: "ok", submittedAt, email: ackEmail };
+  return {
+    status: "ok",
+    submittedAt,
+    email: ackEmail,
+    ackSent: delivery === "acknowledged",
+  };
 }
