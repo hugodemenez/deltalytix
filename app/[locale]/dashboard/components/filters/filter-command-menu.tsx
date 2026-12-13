@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useRef, useCallback } from "react"
-import { Search } from "lucide-react"
+import { Filter, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -315,7 +315,7 @@ export function FilterCommandMenu({
     >
       {isCompact ? (
         <>
-          <Search className="h-3.5 w-3.5" strokeWidth={1.75} />
+          <Filter className="h-3.5 w-3.5" strokeWidth={1.75} />
           {activeFilterCount > 0 ? (
             <span className="absolute -right-1.5 -top-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#171717] px-1 text-[10px] font-semibold leading-none text-white">
               {activeFilterCount}
