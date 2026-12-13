@@ -101,7 +101,12 @@ async function checkoutBillingTerms(
     if (discounts.length !== 1) return { amount: null, promotion: null }
     const source = discounts[0].source?.coupon
     if (!source) return { amount: null, promotion: null }
-    const coupon = typeof source === 'string' ? await stripe.coupons.retrieve(source) : source
+    const coupon =
+      typeof source === 'string' && source
+        ? await stripe.coupons.retrieve(source, { expand: ['currency_options'] })
+        : typeof source === 'object' && source.currency_options
+          ? source
+          : await stripe.coupons.retrieve(typeof source === 'object' ? source.id : source, { expand: ['currency_options'] })
     const promotion = promotionSchedule(coupon, regular, data.currency, interval)
     return { amount: promotion ? regular : null, promotion }
   } catch (error) {

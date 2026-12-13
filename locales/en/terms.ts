@@ -128,6 +128,8 @@ export default {
             emailLabel: "Email for the confirmation (optional, defaults to your account email)",
             invalidEmail: "Enter a valid email address or leave this field empty.",
             nameLabel: "Your full name",
+            earlierLabel: "Earlier end date or legal ground (optional). The cancellation takes effect at the end of the paid period unless you tell us you are entitled to end the contract sooner, for example under Article L215-1; we will review it and reply.",
+            summaryEarlier: "Earlier termination requested: {text}",
             periodChanged: "Your billing period renewed while you were reviewing. Nothing was cancelled; open the cancellation again to review the new end date.",
             continue: "Review cancellation",
             back: "Back and edit",

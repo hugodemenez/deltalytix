@@ -128,6 +128,8 @@ export default {
             emailLabel: "Email pour la confirmation (facultatif, par défaut l'email de votre compte)",
             invalidEmail: "Saisissez une adresse email valide ou laissez ce champ vide.",
             nameLabel: "Vos nom et prénom",
+            earlierLabel: "Date de fin anticipée ou motif légal (facultatif). La résiliation prend effet à la fin de la période payée, sauf si vous nous indiquez pouvoir mettre fin au contrat plus tôt, par exemple sur le fondement de l'article L215-1 ; nous examinerons votre demande et vous répondrons.",
+            summaryEarlier: "Résiliation anticipée demandée : {text}",
             periodChanged: "Votre période de facturation a été renouvelée pendant votre vérification. Rien n'a été résilié ; rouvrez la résiliation pour vérifier la nouvelle date de fin.",
             continue: "Vérifier la résiliation",
             back: "Retour et modifier",

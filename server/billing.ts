@@ -370,8 +370,11 @@ export async function updateSubscription(
   consumerName?: string,
   /** Period end (unix seconds) the consumer reviewed; a cancellation is refused if it has changed. */
   reviewedPeriodEnd?: number,
+  /** Earlier effective date or legal ground the consumer asks for (D215-2). */
+  earlierRequest?: string,
 ) {
   try {
+    const earlier = typeof earlierRequest === 'string' ? earlierRequest.trim().slice(0, 500) : ''
     const name = typeof consumerName === 'string' ? consumerName.trim() : ''
     if ((action === 'cancel' || action === 'pause') && (!name || name.length > 200)) {
       return { success: false, error: 'Name required' }
@@ -428,6 +431,7 @@ export async function updateSubscription(
         receivedAt: new Date().toISOString(),
         endsAt: endSeconds ? new Date(endSeconds * 1000).toISOString() : null,
         consumerName: name,
+        earlierRequest: earlier || null,
       })
       return { success: true, confirmationSent }
     } else if (action === 'resume') {

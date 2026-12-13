@@ -172,7 +172,7 @@ export function buildCheckoutConfirmationEmail(input: CheckoutConfirmationInput)
         "Commande : " + input.planLabel + (amount ? " — " + amount : "") + "\nDate : " + formatDate(input.completedAt, "fr") + "\nRéférence : " + input.sessionId,
         subscription
           ? renewalSentence(input) + " Vous pouvez le résilier à tout moment, gratuitement, depuis la section Facturation de votre compte ; vous conservez l'accès jusqu'à la fin de la période payée."
-          : "Le plan à vie est un paiement unique, sans renouvellement. Il donne accès à Deltalytix pendant la durée d'exploitation du service (et non la vie de l'utilisateur), avec un accès garanti d'au moins un (1) an à compter de l'achat ; en cas d'arrêt du service avant ce terme, vous recevez un remboursement au prorata de la période garantie restante ; tout arrêt ultérieur est notifié par écrit 90 jours à l'avance.",
+          : "Le plan à vie est un paiement unique, sans renouvellement. Il donne accès à Deltalytix pendant la durée d'exploitation du service (et non la vie de l'utilisateur), avec un accès garanti d'au moins un (1) an à compter de l'achat ; tout arrêt du service est notifié par écrit 90 jours à l'avance aux titulaires du plan à vie, et s'il intervient avant la fin de la première année, vous recevez un remboursement au prorata de la période garantie restante.",
         consented
           ? "Le " + formatDate(input.consentAcceptedAt as string, "fr") + ", vous avez accepté nos Conditions générales (version du " + (input.termsVersion ?? "") + ") et demandé expressément que l'exécution du service commence immédiatement, pendant le délai de rétractation de 14 jours."
           : "Nos Conditions générales s'appliquent à votre commande.",
@@ -192,7 +192,7 @@ export function buildCheckoutConfirmationEmail(input: CheckoutConfirmationInput)
         "Order: " + input.planLabel + (amount ? " — " + amount : "") + "\nDate: " + formatDate(input.completedAt, "en") + "\nReference: " + input.sessionId,
         subscription
           ? renewalSentence(input) + " You can cancel at any time, free of charge, from the Billing section of your account; you keep access until the end of the paid period."
-          : "The Lifetime plan is a one-time payment and does not renew. It gives access to Deltalytix for the operational lifetime of the service (not the lifetime of the user), with guaranteed access for at least one (1) year from purchase; if the service is discontinued before then you receive a pro-rated refund for the remaining guaranteed period; any later discontinuation is notified in writing 90 days in advance.",
+          : "The Lifetime plan is a one-time payment and does not renew. It gives access to Deltalytix for the operational lifetime of the service (not the lifetime of the user), with guaranteed access for at least one (1) year from purchase; the service will not be discontinued without 90 days' written notice to Lifetime holders, and if it ends within the first year you receive a pro-rated refund for the remaining guaranteed period.",
         consented
           ? "On " + formatDate(input.consentAcceptedAt as string, "en") + ", you accepted our Terms of Service (version " + (input.termsVersion ?? "") + ") and expressly requested that the service start immediately, during the 14-day withdrawal period."
           : "Our Terms of Service apply to your order.",
@@ -253,6 +253,8 @@ export type CancellationConfirmationInput = {
   endsAt: string | null;
   /** Name the consumer gave to identify the request (Code de la consommation D215-2). */
   consumerName?: string | null;
+  /** Earlier effective date or legal ground the consumer asked for (D215-2), if any. */
+  earlierRequest?: string | null;
 };
 
 /** Termination confirmation (Code de la consommation L215-1-1). */
@@ -267,6 +269,7 @@ export function buildCancellationConfirmationEmail(input: CancellationConfirmati
         ends
           ? "Votre abonnement prendra fin le " + ends + ". Il ne sera pas renouvelé et aucun nouveau prélèvement ne sera effectué."
           : "Votre abonnement prendra fin à l'issue de la période en cours. Il ne sera pas renouvelé et aucun nouveau prélèvement ne sera effectué.",
+        ...(input.earlierRequest ? ["Vous avez également demandé une prise d'effet anticipée ou invoqué un motif légal de résiliation immédiate : « " + input.earlierRequest + " ». Nous examinons cette demande conformément à vos droits (notamment l'article L215-1 du Code de la consommation) et vous répondons à cette adresse ; à défaut, la résiliation prend effet à la date indiquée ci-dessus."] : []),
         "Effets de la résiliation : vous conservez l'accès aux fonctionnalités payantes jusqu'à cette date, puis votre compte passe au plan gratuit. La période en cours n'est pas remboursée, sans préjudice de vos droits légaux.",
         "Hugo, Deltalytix — contact@deltalytix.app",
       ]
@@ -276,6 +279,7 @@ export function buildCancellationConfirmationEmail(input: CancellationConfirmati
         ends
           ? "Your subscription will end on " + ends + ". It will not renew and you will not be charged again."
           : "Your subscription will end at the end of the current period. It will not renew and you will not be charged again.",
+        ...(input.earlierRequest ? ["You also asked for an earlier effective date or relied on a legal ground for immediate termination: \"" + input.earlierRequest + "\". We are reviewing this request in line with your rights (including Article L215-1 of the French Consumer Code) and will reply at this address; otherwise the cancellation takes effect on the date above."] : []),
         "Effects of cancellation: you keep access to paid features until that date, after which your account moves to the free plan. The current period is not refunded, without prejudice to your statutory rights.",
         "Hugo, Deltalytix — contact@deltalytix.app",
       ];
@@ -442,7 +446,7 @@ async function alertUndeliveredCancellation(
         subject: "[Cancellation] CONFIRMATION NOT DELIVERED, resend by hand: " + to,
         text:
           "The automatic cancellation confirmation failed. Send it manually with the original receipt time.\nReceived: " +
-          input.receivedAt + "\nSubscription: " + input.subscriptionId + "\nName: " + (input.consumerName || "(not given)") +
+          input.receivedAt + "\nSubscription: " + input.subscriptionId + "\nName: " + (input.consumerName || "(not given)") + (input.earlierRequest ? "\nEARLIER TERMINATION REQUESTED: " + input.earlierRequest : "") +
           "\nEnds: " + (input.endsAt || "(end of current period)") + "\nSend to: " + to + "\nLocale: " + input.locale +
           (body ? "\n\n---\n" + body : ""),
       },

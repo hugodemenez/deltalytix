@@ -42,6 +42,7 @@ export default function BillingManagement() {
   const [feedback, setFeedback] = useState('')
   const [confirmationEmail, setConfirmationEmail] = useState('')
   const [consumerName, setConsumerName] = useState('')
+  const [earlierRequest, setEarlierRequest] = useState('')
   const confirmationEmailInvalid =
     confirmationEmail.trim() !== '' &&
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(confirmationEmail.trim())
@@ -80,7 +81,8 @@ export default function BillingManagement() {
         subscription.id,
         action === 'cancel' ? confirmationEmail.trim() || undefined : undefined,
         action === 'cancel' ? consumerName.trim() : undefined,
-        action === 'cancel' ? subscription.current_period_end : undefined
+        action === 'cancel' ? subscription.current_period_end : undefined,
+        action === 'cancel' ? earlierRequest.trim() || undefined : undefined
       )
       if (!result.success) throw new Error(result.error)
 
@@ -289,6 +291,9 @@ export default function BillingManagement() {
             <div data-cancellation-summary className="space-y-2 py-2 text-sm">
               <p className="font-medium">{t('terms.cancellationReview.summaryTitle')}</p>
               <p>{t('terms.cancellationReview.summaryName', { name: consumerName.trim() })}</p>
+              {earlierRequest.trim() ? (
+                <p>{t('terms.cancellationReview.summaryEarlier', { text: earlierRequest.trim() })}</p>
+              ) : null}
               <p>
                 {t('terms.cancellationReview.summaryEmail', {
                   email: confirmationEmail.trim() || t('terms.cancellationReview.accountEmail'),
@@ -350,6 +355,17 @@ export default function BillingManagement() {
                   {t('terms.cancellationReview.nameRequired')}
                 </span>
               ) : null}
+            </label>
+            <label className="block space-y-2 text-sm">
+              <span className="font-medium">
+                {t('terms.cancellationReview.earlierLabel')}
+              </span>
+              <textarea
+                maxLength={500}
+                className="min-h-16 w-full rounded-[4px] border border-[#E5E5E5] bg-white px-3 py-2 text-base dark:border-border dark:bg-background sm:text-sm"
+                value={earlierRequest}
+                onChange={(event) => setEarlierRequest(event.target.value)}
+              />
             </label>
             <label className="block space-y-2 text-sm">
               <span className="font-medium">
