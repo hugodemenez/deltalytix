@@ -76,6 +76,8 @@ export interface ImageViewerProps {
   description?: string
   /** Content under the toolbar (details, thumbnails...). Hidden with the chrome. */
   footer?: ReactNode
+  /** Extra classes for the footer container (e.g. fixed height to avoid shifts). */
+  footerClassName?: string
   labels?: Partial<ImageViewerLabels>
   /** Rendered under the image while it loads or when it fails. */
   renderPlaceholder?: (context: {
@@ -126,6 +128,7 @@ function ImageViewerDialog({
   headerExtras,
   description,
   footer,
+  footerClassName,
   labels: labelOverrides,
   renderPlaceholder,
   onCloseAutoFocus,
@@ -155,6 +158,7 @@ function ImageViewerDialog({
     setSurfaceElement(node)
   }, [])
   const imageRef = useRef<HTMLImageElement>(null)
+  const footerRef = useRef<HTMLDivElement>(null)
   const transformRef = useRef<ViewTransform>(IDENTITY_TRANSFORM)
   const statusRef = useRef<ImageViewerStatus>('loading')
   const pointers = useRef(new Map<number, Point>())
@@ -215,6 +219,7 @@ function ImageViewerDialog({
     lastTap.current = null
     window.clearTimeout(tapTimer.current)
     transformRef.current = IDENTITY_TRANSFORM
+    if (footerRef.current) footerRef.current.scrollTop = 0
   }, [imageKey])
 
   const go = useCallback(
@@ -537,14 +542,14 @@ function ImageViewerDialog({
               chromeClass
             )}
           >
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-              <DialogPrimitive.Title className="min-w-0 wrap-anywhere text-base font-semibold">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5">
+              <DialogPrimitive.Title className="min-w-0 line-clamp-1 wrap-anywhere text-base leading-5 font-semibold">
                 {title}
               </DialogPrimitive.Title>
               {headerExtras}
             </div>
             <DialogPrimitive.Description
-              className="shrink-0 text-xs text-white/70"
+              className="shrink-0 text-xs text-white/70 tabular-nums"
               aria-live="polite"
               aria-atomic="true"
             >
@@ -701,7 +706,13 @@ function ImageViewerDialog({
               )}
             </div>
             {footer ? (
-              <div className="max-h-[32dvh] overflow-y-auto border-t border-white/10 py-2">
+              <div
+                ref={footerRef}
+                className={cn(
+                  'max-h-[32dvh] overflow-y-auto border-t border-white/10 py-2',
+                  footerClassName
+                )}
+              >
                 {footer}
               </div>
             ) : null}

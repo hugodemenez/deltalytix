@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ImageIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { ImageViewer } from '@/components/ui/image-viewer'
@@ -50,6 +50,7 @@ export function ScreenshotsLightbox({
   onCloseFocus,
 }: ScreenshotsLightboxProps) {
   const t = useI18n()
+  const detailsRef = useRef<HTMLDListElement>(null)
   const items = useMemo(
     () =>
       tiles.map((tile) => ({
@@ -59,7 +60,32 @@ export function ScreenshotsLightbox({
       })),
     [tiles, thumbnails, t]
   )
+  // Keep header, grid columns, and footer height identical across every tile
+  // in the gallery so browsing never shifts the toolbar or image stage.
+  const { hasDuration, hasSecondRow, hasMultiImageEntry } = useMemo(() => {
+    let duration = false
+    let multiTrade = false
+    let multiImage = false
+    for (const { entry } of tiles) {
+      if (Number.isFinite(entry.timeInPosition) && entry.timeInPosition >= 0) {
+        duration = true
+      }
+      if (entry.tradeIds.length > 1) multiTrade = true
+      if (entry.images.length > 1) multiImage = true
+      if (duration && multiTrade && multiImage) break
+    }
+    return {
+      hasDuration: duration,
+      hasSecondRow: duration || multiTrade,
+      hasMultiImageEntry: multiImage,
+    }
+  }, [tiles])
   const tile = index !== null ? tiles[index] : undefined
+  const tileKey = tile?.key
+
+  useEffect(() => {
+    if (detailsRef.current) detailsRef.current.scrollTop = 0
+  }, [tileKey])
 
   if (!tile || index === null) return null
 
@@ -67,6 +93,13 @@ export function ScreenshotsLightbox({
   const details = describe(tile)
   const pnl = formatNetPnl(entry.netPnl, locale)
   const instrument = entry.instrument
+  const footerHeightClass = hasSecondRow
+    ? hasMultiImageEntry
+      ? 'h-[min(10.75rem,32dvh)] sm:h-[min(7.75rem,32dvh)]'
+      : 'h-[min(9rem,32dvh)] sm:h-[min(6.25rem,32dvh)]'
+    : hasMultiImageEntry
+      ? 'h-[min(7.5rem,32dvh)] sm:h-[min(5rem,32dvh)]'
+      : 'h-[min(6.25rem,32dvh)] sm:h-[min(3.5rem,32dvh)]'
 
   return (
     <ImageViewer
@@ -77,19 +110,19 @@ export function ScreenshotsLightbox({
       onClose={() => onIndexChange(null)}
       title={instrument}
       headerExtras={
-        <>
+        <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap">
           <Badge className={cn(OUTCOME_BADGE_CLASSES[entry.outcome])}>
             {t(outcomeLabelKey(entry.outcome))}
           </Badge>
           <span
             className={cn(
-              'text-sm font-semibold tabular-nums',
+              'text-sm leading-5 font-semibold tabular-nums',
               OUTCOME_PNL_CLASSES[entry.outcome]
             )}
           >
             {pnl}
           </span>
-        </>
+        </span>
       }
       description={t('dashboard.screenshots.lightbox.description', {
         current: index + 1,
@@ -115,9 +148,13 @@ export function ScreenshotsLightbox({
         // Only override Radix's default when we actually moved focus.
         if (onCloseFocus?.()) event.preventDefault()
       }}
+      footerClassName={cn('flex flex-col overflow-hidden', footerHeightClass)}
       footer={
         <>
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5 px-1 text-sm sm:grid-cols-4">
+          <dl
+            ref={detailsRef}
+            className="grid min-h-0 flex-1 grid-cols-2 content-start gap-x-4 gap-y-1.5 overflow-y-auto px-1 text-sm sm:grid-cols-4 sm:gap-x-6"
+          >
             <Detail
               label={t('dashboard.screenshots.details.instrument')}
               value={instrument}
@@ -126,12 +163,14 @@ export function ScreenshotsLightbox({
               label={t('dashboard.screenshots.details.date')}
               value={details.date}
             />
-            {details.duration && (
+            {details.duration ? (
               <Detail
                 label={t('dashboard.screenshots.details.duration')}
                 value={details.duration}
               />
-            )}
+            ) : hasDuration ? (
+              <div aria-hidden="true" />
+            ) : null}
             <Detail
               label={t('dashboard.screenshots.details.netPnl')}
               value={pnl}
@@ -151,12 +190,17 @@ export function ScreenshotsLightbox({
               />
             ) : null}
           </dl>
-          {entry.images.length > 1 ? (
-            <p className="mt-1.5 px-1 text-xs text-muted-foreground">
-              {t('dashboard.screenshots.details.image', {
-                current: tile.imageIndex + 1,
-                total: entry.images.length,
-              })}
+          {hasMultiImageEntry ? (
+            <p
+              aria-hidden={entry.images.length <= 1 || undefined}
+              className="mt-1.5 min-h-4 shrink-0 truncate px-1 text-xs leading-4 text-muted-foreground tabular-nums"
+            >
+              {entry.images.length > 1
+                ? t('dashboard.screenshots.details.image', {
+                    current: tile.imageIndex + 1,
+                    total: entry.images.length,
+                  })
+                : null}
             </p>
           ) : null}
         </>
@@ -223,8 +267,8 @@ function Detail({
 }) {
   return (
     <div className={cn('min-w-0', className)}>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className={cn('break-words', valueClassName)}>{value}</dd>
+      <dt className="text-xs leading-4 text-muted-foreground">{label}</dt>
+      <dd className={cn('leading-5 break-words', valueClassName)}>{value}</dd>
     </div>
   )
 }

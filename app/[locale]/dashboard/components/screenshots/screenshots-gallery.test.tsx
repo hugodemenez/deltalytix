@@ -400,6 +400,46 @@ describe('Screenshots gallery widget', () => {
     expect(livePosition.textContent).toBe(second)
   })
 
+  it('keeps the lightbox footer height and detail slots stable across single and multi-screenshot trades', async () => {
+    trades = [
+      { ...trade('trade-1', ['single']), entryDate: '2026-12-10T14:30:00.000Z', timeInPosition: 125 },
+      { ...trade('trade-2', ['first', 'second']), entryDate: '2026-12-09T14:30:00.000Z', timeInPosition: -1 },
+    ]
+    render(<ScreenshotsGallery />)
+    const tiles = await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
+    fireEvent.click(tiles[0])
+
+    const dialog = within(screen.getByRole('dialog'))
+    const details = dialog.getByText('Instrument').closest('dl')!
+    const footer = details.parentElement!
+    const imagePosition = footer.querySelector('p')!
+    const initialFooterClass = footer.className
+
+    // Single-screenshot trade reserves the multi-image line without announcing it.
+    expect(imagePosition.textContent).toBe('')
+    expect(imagePosition.getAttribute('aria-hidden')).toBe('true')
+    expect(details.children).toHaveLength(5)
+
+    // Browsing to a multi-screenshot trade without duration keeps footer sizing and grid slots intact.
+    fireEvent.click(dialog.getByRole('button', { name: 'Next screenshot' }))
+    expect(footer.className).toBe(initialFooterClass)
+    expect(imagePosition.textContent).toBe('Image 1 of 2 for this trade')
+    expect(imagePosition.getAttribute('aria-hidden')).toBeNull()
+    expect(details.children).toHaveLength(5)
+    expect(details.children[2].getAttribute('aria-hidden')).toBe('true')
+    expect(details.children[3].textContent).toContain('Net P&L')
+  })
+
+  it('omits the multi-screenshot footer line when no trade has multiple screenshots', async () => {
+    trades = [trade('trade-1', ['only-one'])]
+    render(<ScreenshotsGallery />)
+    fireEvent.click(await screen.findByRole('button', { name: /Open screenshot of MNQ/ }))
+
+    const dialog = within(screen.getByRole('dialog'))
+    const footer = dialog.getByText('Instrument').closest('dl')!.parentElement!
+    expect(footer.querySelector('p')).toBeNull()
+  })
+
   it.each([
     { language: 'en', alt: 'Trade screenshot, MNQ', error: "Couldn't load the full image.", retry: 'Retry' },
     { language: 'fr', alt: "Capture d'écran du trade, MNQ", error: 'Impossible de charger l’image en taille réelle.', retry: 'Réessayer' },

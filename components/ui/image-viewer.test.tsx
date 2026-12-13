@@ -226,4 +226,23 @@ describe('ImageViewer', () => {
       vi.useRealTimers()
     }
   })
+
+  it('applies footerClassName and resets footer scroll when changing images', () => {
+    const props = {
+      open: true,
+      items,
+      onIndexChange: vi.fn(),
+      onClose: vi.fn(),
+      title: 'MNQ',
+      footer: <p>Footer details</p>,
+      footerClassName: 'h-24 overflow-hidden',
+    }
+    const { rerender } = render(<ImageViewer {...props} index={0} />)
+    const footer = screen.getByText('Footer details').parentElement!
+    expect(footer.className).toContain('h-24')
+    expect(footer.className).toContain('overflow-hidden')
+    footer.scrollTop = 40
+    rerender(<ImageViewer {...props} index={1} />)
+    expect(footer.scrollTop).toBe(0)
+  })
 })
