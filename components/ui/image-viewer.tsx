@@ -164,11 +164,14 @@ function ImageViewerDialog({
   const [interacting, setInteracting] = useState(false)
   const [chromeVisible, setChromeVisible] = useState(true)
   const [status, setStatus] = useState<ImageViewerStatus>('loading')
-  const [shownSrc, setShownSrc] = useState(item.src)
+  // Identify the shown image by position and URL: two entries may share a URL.
+  const imageKey = index + ':' + item.src
+  const [shownKey, setShownKey] = useState(imageKey)
 
   // A different image always starts fitted, unzoomed and unloaded.
-  if (shownSrc !== item.src) {
-    setShownSrc(item.src)
+  if (shownKey !== imageKey) {
+    setShownKey(imageKey)
+    setInteracting(false)
     setStatus('loading')
     setTransform(IDENTITY_TRANSFORM)
     setDragX(0)
@@ -188,6 +191,16 @@ function ImageViewerDialog({
   useEffect(() => {
     return () => window.clearTimeout(tapTimer.current)
   }, [])
+
+  // Drop any in-flight gesture and tap history when the image changes, so a
+  // finger that is still down cannot restore the previous image's zoom.
+  useEffect(() => {
+    pointers.current.clear()
+    gesture.current = null
+    lastTap.current = null
+    window.clearTimeout(tapTimer.current)
+    transformRef.current = IDENTITY_TRANSFORM
+  }, [imageKey])
 
   const go = useCallback(
     (delta: number) => {
@@ -320,6 +333,13 @@ function ImageViewerDialog({
     setDragX(0)
   }
 
+  const snapBackIfNearlyFitted = () => {
+    const current = transformRef.current
+    if (current.scale > MIN_SCALE && current.scale < SNAP_BACK_SCALE) {
+      applyTransform(IDENTITY_TRANSFORM)
+    }
+  }
+
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return
     if (pointers.current.size >= 2) return
@@ -329,6 +349,8 @@ function ImageViewerDialog({
       // Synthetic or already-released pointers cannot be captured.
     }
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    // A pending single-tap action must not fire in the middle of a new gesture.
+    window.clearTimeout(tapTimer.current)
     setInteracting(true)
     if (pointers.current.size === 2) {
       if (statusRef.current === 'ready') beginPinch(event.timeStamp)
@@ -398,13 +420,14 @@ function ImageViewerDialog({
     }
 
     if (active.kind === 'pinch') {
+      snapBackIfNearlyFitted()
       const remaining = Array.from(pointers.current.values())[0]
       if (remaining) {
         // One finger is still down: keep panning from where it is now.
         beginSingle(remaining, active.pointerType, true, event.timeStamp)
         return
       }
-      if (transformRef.current.scale < SNAP_BACK_SCALE) applyTransform(IDENTITY_TRANSFORM)
+      lastTap.current = null
       gesture.current = null
       setInteracting(false)
       return
@@ -413,6 +436,7 @@ function ImageViewerDialog({
 
     gesture.current = null
     setInteracting(false)
+    snapBackIfNearlyFitted()
     const point = { x: event.clientX, y: event.clientY }
     const delta = { x: point.x - active.start.x, y: point.y - active.start.y }
     const elapsed = event.timeStamp - active.startTime
@@ -427,6 +451,8 @@ function ImageViewerDialog({
     }
     if (!cancelled && !active.multiTouch && active.kind === 'pending' && isTap(delta, elapsed)) {
       handleTap(point, active.pointerType, event.timeStamp)
+    } else {
+      lastTap.current = null
     }
   }
 
