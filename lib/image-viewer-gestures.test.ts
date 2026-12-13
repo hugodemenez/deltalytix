@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  DOUBLE_CLICK_WINDOW_MS,
   DOUBLE_TAP_SCALE,
   IDENTITY_TRANSFORM,
   MAX_SCALE,
@@ -164,6 +165,9 @@ describe("taps", () => {
     expect(isDoubleTap(null, first)).toBe(false)
     expect(isDoubleTap(first, { at: 1200, point: { x: 110, y: 104 } })).toBe(true)
     expect(isDoubleTap(first, { at: 1500, point: { x: 100, y: 100 } })).toBe(false)
+    expect(isDoubleTap(first, { at: 1450, point: { x: 100, y: 100 } }, DOUBLE_CLICK_WINDOW_MS)).toBe(true)
+    expect(isDoubleTap(first, { at: 1600, point: { x: 100, y: 100 } }, DOUBLE_CLICK_WINDOW_MS)).toBe(false)
+    expect(isDoubleTap(first, { at: 950, point: { x: 100, y: 100 } })).toBe(false)
     expect(isDoubleTap(first, { at: 1100, point: { x: 300, y: 100 } })).toBe(false)
   })
 })

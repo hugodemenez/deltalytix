@@ -20,6 +20,7 @@ export const SWIPE_FAST_VELOCITY = 0.45 // px per ms
 export const TAP_MAX_DISTANCE = 10
 export const TAP_MAX_DURATION_MS = 300
 export const DOUBLE_TAP_WINDOW_MS = 300
+export const DOUBLE_CLICK_WINDOW_MS = 500
 export const DOUBLE_TAP_MAX_DISTANCE = 32
 
 export type Point = { x: number; y: number }
@@ -163,11 +164,14 @@ export function isTap(delta: Point, elapsedMs: number): boolean {
 
 export function isDoubleTap(
   previous: { at: number; point: Point } | null,
-  current: { at: number; point: Point }
+  current: { at: number; point: Point },
+  windowMs: number = DOUBLE_TAP_WINDOW_MS
 ): boolean {
   if (!previous) return false
+  const gap = current.at - previous.at
   return (
-    current.at - previous.at <= DOUBLE_TAP_WINDOW_MS &&
+    gap >= 0 &&
+    gap <= windowMs &&
     Math.hypot(
       current.point.x - previous.point.x,
       current.point.y - previous.point.y

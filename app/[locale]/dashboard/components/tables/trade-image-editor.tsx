@@ -78,6 +78,14 @@ export function TradeImageEditor({ trade, tradeIds }: TradeImageEditorProps) {
     selectedImageIndex,
     Math.max(imageArray.length - 1, 0),
   );
+  const imageEntries = (() => {
+    const seen = new Map<string, number>();
+    return imageArray.map((src: string, index: number) => {
+      const occurrence = seen.get(src) ?? 0;
+      seen.set(src, occurrence + 1);
+      return { src, index, key: `${src}:${occurrence}` };
+    });
+  })();
   const viewerItems = imageArray.map((src: string, index: number) => ({
     src,
     alt: t("imageViewer.description", {
@@ -355,9 +363,9 @@ export function TradeImageEditor({ trade, tradeIds }: TradeImageEditorProps) {
         title={t("imageViewer.title")}
         footer={
           <div className="flex items-center gap-2 overflow-x-auto px-1 py-1">
-            {imageArray.map((image: string, index: number) => (
+            {imageEntries.map(({ src: image, index, key }) => (
               <button
-                key={image}
+                key={key}
                 type="button"
                 className={cn(
                   "relative size-12 shrink-0 overflow-hidden rounded-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
@@ -405,9 +413,9 @@ export function TradeImageEditor({ trade, tradeIds }: TradeImageEditorProps) {
           </DialogHeader>
           <div className="space-y-3 py-4 max-h-[60vh] overflow-y-auto pr-2">
             <AnimatePresence mode="popLayout">
-              {imageArray.map((imageUrl: string, index: number) => (
+              {imageEntries.map(({ src: imageUrl, index, key }) => (
                 <motion.div
-                  key={imageUrl}
+                  key={key}
                   layout
                   initial={{ opacity: 0, y: -20 }}
                   animate={{ opacity: 1, y: 0 }}

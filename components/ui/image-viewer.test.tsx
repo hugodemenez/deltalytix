@@ -245,4 +245,76 @@ describe('ImageViewer', () => {
     rerender(<ImageViewer {...props} index={1} />)
     expect(footer.scrollTop).toBe(0)
   })
+
+  it('toggles zoom on a normal desktop double click and a touch double tap with a slower second press', () => {
+    vi.useFakeTimers()
+    try {
+      const { surface, image } = setup()
+      Object.defineProperties(surface, {
+        clientWidth: { value: 800, configurable: true },
+        clientHeight: { value: 600, configurable: true },
+      })
+      Object.defineProperties(image, {
+        offsetWidth: { value: 800, configurable: true },
+        offsetHeight: { value: 450, configurable: true },
+      })
+
+      // Desktop mouse double-click with a 400ms gap between clicks and 90ms press durations.
+      fireEvent.pointerDown(surface, { pointerId: 1, pointerType: 'mouse', clientX: 200, clientY: 200, button: 0 })
+      vi.advanceTimersByTime(90)
+      fireEvent.pointerUp(surface, { pointerId: 1, pointerType: 'mouse', clientX: 200, clientY: 200, button: 0 })
+      vi.advanceTimersByTime(400)
+      fireEvent.pointerDown(surface, { pointerId: 1, pointerType: 'mouse', clientX: 200, clientY: 200, button: 0 })
+      vi.advanceTimersByTime(90)
+      fireEvent.pointerUp(surface, { pointerId: 1, pointerType: 'mouse', clientX: 200, clientY: 200, button: 0 })
+      expect(screen.getByRole('button', { name: 'Reset zoom' }).textContent).toBe('250%')
+
+      // Touch double-tap where the second tap starts 250ms after release and is held 150ms (400ms up-to-up).
+      fireEvent.pointerDown(surface, { pointerId: 2, pointerType: 'touch', clientX: 200, clientY: 200, button: 0 })
+      vi.advanceTimersByTime(80)
+      fireEvent.pointerUp(surface, { pointerId: 2, pointerType: 'touch', clientX: 200, clientY: 200, button: 0 })
+      vi.advanceTimersByTime(250)
+      fireEvent.pointerDown(surface, { pointerId: 3, pointerType: 'touch', clientX: 200, clientY: 200, button: 0 })
+      vi.advanceTimersByTime(150)
+      fireEvent.pointerUp(surface, { pointerId: 3, pointerType: 'touch', clientX: 200, clientY: 200, button: 0 })
+      expect(screen.getByRole('button', { name: 'Reset zoom' }).textContent).toBe('100%')
+
+      // Two mouse clicks spaced beyond the 500ms double-click window do not zoom.
+      fireEvent.pointerDown(surface, { pointerId: 1, pointerType: 'mouse', clientX: 200, clientY: 200, button: 0 })
+      vi.advanceTimersByTime(60)
+      fireEvent.pointerUp(surface, { pointerId: 1, pointerType: 'mouse', clientX: 200, clientY: 200, button: 0 })
+      vi.advanceTimersByTime(600)
+      fireEvent.pointerDown(surface, { pointerId: 1, pointerType: 'mouse', clientX: 200, clientY: 200, button: 0 })
+      vi.advanceTimersByTime(60)
+      fireEvent.pointerUp(surface, { pointerId: 1, pointerType: 'mouse', clientX: 200, clientY: 200, button: 0 })
+      expect(screen.getByRole('button', { name: 'Reset zoom' }).textContent).toBe('100%')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('mounts a fresh fitted slide wrapper when browsing away from a zoomed image', () => {
+    const props = { open: true, items, onIndexChange: vi.fn(), onClose: vi.fn(), title: 'MNQ' }
+    const { rerender } = render(<ImageViewer {...props} index={0} />)
+    const first = screen.getByRole('img', { name: 'Chart A' })
+    const surface = first.parentElement!.parentElement!
+    fireEvent.load(first)
+    Object.defineProperties(surface, {
+      clientWidth: { value: 800, configurable: true },
+      clientHeight: { value: 600, configurable: true },
+    })
+    Object.defineProperties(first, {
+      offsetWidth: { value: 800, configurable: true },
+      offsetHeight: { value: 450, configurable: true },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    const zoomedWrapper = first.parentElement!
+    expect(zoomedWrapper.style.transform).toContain('scale(1.5)')
+
+    rerender(<ImageViewer {...props} index={1} />)
+    const secondWrapper = screen.getByRole('img', { name: 'Chart B' }).parentElement!
+    expect(secondWrapper).not.toBe(zoomedWrapper)
+    expect(secondWrapper.style.transform).toContain('scale(1)')
+  })
 })

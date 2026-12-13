@@ -22,6 +22,7 @@ import { Button } from '@/components/ui/button'
 import { useI18n } from '@/locales/client'
 import { cn } from '@/lib/utils'
 import {
+  DOUBLE_CLICK_WINDOW_MS,
   DOUBLE_TAP_WINDOW_MS,
   IDENTITY_TRANSFORM,
   MAX_SCALE,
@@ -163,7 +164,7 @@ function ImageViewerDialog({
   const statusRef = useRef<ImageViewerStatus>('loading')
   const pointers = useRef(new Map<number, Point>())
   const gesture = useRef<Gesture | null>(null)
-  const lastTap = useRef<{ at: number; point: Point } | null>(null)
+  const lastTap = useRef<{ at: number; point: Point; pointerType: string } | null>(null)
   const tapTimer = useRef<number | undefined>(undefined)
 
   const [transform, setTransform] = useState<ViewTransform>(IDENTITY_TRANSFORM)
@@ -460,16 +461,27 @@ function ImageViewerDialog({
       return
     }
     if (!cancelled && !active.multiTouch && active.kind === 'pending' && isTap(delta, elapsed)) {
-      handleTap(point, active.pointerType, event.timeStamp)
+      handleTap(point, active.pointerType, active.startTime, event.timeStamp)
     } else {
       lastTap.current = null
     }
   }
 
-  const handleTap = (point: Point, pointerType: string, at: number) => {
-    const tap = { at, point }
+  const handleTap = (
+    point: Point,
+    pointerType: string,
+    startedAt: number,
+    endedAt: number
+  ) => {
     window.clearTimeout(tapTimer.current)
-    if (isDoubleTap(lastTap.current, tap)) {
+    const windowMs =
+      pointerType === 'mouse' ? DOUBLE_CLICK_WINDOW_MS : DOUBLE_TAP_WINDOW_MS
+    // Measure from the previous release to this press's start so the second
+    // press duration does not eat into the double-tap / double-click window.
+    if (
+      lastTap.current?.pointerType === pointerType &&
+      isDoubleTap(lastTap.current, { at: startedAt, point }, windowMs)
+    ) {
       lastTap.current = null
       const size = measure()
       if (size) {
@@ -479,7 +491,7 @@ function ImageViewerDialog({
       }
       return
     }
-    lastTap.current = tap
+    lastTap.current = { at: endedAt, point, pointerType }
     // A single touch tap shows / hides the controls once it cannot be a double tap.
     if (pointerType !== 'mouse') {
       tapTimer.current = window.setTimeout(
