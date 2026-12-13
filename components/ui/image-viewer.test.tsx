@@ -1,0 +1,145 @@
+// @vitest-environment happy-dom
+
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import en from '@/locales/en'
+import { ImageViewer, type ImageViewerProps } from './image-viewer'
+
+vi.mock('@/locales/client', () => ({
+  useCurrentLocale: () => 'en',
+  useI18n: () => (key: keyof typeof en, values: Record<string, string | number> = {}) =>
+    String(en[key]).replace(/\{(\w+)\}/g, (match, name) => String(values[name] ?? match)),
+}))
+
+const items = [
+  { src: '/a.png', alt: 'Chart A' },
+  { src: '/b.png', alt: 'Chart B' },
+  { src: '/c.png', alt: 'Chart C' },
+]
+
+function setup(overrides: Partial<ImageViewerProps> = {}) {
+  const onIndexChange = vi.fn()
+  const onClose = vi.fn()
+  render(
+    <ImageViewer
+      open
+      items={items}
+      index={0}
+      onIndexChange={onIndexChange}
+      onClose={onClose}
+      title="MNQ"
+      footer={<p>Footer details</p>}
+      {...overrides}
+    />
+  )
+  const dialog = screen.getByRole('dialog')
+  const image = screen.getByRole('img', { name: items[overrides.index ?? 0].alt })
+  const surface = image.parentElement!.parentElement!
+  fireEvent.load(image)
+  return { onIndexChange, onClose, dialog, image, surface }
+}
+
+function swipe(surface: Element, from: number, to: number, pointerType = 'touch') {
+  fireEvent.pointerDown(surface, { pointerId: 1, pointerType, clientX: from, clientY: 300, button: 0 })
+  fireEvent.pointerMove(surface, { pointerId: 1, pointerType, clientX: (from + to) / 2, clientY: 302 })
+  fireEvent.pointerMove(surface, { pointerId: 1, pointerType, clientX: to, clientY: 304 })
+  fireEvent.pointerUp(surface, { pointerId: 1, pointerType, clientX: to, clientY: 304 })
+}
+
+afterEach(cleanup)
+
+describe('ImageViewer', () => {
+  it('renders nothing while closed or when the index is out of range', () => {
+    const { rerender } = render(
+      <ImageViewer open={false} items={items} index={0} onIndexChange={vi.fn()} onClose={vi.fn()} title="MNQ" />
+    )
+    expect(screen.queryByRole('dialog')).toBeNull()
+    rerender(
+      <ImageViewer open items={items} index={7} onIndexChange={vi.fn()} onClose={vi.fn()} title="MNQ" />
+    )
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('is a fullscreen dialog whose controls are outside the image stage', () => {
+    const { dialog, surface } = setup()
+    expect(dialog.className).toContain('h-dvh')
+    expect(dialog.className).toContain('inset-x-0')
+    expect(surface.className).toContain('touch-none')
+    // Neither the browse arrows nor the zoom buttons overlay the image.
+    for (const name of ['Previous image', 'Next image', 'Zoom in', 'Zoom out', 'Close']) {
+      expect(surface.contains(screen.getByRole('button', { name }))).toBe(false)
+    }
+    expect(screen.getByText('Image 1 of 3')).toBeTruthy()
+    expect(screen.getByText('Footer details')).toBeTruthy()
+  })
+
+  it('browses with the toolbar buttons and wraps around', () => {
+    const { onIndexChange } = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Next image' }))
+    expect(onIndexChange).toHaveBeenLastCalledWith(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Previous image' }))
+    expect(onIndexChange).toHaveBeenLastCalledWith(2)
+  })
+
+  it('browses with the arrow keys', () => {
+    const { dialog, onIndexChange } = setup({ index: 1 })
+    fireEvent.keyDown(dialog, { key: 'ArrowRight' })
+    expect(onIndexChange).toHaveBeenLastCalledWith(2)
+    fireEvent.keyDown(dialog, { key: 'ArrowLeft' })
+    expect(onIndexChange).toHaveBeenLastCalledWith(0)
+  })
+
+  it('closes with Escape and the close button', () => {
+    const { dialog, onClose } = setup()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('swipes left for the next image and right for the previous one on touch', () => {
+    const { surface, onIndexChange } = setup()
+    swipe(surface, 300, 120)
+    expect(onIndexChange).toHaveBeenLastCalledWith(1)
+    swipe(surface, 100, 300)
+    expect(onIndexChange).toHaveBeenLastCalledWith(2)
+  })
+
+  it('does not browse on a short drag or a mouse drag', () => {
+    const { surface, onIndexChange } = setup()
+    swipe(surface, 200, 190)
+    swipe(surface, 300, 100, 'mouse')
+    expect(onIndexChange).not.toHaveBeenCalled()
+  })
+
+  it('does not offer browsing for a single image', () => {
+    const { surface, onIndexChange } = setup({ items: [items[0]] })
+    expect(screen.queryByRole('button', { name: 'Next image' })).toBeNull()
+    swipe(surface, 300, 100)
+    expect(onIndexChange).not.toHaveBeenCalled()
+  })
+
+  it('shows a retry action when the image fails to load', () => {
+    const { image } = setup()
+    fireEvent.error(image)
+    expect(screen.getByText("Couldn't load the image.")).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(screen.getByRole('img', { name: 'Chart A' })).toBeTruthy()
+  })
+
+  it('hides the chrome when a touch tap is not followed by a second tap', () => {
+    vi.useFakeTimers()
+    try {
+      const { surface } = setup()
+      const header = screen.getByRole('heading', { name: 'MNQ' }).closest('header')!
+      fireEvent.pointerDown(surface, { pointerId: 1, pointerType: 'touch', clientX: 100, clientY: 100, button: 0 })
+      fireEvent.pointerUp(surface, { pointerId: 1, pointerType: 'touch', clientX: 100, clientY: 100 })
+      act(() => {
+        vi.advanceTimersByTime(400)
+      })
+      expect(header.className).toContain('hidden')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

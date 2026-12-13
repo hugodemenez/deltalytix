@@ -1,0 +1,674 @@
+'use client'
+
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
+import * as DialogPrimitive from '@radix-ui/react-dialog'
+import {
+  ChevronLeft,
+  ChevronRight,
+  ZoomIn,
+  ZoomOut,
+  X,
+} from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { useI18n } from '@/locales/client'
+import { cn } from '@/lib/utils'
+import {
+  DOUBLE_TAP_WINDOW_MS,
+  IDENTITY_TRANSFORM,
+  MAX_SCALE,
+  MIN_SCALE,
+  SNAP_BACK_SCALE,
+  clampTransform,
+  isDoubleTap,
+  isTap,
+  pinchTransform,
+  resolveSwipe,
+  rubberBand,
+  toggleZoom,
+  wheelScaleFactor,
+  zoomAround,
+  type PinchStart,
+  type Point,
+  type Size,
+  type ViewTransform,
+} from '@/lib/image-viewer-gestures'
+
+export type ImageViewerItem = {
+  src: string
+  alt: string
+}
+
+export type ImageViewerStatus = 'loading' | 'ready' | 'error'
+
+export type ImageViewerLabels = {
+  close: string
+  previous: string
+  next: string
+  zoomIn: string
+  zoomOut: string
+  resetZoom: string
+  loadError: string
+  retry: string
+}
+
+export interface ImageViewerProps {
+  open: boolean
+  items: ImageViewerItem[]
+  /** Index of the shown item in `items`. */
+  index: number
+  onIndexChange: (index: number) => void
+  onClose: () => void
+  /** Accessible dialog title, rendered in the top bar. */
+  title: ReactNode
+  /** Extra header content next to the title (badges, P&L...). */
+  headerExtras?: ReactNode
+  /** Accessible description, also shown as the image counter. */
+  description?: string
+  /** Content under the toolbar (details, thumbnails...). Hidden with the chrome. */
+  footer?: ReactNode
+  labels?: Partial<ImageViewerLabels>
+  /** Rendered under the image while it loads or when it fails. */
+  renderPlaceholder?: (context: {
+    status: Exclude<ImageViewerStatus, 'ready'>
+    alt: string
+  }) => ReactNode
+  onCloseAutoFocus?: (event: Event) => void
+}
+
+const BUTTON_STEP = 1.5
+const MOVE_THRESHOLD = 8
+
+type Gesture = {
+  kind: 'pending' | 'pan' | 'swipe' | 'pinch' | 'none'
+  start: Point
+  startTime: number
+  startTransform: ViewTransform
+  pointerType: string
+  /** True once a second finger touched, so the release is never a tap. */
+  multiTouch: boolean
+  pinch?: PinchStart
+}
+
+/**
+ * Fullscreen image viewer shared by the screenshots lightbox and the trade
+ * table image gallery.
+ *
+ * - Edge-to-edge on every viewport (`100dvh`, safe-area aware); the image is
+ *   never covered by arrows. Browsing and zoom controls live in a toolbar
+ *   below the image.
+ * - Touch: swipe to browse (unzoomed), pinch to zoom, double tap to toggle
+ *   2.5×, drag to pan when zoomed, single tap hides / shows the chrome.
+ * - Desktop: arrow keys, `+` / `-` / `0`, wheel zoom, double click, drag to pan.
+ */
+export function ImageViewer(props: ImageViewerProps) {
+  const { open, items, index } = props
+  if (!open || items[index] === undefined) return null
+  return <ImageViewerDialog {...props} />
+}
+
+function ImageViewerDialog({
+  items,
+  index,
+  onIndexChange,
+  onClose,
+  title,
+  headerExtras,
+  description,
+  footer,
+  labels: labelOverrides,
+  renderPlaceholder,
+  onCloseAutoFocus,
+}: ImageViewerProps) {
+  const t = useI18n()
+  const labels: ImageViewerLabels = {
+    close: t('imageViewer.close'),
+    previous: t('imageViewer.previous'),
+    next: t('imageViewer.next'),
+    zoomIn: t('imageViewer.zoomIn'),
+    zoomOut: t('imageViewer.zoomOut'),
+    resetZoom: t('imageViewer.resetZoom'),
+    loadError: t('imageViewer.loadError'),
+    retry: t('imageViewer.retry'),
+    ...labelOverrides,
+  }
+  const total = items.length
+  const item = items[index]
+  const multiple = total > 1
+
+  const surfaceRef = useRef<HTMLDivElement | null>(null)
+  // The dialog content mounts in a portal after the first render, so effects
+  // that attach listeners must wait for the element itself.
+  const [surfaceElement, setSurfaceElement] = useState<HTMLDivElement | null>(null)
+  const setSurface = useCallback((node: HTMLDivElement | null) => {
+    surfaceRef.current = node
+    setSurfaceElement(node)
+  }, [])
+  const imageRef = useRef<HTMLImageElement>(null)
+  const transformRef = useRef<ViewTransform>(IDENTITY_TRANSFORM)
+  const statusRef = useRef<ImageViewerStatus>('loading')
+  const pointers = useRef(new Map<number, Point>())
+  const gesture = useRef<Gesture | null>(null)
+  const lastTap = useRef<{ at: number; point: Point } | null>(null)
+  const tapTimer = useRef<number | undefined>(undefined)
+
+  const [transform, setTransform] = useState<ViewTransform>(IDENTITY_TRANSFORM)
+  const [dragX, setDragX] = useState(0)
+  const [interacting, setInteracting] = useState(false)
+  const [chromeVisible, setChromeVisible] = useState(true)
+  const [status, setStatus] = useState<ImageViewerStatus>('loading')
+  const [shownSrc, setShownSrc] = useState(item.src)
+
+  // A different image always starts fitted, unzoomed and unloaded.
+  if (shownSrc !== item.src) {
+    setShownSrc(item.src)
+    setStatus('loading')
+    setTransform(IDENTITY_TRANSFORM)
+    setDragX(0)
+  }
+
+  const applyTransform = useCallback((next: ViewTransform) => {
+    transformRef.current = next
+    setTransform(next)
+  }, [])
+
+  useEffect(() => {
+    statusRef.current = status
+  }, [status])
+  useEffect(() => {
+    transformRef.current = transform
+  }, [transform])
+  useEffect(() => {
+    return () => window.clearTimeout(tapTimer.current)
+  }, [])
+
+  const go = useCallback(
+    (delta: number) => {
+      if (total < 2) return
+      onIndexChange((index + delta + total) % total)
+    },
+    [index, total, onIndexChange]
+  )
+
+  const measure = useCallback((): { container: Size; content: Size } | null => {
+    const surface = surfaceRef.current
+    const image = imageRef.current
+    if (!surface || !image || statusRef.current !== 'ready') return null
+    const container = { width: surface.clientWidth, height: surface.clientHeight }
+    const content = { width: image.offsetWidth, height: image.offsetHeight }
+    if (!container.width || !container.height || !content.width || !content.height) {
+      // Layout is not measurable yet (e.g. before the first paint).
+      return null
+    }
+    return { container, content }
+  }, [])
+
+  const relativeToCenter = useCallback((point: Point): Point => {
+    const rect = surfaceRef.current?.getBoundingClientRect()
+    if (!rect) return { x: 0, y: 0 }
+    return {
+      x: point.x - (rect.left + rect.width / 2),
+      y: point.y - (rect.top + rect.height / 2),
+    }
+  }, [])
+
+  const zoomBy = useCallback(
+    (factor: number) => {
+      const size = measure()
+      if (!size) return
+      const current = transformRef.current
+      applyTransform(
+        zoomAround(current, current.scale * factor, { x: 0, y: 0 }, size.container, size.content)
+      )
+    },
+    [applyTransform, measure]
+  )
+
+  const resetZoom = useCallback(() => applyTransform(IDENTITY_TRANSFORM), [applyTransform])
+
+  // Keep the pan inside the image when the stage resizes (rotation, chrome toggle).
+  useEffect(() => {
+    const surface = surfaceElement
+    if (!surface || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      const size = measure()
+      if (!size) return
+      const current = transformRef.current
+      const clamped = clampTransform(current, size.container, size.content)
+      if (
+        clamped.scale !== current.scale ||
+        clamped.x !== current.x ||
+        clamped.y !== current.y
+      ) {
+        applyTransform(clamped)
+      }
+    })
+    observer.observe(surface)
+    return () => observer.disconnect()
+  }, [applyTransform, measure, surfaceElement])
+
+  // React registers wheel listeners as passive, so zoom needs a native one.
+  useEffect(() => {
+    const surface = surfaceElement
+    if (!surface) return
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      const size = measure()
+      if (!size) return
+      const current = transformRef.current
+      applyTransform(
+        zoomAround(
+          current,
+          current.scale * wheelScaleFactor(event.deltaY, event.deltaMode, event.ctrlKey),
+          relativeToCenter({ x: event.clientX, y: event.clientY }),
+          size.container,
+          size.content
+        )
+      )
+    }
+    surface.addEventListener('wheel', onWheel, { passive: false })
+    return () => surface.removeEventListener('wheel', onWheel)
+  }, [applyTransform, measure, relativeToCenter, surfaceElement])
+
+  // Warm the two neighbours once the current image is on screen.
+  const previousSrc = multiple ? items[(index - 1 + total) % total].src : undefined
+  const nextSrc = multiple ? items[(index + 1) % total].src : undefined
+  useEffect(() => {
+    if (status !== 'ready') return
+    for (const neighbour of new Set([previousSrc, nextSrc])) {
+      if (!neighbour || neighbour === item.src) continue
+      const preload = new window.Image()
+      preload.fetchPriority = 'low'
+      preload.src = neighbour
+    }
+  }, [status, item.src, previousSrc, nextSrc])
+
+  const beginSingle = (point: Point, pointerType: string, multiTouch: boolean, at: number) => {
+    gesture.current = {
+      kind: multiTouch ? (transformRef.current.scale > MIN_SCALE ? 'pan' : 'none') : 'pending',
+      start: point,
+      startTime: at,
+      startTransform: transformRef.current,
+      pointerType,
+      multiTouch,
+    }
+  }
+
+  const beginPinch = (at: number) => {
+    const [a, b] = Array.from(pointers.current.values())
+    const current = gesture.current
+    gesture.current = {
+      kind: 'pinch',
+      start: current?.start ?? a,
+      startTime: current?.startTime ?? at,
+      startTransform: transformRef.current,
+      pointerType: current?.pointerType ?? 'touch',
+      multiTouch: true,
+      pinch: {
+        transform: transformRef.current,
+        center: relativeToCenter({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }),
+        distance: Math.hypot(a.x - b.x, a.y - b.y),
+      },
+    }
+    setDragX(0)
+  }
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    if (pointers.current.size >= 2) return
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // Synthetic or already-released pointers cannot be captured.
+    }
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    setInteracting(true)
+    if (pointers.current.size === 2) {
+      if (statusRef.current === 'ready') beginPinch(event.timeStamp)
+      else gesture.current = { ...(gesture.current as Gesture), kind: 'none', multiTouch: true }
+    } else {
+      beginSingle({ x: event.clientX, y: event.clientY }, event.pointerType, false, event.timeStamp)
+    }
+  }
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const active = gesture.current
+    if (!active || !pointers.current.has(event.pointerId)) return
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+
+    if (active.kind === 'pinch' && active.pinch) {
+      const size = measure()
+      if (!size || pointers.current.size < 2) return
+      const [a, b] = Array.from(pointers.current.values())
+      applyTransform(
+        pinchTransform(
+          active.pinch,
+          {
+            center: relativeToCenter({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }),
+            distance: Math.hypot(a.x - b.x, a.y - b.y),
+          },
+          size.container,
+          size.content
+        )
+      )
+      return
+    }
+    if (pointers.current.size !== 1) return
+
+    const delta = { x: event.clientX - active.start.x, y: event.clientY - active.start.y }
+    if (active.kind === 'pending' && Math.hypot(delta.x, delta.y) > MOVE_THRESHOLD) {
+      if (transformRef.current.scale > MIN_SCALE) active.kind = 'pan'
+      else if (active.pointerType !== 'mouse' && Math.abs(delta.x) > Math.abs(delta.y)) {
+        active.kind = 'swipe'
+      } else active.kind = 'none'
+    }
+    if (active.kind === 'pan') {
+      const size = measure()
+      if (!size) return
+      applyTransform(
+        clampTransform(
+          {
+            scale: active.startTransform.scale,
+            x: active.startTransform.x + delta.x,
+            y: active.startTransform.y + delta.y,
+          },
+          size.container,
+          size.content
+        )
+      )
+    } else if (active.kind === 'swipe') {
+      setDragX(rubberBand(delta.x, multiple))
+    }
+  }
+
+  const finishPointer = (event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const active = gesture.current
+    if (!pointers.current.delete(event.pointerId) || !active) return
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      // Already released.
+    }
+
+    if (active.kind === 'pinch') {
+      const remaining = Array.from(pointers.current.values())[0]
+      if (remaining) {
+        // One finger is still down: keep panning from where it is now.
+        beginSingle(remaining, active.pointerType, true, event.timeStamp)
+        return
+      }
+      if (transformRef.current.scale < SNAP_BACK_SCALE) applyTransform(IDENTITY_TRANSFORM)
+      gesture.current = null
+      setInteracting(false)
+      return
+    }
+    if (pointers.current.size > 0) return
+
+    gesture.current = null
+    setInteracting(false)
+    const point = { x: event.clientX, y: event.clientY }
+    const delta = { x: point.x - active.start.x, y: point.y - active.start.y }
+    const elapsed = event.timeStamp - active.startTime
+
+    if (active.kind === 'swipe') {
+      setDragX(0)
+      if (!cancelled) {
+        const direction = resolveSwipe(delta, elapsed)
+        if (direction !== 0) go(direction)
+      }
+      return
+    }
+    if (!cancelled && !active.multiTouch && active.kind === 'pending' && isTap(delta, elapsed)) {
+      handleTap(point, active.pointerType, event.timeStamp)
+    }
+  }
+
+  const handleTap = (point: Point, pointerType: string, at: number) => {
+    const tap = { at, point }
+    window.clearTimeout(tapTimer.current)
+    if (isDoubleTap(lastTap.current, tap)) {
+      lastTap.current = null
+      const size = measure()
+      if (size) {
+        applyTransform(
+          toggleZoom(transformRef.current, relativeToCenter(point), size.container, size.content)
+        )
+      }
+      return
+    }
+    lastTap.current = tap
+    // A single touch tap shows / hides the controls once it cannot be a double tap.
+    if (pointerType !== 'mouse') {
+      tapTimer.current = window.setTimeout(
+        () => setChromeVisible((visible) => !visible),
+        DOUBLE_TAP_WINDOW_MS
+      )
+    }
+  }
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return
+    switch (event.key) {
+      case 'ArrowLeft':
+        event.preventDefault()
+        go(-1)
+        break
+      case 'ArrowRight':
+        event.preventDefault()
+        go(1)
+        break
+      case '+':
+      case '=':
+        event.preventDefault()
+        zoomBy(BUTTON_STEP)
+        break
+      case '-':
+      case '_':
+        event.preventDefault()
+        zoomBy(1 / BUTTON_STEP)
+        break
+      case '0':
+        event.preventDefault()
+        resetZoom()
+        break
+    }
+  }
+
+  const zoomed = transform.scale > MIN_SCALE
+  const canZoom = status === 'ready'
+  const counter = description ?? t('imageViewer.description', { current: index + 1, total })
+  const placeholder =
+    status !== 'ready' ? renderPlaceholder?.({ status, alt: item.alt }) : null
+  const chromeClass = chromeVisible ? undefined : 'hidden'
+
+  return (
+    <DialogPrimitive.Root open onOpenChange={(next) => !next && onClose()}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Content
+          className="dark fixed inset-x-0 top-0 z-50 flex h-dvh max-h-dvh flex-col overflow-hidden bg-black text-white outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0"
+          onCloseAutoFocus={onCloseAutoFocus}
+          onKeyDown={handleKeyDown}
+        >
+          <header
+            className={cn(
+              'flex shrink-0 items-center gap-2 border-b border-white/10 bg-black/80 pb-2 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-[max(0.5rem,env(safe-area-inset-top))]',
+              chromeClass
+            )}
+          >
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+              <DialogPrimitive.Title className="min-w-0 wrap-anywhere text-base font-semibold">
+                {title}
+              </DialogPrimitive.Title>
+              {headerExtras}
+            </div>
+            <DialogPrimitive.Description
+              className="shrink-0 text-xs text-white/70"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {counter}
+            </DialogPrimitive.Description>
+            <DialogPrimitive.Close asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-11 shrink-0 text-white hover:bg-white/10 hover:text-white"
+                aria-label={labels.close}
+              >
+                <X className="size-5" aria-hidden />
+              </Button>
+            </DialogPrimitive.Close>
+          </header>
+
+          <div className="relative min-h-0 flex-1">
+            <div
+              ref={setSurface}
+              tabIndex={-1}
+              className={cn(
+                'absolute inset-0 touch-none select-none overflow-hidden outline-none',
+                zoomed ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'
+              )}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={(event) => finishPointer(event, false)}
+              onPointerCancel={(event) => finishPointer(event, true)}
+              onLostPointerCapture={(event) => {
+                if (pointers.current.has(event.pointerId)) finishPointer(event, true)
+              }}
+            >
+              {placeholder}
+              <div
+                className="absolute inset-0 flex items-center justify-center"
+                style={{
+                  transform: `translate3d(${transform.x + dragX}px, ${transform.y}px, 0) scale(${transform.scale})`,
+                  transition: interacting ? 'none' : 'transform 180ms ease-out',
+                  willChange: 'transform',
+                }}
+              >
+                {status !== 'error' && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    ref={imageRef}
+                    src={item.src}
+                    alt={item.alt}
+                    draggable={false}
+                    loading="eager"
+                    fetchPriority="high"
+                    className={cn(
+                      'pointer-events-none max-h-full max-w-full object-contain',
+                      status !== 'ready' && 'opacity-0'
+                    )}
+                    onLoad={() => setStatus('ready')}
+                    onError={() => setStatus('error')}
+                  />
+                )}
+              </div>
+            </div>
+            <div
+              aria-live="polite"
+              aria-atomic="true"
+              className="pointer-events-none absolute inset-x-2 bottom-2 flex justify-center"
+            >
+              {status === 'error' && (
+                <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-x-2 rounded-md border border-white/20 bg-black/80 px-2 py-1 text-sm shadow-sm">
+                  <span>{labels.loadError}</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 border-white/30 bg-transparent px-2 text-white hover:bg-white/10 hover:text-white"
+                    onClick={() => {
+                      surfaceRef.current?.focus({ preventScroll: true })
+                      setStatus('loading')
+                    }}
+                  >
+                    {labels.retry}
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div
+            className={cn(
+              'shrink-0 border-t border-white/10 bg-black/80 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]',
+              chromeClass
+            )}
+          >
+            <div className="flex items-center justify-center gap-1 py-1.5">
+              {multiple && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-11 text-white hover:bg-white/10 hover:text-white"
+                  aria-label={labels.previous}
+                  onClick={() => go(-1)}
+                >
+                  <ChevronLeft className="size-5" aria-hidden />
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-11 text-white hover:bg-white/10 hover:text-white"
+                aria-label={labels.zoomOut}
+                disabled={!canZoom || transform.scale <= MIN_SCALE}
+                onClick={() => zoomBy(1 / BUTTON_STEP)}
+              >
+                <ZoomOut className="size-5" aria-hidden />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-11 min-w-16 px-2 tabular-nums text-white hover:bg-white/10 hover:text-white"
+                aria-label={labels.resetZoom}
+                disabled={!zoomed}
+                onClick={resetZoom}
+              >
+                {Math.round(transform.scale * 100)}%
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-11 text-white hover:bg-white/10 hover:text-white"
+                aria-label={labels.zoomIn}
+                disabled={!canZoom || transform.scale >= MAX_SCALE}
+                onClick={() => zoomBy(BUTTON_STEP)}
+              >
+                <ZoomIn className="size-5" aria-hidden />
+              </Button>
+              {multiple && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-11 text-white hover:bg-white/10 hover:text-white"
+                  aria-label={labels.next}
+                  onClick={() => go(1)}
+                >
+                  <ChevronRight className="size-5" aria-hidden />
+                </Button>
+              )}
+            </div>
+            {footer ? (
+              <div className="max-h-[32dvh] overflow-y-auto border-t border-white/10 py-2">
+                {footer}
+              </div>
+            ) : null}
+          </div>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
+  )
+}

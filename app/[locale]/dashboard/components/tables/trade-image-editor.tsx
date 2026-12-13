@@ -11,9 +11,9 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { ZoomIn, ZoomOut, X, Upload } from "lucide-react";
+import { X, Upload } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import { TransformWrapper, TransformComponent } from "react-zoom-pan-pinch";
+import { ImageViewer } from "@/components/ui/image-viewer";
 import {
   HoverCard,
   HoverCardContent,
@@ -31,13 +31,6 @@ import { useUserStore } from "@/store/user-store";
 import Image from "next/image";
 import { createClient } from "@/lib/supabase";
 import { useData } from "@/context/data-provider";
-import {
-  Carousel,
-  CarouselContent,
-  CarouselItem,
-  CarouselNext,
-  CarouselPrevious,
-} from "@/components/ui/carousel";
 import { cn } from "@/lib/utils";
 
 const supabase = createClient();
@@ -61,7 +54,6 @@ export function TradeImageEditor({ trade, tradeIds }: TradeImageEditorProps) {
   const user = useUserStore((state) => state.user);
   const { updateTrades } = useData();
   const [isOpen, setIsOpen] = useState(false);
-  const [scale, setScale] = useState(1);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
@@ -81,6 +73,18 @@ export function TradeImageEditor({ trade, tradeIds }: TradeImageEditorProps) {
     trade.images && trade.images.length > 0
       ? trade.images
       : [trade.imageBase64, trade.imageBase64Second].filter(Boolean);
+  // Images can be removed while the viewer is open; never point past the end.
+  const activeImageIndex = Math.min(
+    selectedImageIndex,
+    Math.max(imageArray.length - 1, 0),
+  );
+  const viewerItems = imageArray.map((src: string, index: number) => ({
+    src,
+    alt: t("imageViewer.description", {
+      current: index + 1,
+      total: imageArray.length,
+    }),
+  }));
 
   const uploadCallback = useCallback(async () => {
     if (uploadProps.isSuccess && uploadProps.uploadedUrls.length > 0) {
@@ -236,7 +240,6 @@ export function TradeImageEditor({ trade, tradeIds }: TradeImageEditorProps) {
 
   const handleThumbnailClick = (index: number) => {
     setSelectedImageIndex(index);
-    setScale(1); // Reset zoom when changing images
   };
 
   return (
@@ -343,133 +346,53 @@ export function TradeImageEditor({ trade, tradeIds }: TradeImageEditorProps) {
         )}
       </div>
 
-      <Dialog open={isOpen} onOpenChange={setIsOpen}>
-        <DialogContent className="sm:max-w-[90vw] max-h-[90vh] overflow-hidden p-0">
-          <DialogHeader className="p-4 border-b">
-            <DialogTitle>Image Gallery</DialogTitle>
-          </DialogHeader>
-
-          <div className="relative h-[70vh] sm:h-[70vh] bg-neutral-50 p-4 sm:p-8">
-            <AnimatePresence mode="wait">
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.2 }}
-                className="absolute inset-0 p-2 sm:p-4"
-              >
-                <TransformWrapper
-                  initialScale={1}
-                  minScale={0.5}
-                  maxScale={3}
-                  centerOnInit
-                  limitToBounds
-                  smooth
-                  doubleClick={{
-                    mode: "reset",
-                  }}
-                  onTransformed={(_, state) => {
-                    setScale(state.scale);
-                  }}
-                >
-                  {({ zoomIn, zoomOut }) => (
-                    <>
-                      <TransformComponent
-                        wrapperClass="w-full! h-full!"
-                        contentClass="w-full! h-full! flex items-center justify-center"
-                      >
-                        <div className="flex items-center justify-center w-full h-full">
-                          <img
-                            src={imageArray[selectedImageIndex]}
-                            alt="Trade image"
-                            className="max-w-full max-h-full object-contain select-none"
-                            style={{ margin: "auto" }}
-                          />
-                        </div>
-                      </TransformComponent>
-
-                      <div className="absolute bottom-4 sm:bottom-8 left-1/2 -translate-x-1/2 flex items-center gap-1 sm:gap-2 p-1.5 sm:p-2 rounded-lg bg-white/50 backdrop-blur-xs z-50">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="bg-linear-to-r from-white/95 to-white/90 hover:from-white hover:to-white shadow-lg border border-gray-200 ring-1 ring-gray-100 h-7 w-7 sm:h-8 sm:w-8"
-                          onClick={() => zoomOut()}
-                          disabled={scale <= 0.5}
-                        >
-                          <ZoomOut className="h-3 w-3 sm:h-4 sm:w-4 text-gray-700" />
-                        </Button>
-                        <span className="min-w-10 sm:min-w-12 text-center text-xs sm:text-sm font-medium text-gray-700">
-                          {Math.round(scale * 100)}%
-                        </span>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="bg-linear-to-r from-white/95 to-white/90 hover:from-white hover:to-white shadow-lg border border-gray-200 ring-1 ring-gray-100 h-7 w-7 sm:h-8 sm:w-8"
-                          onClick={() => zoomIn()}
-                          disabled={scale >= 3}
-                        >
-                          <ZoomIn className="h-3 w-3 sm:h-4 sm:w-4 text-gray-700" />
-                        </Button>
-                      </div>
-                    </>
-                  )}
-                </TransformWrapper>
-              </motion.div>
-            </AnimatePresence>
-          </div>
-
-          <div className="border-t p-4">
-            <Carousel className="w-full">
-              <CarouselContent className="w-full flex items-center justify-center gap-2">
-                {imageArray.map((image: string, index: number) => (
-                  <CarouselItem key={index} className="basis-auto">
-                    <div
-                      className="relative aspect-square cursor-pointer"
-                      onClick={() => handleThumbnailClick(index)}
-                    >
-                      <Image
-                        src={image}
-                        alt={`Thumbnail ${index + 1}`}
-                        width={40}
-                        height={40}
-                        className={cn(
-                          "object-cover w-12 h-12 rounded-md transition-all",
-                          selectedImageIndex === index
-                            ? "ring-2 ring-primary"
-                            : "hover:ring-2 hover:ring-primary/50",
-                        )}
-                      />
-                    </div>
-                  </CarouselItem>
-                ))}
-                {imageArray.length < MAX_IMAGES && (
-                  <CarouselItem className="basis-auto">
-                    <Button
-                      size={"icon"}
-                      variant={"secondary"}
-                      onClick={handleUploadClick}
-                      className={cn(
-                        "w-full aspect-square rounded-md",
-                        "border-2 border-dashed border-muted-foreground/25 hover:border-muted-foreground/50",
-                        "transition-colors flex items-center justify-center",
-                        "h-12 w-12",
-                      )}
-                    >
-                      <Upload className="h-6 w-6 text-muted-foreground" />
-                    </Button>
-                  </CarouselItem>
+      <ImageViewer
+        open={isOpen}
+        items={viewerItems}
+        index={activeImageIndex}
+        onIndexChange={setSelectedImageIndex}
+        onClose={() => setIsOpen(false)}
+        title={t("imageViewer.title")}
+        footer={
+          <div className="flex items-center gap-2 overflow-x-auto px-1 py-1">
+            {imageArray.map((image: string, index: number) => (
+              <button
+                key={image}
+                type="button"
+                className={cn(
+                  "relative size-12 shrink-0 overflow-hidden rounded-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                  activeImageIndex === index
+                    ? "ring-2 ring-primary"
+                    : "opacity-70 hover:opacity-100 hover:ring-2 hover:ring-primary/50",
                 )}
-              </CarouselContent>
-              {imageArray.length > 1 && (
-                <>
-                  <CarouselPrevious className="left-2" />
-                  <CarouselNext className="right-2" />
-                </>
-              )}
-            </Carousel>
+                aria-label={t("imageViewer.thumbnail", { current: index + 1 })}
+                aria-current={activeImageIndex === index}
+                onClick={() => handleThumbnailClick(index)}
+              >
+                <Image
+                  src={image}
+                  alt=""
+                  width={48}
+                  height={48}
+                  className="size-12 object-cover"
+                />
+              </button>
+            ))}
+            {imageArray.length < MAX_IMAGES && (
+              <Button
+                type="button"
+                size="icon"
+                variant="secondary"
+                onClick={handleUploadClick}
+                aria-label={t("imageViewer.upload")}
+                className="size-12 shrink-0 rounded-md border-2 border-dashed border-muted-foreground/25 transition-colors hover:border-muted-foreground/50"
+              >
+                <Upload className="h-6 w-6 text-muted-foreground" />
+              </Button>
+            )}
           </div>
-        </DialogContent>
-      </Dialog>
+        }
+      />
 
       <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
         <DialogContent className="sm:max-w-[600px]">
