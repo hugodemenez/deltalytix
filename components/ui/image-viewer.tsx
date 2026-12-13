@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  memo,
   useCallback,
   useEffect,
   useRef,
@@ -43,6 +44,7 @@ import {
 
 export type ImageViewerItem = {
   src: string
+  previewSrc?: string
   alt: string
 }
 
@@ -597,20 +599,12 @@ function ImageViewerDialog({
                   >
                     {current && placeholder}
                     {(!current || status !== 'error') && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        ref={current ? attachImage : undefined}
-                        src={slide.src}
-                        alt={current ? slide.alt : ''}
-                        draggable={false}
-                        loading="eager"
-                        fetchPriority={current ? 'high' : 'low'}
-                        className={cn(
-                          'pointer-events-none max-h-full max-w-full object-contain',
-                          current && status !== 'ready' && 'opacity-0'
-                        )}
-                        onLoad={current ? () => setStatus('ready') : undefined}
-                        onError={current ? () => setStatus('error') : undefined}
+                      <SlideImage
+                        slide={slide}
+                        current={current}
+                        ready={current && status === 'ready'}
+                        attachImage={attachImage}
+                        setStatus={setStatus}
                       />
                     )}
                   </div>
@@ -717,3 +711,59 @@ function ImageViewerDialog({
     </DialogPrimitive.Root>
   )
 }
+
+// Keep loading state on the slide so a neighbour can paint its cached
+// thumbnail before the full image arrives, without rerendering the viewer.
+const SlideImage = memo(function SlideImage({
+  slide,
+  current,
+  ready,
+  attachImage,
+  setStatus,
+}: {
+  slide: ImageViewerItem
+  current: boolean
+  ready: boolean
+  attachImage: (image: HTMLImageElement | null) => void
+  setStatus: (status: ImageViewerStatus) => void
+}) {
+  const [loaded, setLoaded] = useState(false)
+  return (
+    <>
+      {!current && !loaded && slide.previewSrc && slide.previewSrc !== slide.src && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={slide.previewSrc}
+          alt=""
+          draggable={false}
+          className="pointer-events-none absolute inset-0 size-full object-contain"
+        />
+      )}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        ref={current ? attachImage : undefined}
+        src={slide.src}
+        alt={current ? slide.alt : ''}
+        draggable={false}
+        loading="eager"
+        decoding="async"
+        fetchPriority={current ? 'high' : 'low'}
+        className={cn(
+          'pointer-events-none max-h-full max-w-full object-contain',
+          !loaded && !ready && 'opacity-0'
+        )}
+        onLoad={({ currentTarget }) => {
+          if (current) {
+            setStatus('ready')
+          } else if (currentTarget.decode) {
+            // Decode offscreen so the first drag doesn't have to do it.
+            currentTarget.decode().catch(() => {}).then(() => setLoaded(true))
+            return
+          }
+          setLoaded(true)
+        }}
+        onError={current ? () => setStatus('error') : undefined}
+      />
+    </>
+  )
+})

@@ -125,6 +125,20 @@ describe('ImageViewer', () => {
     expect(slides()[2].getAttribute('src')).toBe('/c.png')
   })
 
+  it('keeps the neighbour thumbnail visible until the original has decoded', async () => {
+    const { surface } = setup({ items: items.map(item => ({ ...item, previewSrc: item.src + '.thumb' })) })
+    const incoming = surface.querySelector<HTMLImageElement>('img[src="/b.png"]')!
+    let finish!: () => void
+    const decoded = new Promise<void>(resolve => { finish = resolve })
+    incoming.decode = vi.fn(() => decoded)
+    fireEvent.load(incoming)
+    expect(incoming.decode).toHaveBeenCalledOnce()
+    expect(surface.querySelector('img[src="/b.png.thumb"]')).toBeTruthy()
+    await act(async () => { finish() })
+    expect(surface.querySelector('img[src="/b.png.thumb"]')).toBeNull()
+    expect(incoming.classList.contains('opacity-0')).toBe(false)
+  })
+
   it('moves both neighbours with the finger and snaps back on cancellation', () => {
     const { surface, image, onIndexChange } = setup()
     const previous = surface.querySelector('img[src="/c.png"]')!.parentElement!

@@ -30,7 +30,7 @@ interface ScreenshotsLightboxProps {
   index: number | null
   locale: string
   describe: (tile: ScreenshotTile) => ScreenshotDetails
-  thumbnailSrc?: string
+  thumbnails?: ReadonlyMap<string, string>
   onIndexChange: (index: number | null) => void
   /** Called when the dialog closes so focus can return to the opening tile. */
   onCloseFocus?: () => boolean
@@ -45,7 +45,7 @@ export function ScreenshotsLightbox({
   index,
   locale,
   describe,
-  thumbnailSrc,
+  thumbnails,
   onIndexChange,
   onCloseFocus,
 }: ScreenshotsLightboxProps) {
@@ -54,9 +54,10 @@ export function ScreenshotsLightbox({
     () =>
       tiles.map((tile) => ({
         src: tile.src,
+        previewSrc: thumbnails?.get(tile.src),
         alt: t('dashboard.screenshots.tile.alt', { instrument: tile.entry.instrument }),
       })),
-    [tiles, t]
+    [tiles, thumbnails, t]
   )
   const tile = index !== null ? tiles[index] : undefined
 
@@ -105,7 +106,7 @@ export function ScreenshotsLightbox({
         <LightboxPlaceholder
           key={tile.src}
           src={tile.src}
-          thumbnailSrc={thumbnailSrc}
+          thumbnailSrc={thumbnails?.get(tile.src)}
           alt={alt}
           status={status}
         />
