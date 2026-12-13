@@ -13,7 +13,12 @@ import {
   attributionToPostHogProperties,
   resolveCheckoutRevenueMajor,
 } from "@/lib/attribution";
-import { contractLocale, sendCheckoutConfirmationEmail } from "@/lib/contract-emails";
+import {
+  contractLocale,
+  promotionSchedule,
+  sendCheckoutConfirmationEmail,
+  type PromotionSchedule,
+} from "@/lib/contract-emails";
 
 // Contract confirmation on a durable medium (Code de la consommation L221-13),
 // including the recorded request for immediate performance. Never throws.
@@ -21,7 +26,11 @@ async function sendContractConfirmation(
   data: Stripe.Checkout.Session,
   planLabel: string,
   completedAtSeconds: number,
-  recurring?: { amount: number | null; interval: 'month' | 'quarter' | 'year' },
+  recurring?: {
+    amount: number | null;
+    interval: 'month' | 'quarter' | 'year';
+    promotion?: PromotionSchedule | null;
+  },
 ) {
   await sendCheckoutConfirmationEmail(data.customer_details?.email, {
     locale: contractLocale(data.metadata?.consent_locale ?? data.locale),
@@ -36,7 +45,37 @@ async function sendContractConfirmation(
     websiteOrigin: process.env.NEXT_PUBLIC_APP_URL || 'https://www.deltalytix.app',
     recurringAmount: recurring?.amount ?? null,
     recurringInterval: recurring?.interval ?? null,
+    promotion: recurring?.promotion ?? null,
   });
+}
+
+/** Recurring price in the currency the buyer paid in, or null if unknown. */
+function recurringUnitAmount(price: Stripe.Price, currency: string | null): number | null {
+  if (!currency) return null
+  if (price.currency === currency) return price.unit_amount ?? null
+  return price.currency_options?.[currency]?.unit_amount ?? null
+}
+
+/** Promotion schedule of the single coupon applied at checkout, if knowable. */
+async function checkoutPromotion(
+  subscription: Stripe.Subscription,
+  unitAmount: number | null,
+  currency: string | null,
+  interval: 'month' | 'quarter' | 'year',
+): Promise<PromotionSchedule | null> {
+  try {
+    const discounts = (subscription.discounts ?? []).filter(
+      (d): d is Stripe.Discount => typeof d === 'object' && d !== null,
+    )
+    if (discounts.length !== 1) return null
+    const source = discounts[0].source?.coupon
+    if (!source) return null
+    const coupon = typeof source === 'string' ? await stripe.coupons.retrieve(source) : source
+    return promotionSchedule(coupon, unitAmount, currency, interval)
+  } catch (error) {
+    console.error('[webhook] could not read checkout promotion', error)
+    return null
+  }
 }
 
 // Helper function to get current period end from subscription items
@@ -111,7 +150,8 @@ export async function POST(req: Request) {
           if (data.mode === 'subscription' && data.subscription) {
             // Handle recurring subscription
             const subscription = await stripe.subscriptions.retrieve(
-              data.subscription as string
+              data.subscription as string,
+              { expand: ['discounts'] }
             );
 
             // Get the price information to determine the plan
@@ -121,7 +161,7 @@ export async function POST(req: Request) {
 
             const priceId = subscriptionItems.data[0]?.price.id;
             const price = await stripe.prices.retrieve(priceId, {
-              expand: ['product'],
+              expand: ['product', 'currency_options'],
             });
             console.log('SUBSCRIPTION PRICE', price)
             const productName = (price.product as Stripe.Product).name;
@@ -135,12 +175,20 @@ export async function POST(req: Request) {
 
             const currentPeriodEnd = getCurrentPeriodEnd(subscription);
 
+            const contractInterval = interval === 'quarter' || interval === 'year' ? interval : 'month'
+            const regularAmount = recurringUnitAmount(price, data.currency)
+            const hasDiscount = (data.total_details?.amount_discount ?? 0) > 0
+            const promotion = hasDiscount
+              ? await checkoutPromotion(subscription, regularAmount, data.currency, contractInterval)
+              : null
+
             // Confirm the contract on a durable medium before access starts.
             await sendContractConfirmation(data, `${productName} · ${interval}`, event.created, {
-              // With a discount the renewal amount depends on the promotion's
-              // duration, so the email describes it instead of a figure.
-              amount: (data.total_details?.amount_discount ?? 0) > 0 ? null : price.unit_amount,
-              interval: interval === 'quarter' || interval === 'year' ? interval : 'month',
+              // A discount whose schedule we cannot state exactly falls back to
+              // a description instead of a figure.
+              amount: hasDiscount && !promotion ? null : regularAmount,
+              interval: contractInterval,
+              promotion,
             })
 
             // We should register subscription as a business subscription if it is a business subscription

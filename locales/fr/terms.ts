@@ -46,7 +46,7 @@ export default {
                 title: "6. Droit de rétractation (consommateurs)",
                 intro: "Si vous êtes un consommateur, vous disposez d'un délai de 14 jours à compter de la conclusion du contrat pour exercer votre droit de rétractation, sans avoir à motiver votre décision (articles L221-18 et suivants du Code de la consommation). Ce délai est prolongé dans les cas prévus par la loi (articles L221-19 et L221-20).",
                 immediateAccess: "Deltalytix est un service numérique utilisable immédiatement après le paiement. Lors du paiement, nous vous demandons donc d'accepter les présentes Conditions et de demander expressément que l'exécution du service commence immédiatement, pendant le délai de rétractation. Nous enregistrons cette demande, sa date et la version des présentes Conditions avec votre commande, et vous la confirmons par email.",
-                services: "Demander un accès immédiat ne supprime pas votre droit de rétractation. Si vous vous rétractez pendant le délai de rétractation après nous avoir demandé de commencer, vous devez payer un montant proportionnel au service fourni jusqu'à la communication de votre décision de vous rétracter, calculé sur la base du prix total convenu dans le contrat (article L221-25). Vous ne perdez votre droit de rétractation que si le service a été pleinement exécuté avant la fin du délai de rétractation, à la suite de votre accord préalable exprès et de votre renoncement exprès à ce droit une fois le service pleinement exécuté (article L221-28 1°).",
+                services: "Demander un accès immédiat ne supprime pas votre droit de rétractation. Si vous vous rétractez pendant le délai de rétractation après nous avoir expressément demandé de commencer, vous pouvez devoir payer un montant proportionnel au service fourni jusqu'à la communication de votre décision de vous rétracter, dans les conditions de l'article L221-25 du Code de la consommation : ce montant est calculé sur la base du prix total convenu dans le contrat ou, si ce prix total est excessif, sur la valeur marchande du service fourni, et aucune somme n'est due si vous n'avez pas expressément demandé l'exécution immédiate ou si nous ne vous avons pas fourni les informations requises sur le droit de rétractation. Vous ne perdez votre droit de rétractation que si le service a été pleinement exécuté avant la fin du délai de rétractation, à la suite de votre accord préalable exprès et de votre renoncement exprès à ce droit une fois le service pleinement exécuté (article L221-28 1°).",
                 howTo: "Pour exercer ce droit, utilisez notre fonctionnalité de rétractation en ligne avant l'expiration du délai de rétractation, ou notifiez-nous votre décision par toute autre déclaration dénuée d'ambiguïté, par exemple par email à contact@deltalytix.app, en utilisant si vous le souhaitez le modèle de formulaire ci-dessous. Nous accusons réception sans délai, sur un support durable (par email), d'une rétractation effectuée en ligne.",
                 onlineFunction: "Renoncer au contrat ici",
                 refund: "Nous vous rembourserons les sommes dues, déduction faite du montant proportionnel éventuellement dû au titre du présent article, dans un délai de 14 jours à compter de la réception de votre décision, en utilisant le même moyen de paiement que celui utilisé pour la transaction initiale, sans frais pour vous (article L221-24).",
@@ -85,7 +85,7 @@ export default {
                 condition2: "Effectuer une maintenance qui peut temporairement interrompre la disponibilité du service.",
                 condition3: "Cesser les opérations en raison de raisons commerciales, techniques ou légales indépendantes de notre contrôle raisonnable.",
                 notice: "Les utilisateurs seront informés de toute interruption ou cessation de service planifiée aussi longtemps à l'avance que raisonnablement possible.",
-                consumerChanges: "À l'égard des consommateurs, nous ne modifions le service numérique au-delà de ce qui est nécessaire au maintien de sa conformité que pour un motif légitime (sécurité, conformité légale ou réglementaire, correction de défauts, amélioration ou adaptation des fonctionnalités), sans coût supplémentaire pour vous. Nous vous informons de toute modification de ce type de manière claire et compréhensible, dans un délai raisonnable à l'avance et sur un support durable (par email), avec ses caractéristiques et sa date. Lorsqu'une modification a une incidence négative sur votre accès au service ou son utilisation, nous vous informons également de vos droits ; si cette incidence est plus que mineure, vous pouvez résoudre le contrat sans frais dans les 30 jours suivant cette information ou la modification si elle est postérieure, et nous vous remboursons la part du prix correspondant à la période de fourniture restant à courir après la résolution (articles L224-25-25 et L224-25-26 du Code de la consommation)."
+                consumerChanges: "À l'égard des consommateurs, nous ne modifions le service numérique au-delà de ce qui est nécessaire au maintien de sa conformité que pour un motif légitime (sécurité, conformité légale ou réglementaire, correction de défauts, amélioration ou adaptation des fonctionnalités), sans coût supplémentaire pour vous. Nous vous informons de toute modification de ce type de manière claire et compréhensible, dans un délai raisonnable à l'avance et sur un support durable (par email), avec ses caractéristiques et sa date. Lorsqu'une modification a une incidence négative sur votre accès au service ou son utilisation, nous vous informons également de vos droits, y compris, le cas échéant, de votre droit de refuser ou de désinstaller la mise à jour. Si cette incidence est plus que mineure, vous pouvez résoudre le contrat sans frais dans les 30 jours suivant cette information ou la modification si elle est postérieure, sauf si nous vous permettons de conserver le service non modifié, conforme et sans coût supplémentaire. En cas de résolution, nous vous remboursons, conformément à l'article L224-25-22, la part du prix correspondant à la période postérieure à la résolution et à toute période pendant laquelle le service n'était pas conforme, dans les 14 jours suivant l'information de votre décision, par le même moyen de paiement et sans frais pour vous (articles L224-25-22, L224-25-25 et L224-25-26 du Code de la consommation)."
             },
             disputes: {
                 title: "13. Réclamations et médiation de la consommation",
@@ -116,7 +116,7 @@ export default {
             confirm: "Confirmer la rétractation",
             submitting: "Envoi…",
             success: "Votre demande de rétractation a été reçue le {date}. Nous avons envoyé un accusé de réception à {email}.",
-            successAckPending: "Votre demande de rétractation a été reçue le {date}. L'accusé de réception automatique à {email} n'a pas pu être envoyé ; nous vous l'enverrons par email sous peu. Inutile de renvoyer la demande.",
+            successAckPending: "Votre demande de rétractation a été reçue le {date}. L'accusé de réception automatique à {email} n'a pas pu être envoyé. Conservez cette confirmation comme preuve de votre demande ; nous avons été alertés et vous enverrons l'accusé de réception manuellement. Si vous ne le recevez pas, écrivez à contact@deltalytix.app. Inutile de renvoyer la demande.",
             error: "Nous n'avons pas pu enregistrer votre demande. Réessayez ou écrivez à contact@deltalytix.app.",
             nameRequired: "Indiquez votre nom complet et, si vous la modifiez, une adresse email valide.",
             ackEmailLabel: "Email pour l'accusé de réception (facultatif, par défaut l'email de votre compte)"
@@ -126,13 +126,20 @@ export default {
             contract: "Contrat : abonnement {plan} (référence {reference})",
             effective: "La résiliation prend effet à la fin de la période en cours, le {date}. Vous conservez l'accès payant jusque-là et ne serez plus débité.",
             emailLabel: "Email pour la confirmation (facultatif, par défaut l'email de votre compte)",
-            invalidEmail: "Saisissez une adresse email valide ou laissez ce champ vide."
+            invalidEmail: "Saisissez une adresse email valide ou laissez ce champ vide.",
+            nameLabel: "Vos nom et prénom",
+            nameRequired: "Indiquez votre nom pour identifier la demande de résiliation.",
+            confirmationPending: "Votre résiliation est enregistrée et prend effet à la fin de la période en cours. La confirmation n'a pas pu être envoyée automatiquement par email ; nous avons été alertés et vous l'enverrons manuellement. Écrivez à contact@deltalytix.app si vous ne la recevez pas."
+        },
+        cancellationLink: {
+            prefix: "Déjà abonné ? ",
+            label: "Résilier votre abonnement"
         },
         checkoutConsent: {
             termsPrefix: "J'accepte les ",
             termsLink: "Conditions générales",
             termsSuffix: ", y compris les conditions de renouvellement et de résiliation.",
-            waiver: "Je demande expressément que l'exécution de Deltalytix commence immédiatement, pendant le délai de rétractation de 14 jours. Je comprends qu'en cas de rétractation, je paierai le service fourni jusque-là, et que je perds mon droit de rétractation une fois le service pleinement exécuté.",
+            waiver: "Je demande expressément que l'exécution de Deltalytix commence immédiatement, pendant le délai de rétractation de 14 jours. Je comprends qu'en cas de rétractation, je pourrai devoir payer le service fourni jusque-là, dans les conditions prévues par les Conditions générales, et que je perds mon droit de rétractation une fois le service pleinement exécuté.",
             required: "Cochez les deux cases pour continuer vers le paiement."
         }
     }

@@ -313,7 +313,7 @@ export function UserAuthForm({ className, ...props }: UserAuthFormProps) {
         setIsLoading(true)
         setAuthMethod('email')
         try {
-            const result = await signInWithPasswordAction(values.email, values.password || '')
+            const result = await signInWithPasswordAction(values.email, values.password || '', getAuthNextPath(), locale)
             toast.success(t('success'), { description: t('auth.signIn') })
             router.refresh()
             // This action doubles as registration when the account does not

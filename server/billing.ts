@@ -366,8 +366,14 @@ export async function updateSubscription(
   subscriptionId: string,
   /** Where to send the cancellation confirmation; defaults to the account email. */
   confirmationEmail?: string,
+  /** Name identifying a cancellation request (Code de la consommation D215-2). */
+  consumerName?: string,
 ) {
   try {
+    const name = typeof consumerName === 'string' ? consumerName.trim() : ''
+    if ((action === 'cancel' || action === 'pause') && (!name || name.length > 200)) {
+      return { success: false, error: 'Name required' }
+    }
     const requestedEmail = typeof confirmationEmail === 'string' ? confirmationEmail.trim() : ''
     if (requestedEmail && (requestedEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(requestedEmail))) {
       return { success: false, error: 'Invalid confirmation email' }
@@ -402,12 +408,14 @@ export async function updateSubscription(
       const dbUser = await prisma.user
         .findUnique({ where: { email: user.email }, select: { language: true } })
         .catch(() => null)
-      await sendCancellationConfirmationEmail(requestedEmail || user.email, {
+      const confirmationSent = await sendCancellationConfirmationEmail(requestedEmail || user.email, {
         locale: contractLocale(dbUser?.language),
         subscriptionId,
         receivedAt: new Date().toISOString(),
         endsAt: endSeconds ? new Date(endSeconds * 1000).toISOString() : null,
+        consumerName: name,
       })
+      return { success: true, confirmationSent }
     } else if (action === 'resume') {
       await stripe.subscriptions.update(subscriptionId, {
         cancel_at_period_end: false

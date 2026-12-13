@@ -97,3 +97,24 @@ describe("contractLocale", () => {
     expect(contractLocale("de")).toBe("en");
   });
 });
+
+describe("promotion schedule", () => {
+  it("states the promotional periods and the regular renewal price", async () => {
+    const { promotionSchedule, buildCheckoutConfirmationEmail } = await import("./contract-emails");
+    expect(promotionSchedule({ percent_off: 50, duration: "repeating", duration_in_months: 3 }, 2900, "eur", "month")).toEqual({ amount: 1450, periods: 3 });
+    expect(promotionSchedule({ percent_off: 20, duration: "repeating", duration_in_months: 3 }, 30000, "eur", "year")).toEqual({ amount: 24000, periods: 1 });
+    expect(promotionSchedule({ amount_off: 500, currency: "eur", duration: "once" }, 2900, "eur", "month")).toEqual({ amount: 2400, periods: 1 });
+    expect(promotionSchedule({ amount_off: 500, currency: "usd", duration: "forever" }, 2900, "eur", "month")).toBeNull();
+    expect(promotionSchedule({ percent_off: 10, duration: "forever" }, 2900, "eur", "month")).toEqual({ amount: 2610, periods: null });
+    const email = buildCheckoutConfirmationEmail({
+      locale: "en", sessionId: "cs_1", mode: "subscription", planLabel: "Plus · month",
+      amountTotal: 1450, currency: "eur", completedAt: "2026-12-13T10:00:00.000Z",
+      consentAcceptedAt: "2026-12-13T09:59:00.000Z", termsVersion: "2026-12-13",
+      websiteOrigin: "https://www.deltalytix.app", recurringAmount: 2900, recurringInterval: "month",
+      promotion: { amount: 1450, periods: 3 },
+    });
+    expect(email.text).toContain("applies to the first 3 billing periods");
+    expect(email.text).toContain("29.00");
+    expect(email.text).toContain("may have to pay");
+  });
+});

@@ -128,8 +128,8 @@ export function buildCheckoutConsentMetadata(
 }
 
 const SUBMIT_MESSAGE: Record<ConsentLocale, string> = {
-  en: "By paying, you confirm that you accepted the Deltalytix Terms of Service and expressly requested that the service start immediately, during the 14-day withdrawal period. If you withdraw, you pay for the service provided until then; you lose the right of withdrawal once the service has been fully performed (French Consumer Code L221-25 and L221-28 1°).",
-  fr: "En payant, vous confirmez avoir accepté les Conditions générales de Deltalytix et demandé expressément que l'exécution du service commence immédiatement, pendant le délai de rétractation de 14 jours. En cas de rétractation, vous payez le service fourni jusque-là ; vous perdez le droit de rétractation une fois le service pleinement exécuté (Code de la consommation, art. L221-25 et L221-28 1°).",
+  en: "By paying, you confirm that you accepted the Deltalytix Terms of Service and expressly requested that the service start immediately, during the 14-day withdrawal period. If you withdraw, you may have to pay for the service provided until then, under the conditions of the Terms; you lose the right of withdrawal once the service has been fully performed (French Consumer Code L221-25 and L221-28 1°).",
+  fr: "En payant, vous confirmez avoir accepté les Conditions générales de Deltalytix et demandé expressément que l'exécution du service commence immédiatement, pendant le délai de rétractation de 14 jours. En cas de rétractation, vous pouvez devoir payer le service fourni jusque-là, dans les conditions des Conditions générales ; vous perdez le droit de rétractation une fois le service pleinement exécuté (Code de la consommation, art. L221-25 et L221-28 1°).",
 };
 
 const TOS_ACCEPTANCE_MESSAGE: Record<ConsentLocale, (termsUrl: string) => string> = {

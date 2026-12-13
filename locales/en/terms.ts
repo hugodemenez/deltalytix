@@ -46,7 +46,7 @@ export default {
                 title: "6. Right of Withdrawal (Consumers)",
                 intro: "If you are a consumer, you have the right to withdraw from the contract within 14 days of its conclusion, without giving any reason (Articles L221-18 et seq. of the French Consumer Code). This period is extended where the law so provides (Articles L221-19 and L221-20).",
                 immediateAccess: "Deltalytix is a digital service that you can use immediately after payment. At checkout, we therefore ask you to accept these Terms and to expressly request that the service start immediately, during the withdrawal period. We record this request, its date and the version of these Terms with your order, and confirm it to you by email.",
-                services: "Requesting immediate access does not remove your right of withdrawal. If you withdraw during the withdrawal period after asking us to start, you must pay an amount proportionate to the service provided until you informed us of your withdrawal, calculated on the basis of the total price agreed in the contract (Article L221-25). You lose your right of withdrawal only if the service has been fully performed before the end of the withdrawal period, following your prior express request and your express acknowledgement that you lose the right once the service is fully performed (Article L221-28 1°).",
+                services: "Requesting immediate access does not remove your right of withdrawal. If you withdraw during the withdrawal period after expressly asking us to start, you may have to pay an amount proportionate to the service provided until you informed us of your withdrawal, under the conditions of Article L221-25 of the French Consumer Code: it is calculated on the basis of the total price agreed in the contract or, if that total price is excessive, on the market value of the service provided, and nothing is owed if you did not expressly request immediate performance or if we did not give you the required information on the right of withdrawal. You lose your right of withdrawal only if the service has been fully performed before the end of the withdrawal period, following your prior express request and your express acknowledgement that you lose the right once the service is fully performed (Article L221-28 1°).",
                 howTo: "To exercise this right, use our online withdrawal function before the withdrawal period expires, or send us any other clear statement of your decision, for example by email to contact@deltalytix.app, using the model form below if you wish. We acknowledge receipt of a withdrawal made online without delay, on a durable medium (by email).",
                 onlineFunction: "Withdraw from the contract here",
                 refund: "We will refund the amounts due, less any proportionate amount owed under this section, within 14 days of receiving your decision, using the same means of payment you used, at no cost to you (Article L221-24).",
@@ -85,7 +85,7 @@ export default {
                 condition2: "Perform maintenance that may temporarily interrupt service availability.",
                 condition3: "Cease operations due to business, technical, or legal reasons beyond our reasonable control.",
                 notice: "Users will be notified of any planned service interruptions or discontinuation as far in advance as reasonably possible.",
-                consumerChanges: "For consumers, we change the digital service beyond what is needed to keep it in conformity only for a valid reason (security, legal or regulatory compliance, fixing defects, or improving or adapting features), at no additional cost to you. We inform you of any such change clearly and comprehensibly, reasonably in advance and on a durable medium (by email), with its characteristics and date. Where a change negatively affects your access to or use of the service, we also inform you of your rights; if that effect is more than minor, you may terminate the contract free of charge within 30 days of that information or of the change if later, and we refund the part of the price corresponding to the period of supply remaining after termination (Articles L224-25-25 and L224-25-26 of the French Consumer Code)."
+                consumerChanges: "For consumers, we change the digital service beyond what is needed to keep it in conformity only for a valid reason (security, legal or regulatory compliance, fixing defects, or improving or adapting features), at no additional cost to you. We inform you of any such change clearly and comprehensibly, reasonably in advance and on a durable medium (by email), with its characteristics and date. Where a change negatively affects your access to or use of the service, we also inform you of your rights, including, where applicable, your right to refuse or uninstall the update. If that effect is more than minor, you may terminate the contract free of charge within 30 days of that information or of the change if later, unless we allow you to keep the unmodified service, in conformity and at no additional cost. On termination, we refund under Article L224-25-22 the part of the price corresponding to the period after termination and to any period during which the service was not in conformity, within 14 days of being informed of your decision, using the same means of payment and at no cost to you (Articles L224-25-22, L224-25-25 and L224-25-26 of the French Consumer Code)."
             },
             disputes: {
                 title: "13. Complaints and Consumer Mediation",
@@ -116,7 +116,7 @@ export default {
             confirm: "Confirm withdrawal",
             submitting: "Sending…",
             success: "Your withdrawal request was received on {date}. We sent an acknowledgement of receipt to {email}.",
-            successAckPending: "Your withdrawal request was received on {date}. Our automatic acknowledgement to {email} could not be sent; we will send it to you by email shortly. You do not need to submit again.",
+            successAckPending: "Your withdrawal request was received on {date}. Our automatic acknowledgement to {email} could not be sent. Keep this confirmation as your record of the request; we have been alerted and will send the acknowledgement by hand. If you do not receive it, write to contact@deltalytix.app. You do not need to submit again.",
             error: "We could not record your request. Please try again or email contact@deltalytix.app.",
             nameRequired: "Enter your full name and, if you change it, a valid email address.",
             ackEmailLabel: "Email for the acknowledgement (optional, defaults to your account email)"
@@ -126,13 +126,20 @@ export default {
             contract: "Contract: {plan} subscription (reference {reference})",
             effective: "Cancellation takes effect at the end of the current period, on {date}. You keep paid access until then and will not be charged again.",
             emailLabel: "Email for the confirmation (optional, defaults to your account email)",
-            invalidEmail: "Enter a valid email address or leave this field empty."
+            invalidEmail: "Enter a valid email address or leave this field empty.",
+            nameLabel: "Your full name",
+            nameRequired: "Enter your name to identify the cancellation request.",
+            confirmationPending: "Your cancellation is recorded and takes effect at the end of the current period. We could not email the confirmation automatically; we have been alerted and will send it by hand. Contact contact@deltalytix.app if you do not receive it."
+        },
+        cancellationLink: {
+            prefix: "Already subscribed? ",
+            label: "Cancel your subscription"
         },
         checkoutConsent: {
             termsPrefix: "I accept the ",
             termsLink: "Terms of Service",
             termsSuffix: ", including the renewal and cancellation terms.",
-            waiver: "I expressly request that Deltalytix start immediately, during the 14-day withdrawal period. I understand that if I withdraw, I will pay for the service provided until then, and that I lose my right of withdrawal once the service has been fully performed.",
+            waiver: "I expressly request that Deltalytix start immediately, during the 14-day withdrawal period. I understand that if I withdraw, I may have to pay for the service provided until then, under the conditions set out in the Terms, and that I lose my right of withdrawal once the service has been fully performed.",
             required: "Tick both boxes to continue to payment."
         }
     }

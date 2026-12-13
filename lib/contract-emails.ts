@@ -73,7 +73,83 @@ export type CheckoutConfirmationInput = {
   /** Recurring charge for subscriptions, in minor units, and its interval. */
   recurringAmount?: number | null;
   recurringInterval?: "month" | "quarter" | "year" | null;
+  /**
+   * Promotion applied at checkout: the discounted recurring amount and how many
+   * billing periods it covers (null = for as long as the subscription runs).
+   */
+  promotion?: PromotionSchedule | null;
 };
+
+export type PromotionSchedule = { amount: number; periods: number | null };
+
+export type CouponLike = {
+  percent_off?: number | null;
+  amount_off?: number | null;
+  currency?: string | null;
+  currency_options?: Record<string, { amount_off: number }> | null;
+  duration: "once" | "repeating" | "forever" | string;
+  duration_in_months?: number | null;
+};
+
+const INTERVAL_MONTHS = { month: 1, quarter: 3, year: 12 } as const;
+
+/** Billing schedule a Stripe coupon gives a recurring price, or null if unknown. */
+export function promotionSchedule(
+  coupon: CouponLike,
+  unitAmount: number | null | undefined,
+  currency: string | null | undefined,
+  interval: "month" | "quarter" | "year",
+): PromotionSchedule | null {
+  if (typeof unitAmount !== "number" || !currency) return null;
+  let amount: number;
+  if (typeof coupon.percent_off === "number") {
+    amount = Math.round(unitAmount * (1 - coupon.percent_off / 100));
+  } else if (typeof coupon.amount_off === "number") {
+    const off =
+      coupon.currency?.toLowerCase() === currency.toLowerCase()
+        ? coupon.amount_off
+        : coupon.currency_options?.[currency.toLowerCase()]?.amount_off;
+    if (typeof off !== "number") return null;
+    amount = unitAmount - off;
+  } else {
+    return null;
+  }
+  amount = Math.max(0, amount);
+  if (coupon.duration === "forever") return { amount, periods: null };
+  if (coupon.duration === "once") return { amount, periods: 1 };
+  if (coupon.duration === "repeating" && typeof coupon.duration_in_months === "number" && coupon.duration_in_months > 0) {
+    return { amount, periods: Math.ceil(coupon.duration_in_months / INTERVAL_MONTHS[interval]) };
+  }
+  return null;
+}
+
+function renewalSentence(input: CheckoutConfirmationInput): string {
+  const fr = input.locale === "fr";
+  const interval = input.recurringInterval;
+  const regular = interval ? formatAmount(input.recurringAmount, input.currency, input.locale) : null;
+  if (!interval || !regular) {
+    return fr
+      ? "Votre abonnement est renouvelé automatiquement à la fin de chaque période, au prix convenu lors du paiement (y compris toute promotion pour sa durée annoncée), puis au prix alors en vigueur, toute évolution de prix vous étant notifiée à l'avance, sauf résiliation."
+      : "Your subscription renews automatically at the end of each period at the price agreed at checkout (including any promotion for its stated duration), then at the price in force, with any price change notified in advance, unless you cancel.";
+  }
+  const per = " / " + INTERVAL_LABEL[input.locale][interval];
+  const promo = input.promotion;
+  const promoAmount = promo ? formatAmount(promo.amount, input.currency, input.locale) : null;
+  if (promo && promoAmount && promo.periods === null) {
+    return fr
+      ? "Votre abonnement est renouvelé automatiquement à la fin de chaque période au prix promotionnel de " + promoAmount + per + " pendant toute la durée de l'abonnement (prix de référence : " + regular + per + " ; toute évolution de prix vous étant notifiée à l'avance), sauf résiliation."
+      : "Your subscription renews automatically at the end of each period at the promotional price of " + promoAmount + per + " for as long as it continues (regular price " + regular + per + "; any price change notified in advance), unless you cancel.";
+  }
+  if (promo && promoAmount && promo.periods) {
+    const n = promo.periods;
+    return fr
+      ? "Le prix promotionnel de " + promoAmount + per + " s'applique " + (n === 1 ? "à la première période de facturation" : "aux " + n + " premières périodes de facturation") + ". Votre abonnement est ensuite renouvelé automatiquement à la fin de chaque période au prix de " + regular + per + " (toute évolution de prix vous étant notifiée à l'avance), sauf résiliation."
+      : "The promotional price of " + promoAmount + per + " applies to " + (n === 1 ? "the first billing period" : "the first " + n + " billing periods") + ". Your subscription then renews automatically at the end of each period at " + regular + per + " (any price change notified in advance), unless you cancel.";
+  }
+  return fr
+    ? "Votre abonnement est renouvelé automatiquement à la fin de chaque période, au prix de " + regular + per + " (toute évolution de prix vous étant notifiée à l'avance), sauf résiliation."
+    : "Your subscription renews automatically at the end of each period at " + regular + per + " (we notify any price change in advance) unless you cancel.";
+}
 
 const INTERVAL_LABEL: Record<ContractLocale, Record<"month" | "quarter" | "year", string>> = {
   en: { month: "month", quarter: "quarter", year: "year" },
@@ -88,12 +164,6 @@ export function buildCheckoutConfirmationEmail(input: CheckoutConfirmationInput)
   const amount = formatAmount(input.amountTotal, input.currency, input.locale);
   const subscription = input.mode === "subscription";
   const consented = Boolean(input.consentAcceptedAt);
-  const recurring =
-    input.recurringInterval && formatAmount(input.recurringAmount, input.currency, input.locale)
-      ? formatAmount(input.recurringAmount, input.currency, input.locale) +
-        " / " +
-        INTERVAL_LABEL[input.locale][input.recurringInterval]
-      : null;
 
   const paragraphs = fr
     ? [
@@ -101,7 +171,7 @@ export function buildCheckoutConfirmationEmail(input: CheckoutConfirmationInput)
         "Nous vous confirmons votre commande Deltalytix, conclue avec Hugo DEMENEZ (entreprise individuelle), exploitant de Deltalytix, contact@deltalytix.app.",
         "Commande : " + input.planLabel + (amount ? " — " + amount : "") + "\nDate : " + formatDate(input.completedAt, "fr") + "\nRéférence : " + input.sessionId,
         subscription
-          ? "Votre abonnement est renouvelé automatiquement à la fin de chaque période" + (recurring ? ", au prix de " + recurring + " (toute évolution de prix vous étant notifiée à l'avance)" : ", au prix convenu lors du paiement (y compris toute promotion pour sa durée annoncée), puis au prix alors en vigueur, toute évolution de prix vous étant notifiée à l'avance") + ", sauf résiliation. Vous pouvez le résilier à tout moment, gratuitement, depuis la section Facturation de votre compte ; vous conservez l'accès jusqu'à la fin de la période payée."
+          ? renewalSentence(input) + " Vous pouvez le résilier à tout moment, gratuitement, depuis la section Facturation de votre compte ; vous conservez l'accès jusqu'à la fin de la période payée."
           : "Le plan à vie est un paiement unique, sans renouvellement.",
         consented
           ? "Le " + formatDate(input.consentAcceptedAt as string, "fr") + ", vous avez accepté nos Conditions générales (version du " + (input.termsVersion ?? "") + ") et demandé expressément que l'exécution du service commence immédiatement, pendant le délai de rétractation de 14 jours."
@@ -119,7 +189,7 @@ export function buildCheckoutConfirmationEmail(input: CheckoutConfirmationInput)
         "This email confirms your Deltalytix order, concluded with Hugo DEMENEZ (sole proprietorship), operator of Deltalytix, contact@deltalytix.app.",
         "Order: " + input.planLabel + (amount ? " — " + amount : "") + "\nDate: " + formatDate(input.completedAt, "en") + "\nReference: " + input.sessionId,
         subscription
-          ? "Your subscription renews automatically at the end of each period" + (recurring ? " at " + recurring + " (we notify any price change in advance)" : " at the price agreed at checkout (including any promotion for its stated duration), then at the price in force, with any price change notified in advance") + " unless you cancel. You can cancel at any time, free of charge, from the Billing section of your account; you keep access until the end of the paid period."
+          ? renewalSentence(input) + " You can cancel at any time, free of charge, from the Billing section of your account; you keep access until the end of the paid period."
           : "The Lifetime plan is a one-time payment and does not renew.",
         consented
           ? "On " + formatDate(input.consentAcceptedAt as string, "en") + ", you accepted our Terms of Service (version " + (input.termsVersion ?? "") + ") and expressly requested that the service start immediately, during the 14-day withdrawal period."
@@ -177,6 +247,8 @@ export type CancellationConfirmationInput = {
   subscriptionId: string;
   receivedAt: string;
   endsAt: string | null;
+  /** Name the consumer gave to identify the request (Code de la consommation D215-2). */
+  consumerName?: string | null;
 };
 
 /** Termination confirmation (Code de la consommation L215-1-1). */
@@ -187,7 +259,7 @@ export function buildCancellationConfirmationEmail(input: CancellationConfirmati
   const paragraphs = fr
     ? [
         "Bonjour,",
-        "Nous confirmons la réception, le " + received + ", de votre demande de résiliation de votre abonnement Deltalytix (référence " + input.subscriptionId + ").",
+        "Nous confirmons la réception, le " + received + ", de votre demande de résiliation de votre abonnement Deltalytix (référence " + input.subscriptionId + ")" + (input.consumerName ? ", au nom de " + input.consumerName : "") + ".",
         ends
           ? "Votre abonnement prendra fin le " + ends + ". Il ne sera pas renouvelé et aucun nouveau prélèvement ne sera effectué."
           : "Votre abonnement prendra fin à l'issue de la période en cours. Il ne sera pas renouvelé et aucun nouveau prélèvement ne sera effectué.",
@@ -196,7 +268,7 @@ export function buildCancellationConfirmationEmail(input: CancellationConfirmati
       ]
     : [
         "Hello,",
-        "We confirm receipt, on " + received + ", of your request to cancel your Deltalytix subscription (reference " + input.subscriptionId + ").",
+        "We confirm receipt, on " + received + ", of your request to cancel your Deltalytix subscription (reference " + input.subscriptionId + ")" + (input.consumerName ? ", made by " + input.consumerName : "") + ".",
         ends
           ? "Your subscription will end on " + ends + ". It will not renew and you will not be charged again."
           : "Your subscription will end at the end of the current period. It will not renew and you will not be charged again.",
@@ -300,7 +372,7 @@ export async function sendWithdrawalEmails(
   );
   if (toConsumer.error) {
     console.error("[contract-emails] withdrawal acknowledgement failed", toConsumer.error);
-    await sendWithRetry(
+    const alert = await sendWithRetry(
       api,
       {
         from: FROM,
@@ -310,6 +382,11 @@ export async function sendWithdrawalEmails(
       },
       key + "/ack-failed",
     );
+    if (alert.error) {
+      // The inbox copy above is still our record of the request; log the
+      // acknowledgement text so it can be resent from the logs.
+      console.error("[contract-emails] withdrawal ack alert failed; resend from inbox copy", JSON.stringify({ key, to: input.ackEmail, ack: ack.text }), alert.error);
+    }
     return "received_ack_failed";
   }
   return "acknowledged";
@@ -334,11 +411,41 @@ export async function sendCancellationConfirmationEmail(
     );
     if (error) {
       console.error("[contract-emails] cancellation confirmation failed", input.subscriptionId, error);
+      await alertUndeliveredCancellation(api, to, input, email.text);
       return false;
     }
     return true;
   } catch (error) {
     console.error("[contract-emails] cancellation confirmation failed", input.subscriptionId, error);
+    await alertUndeliveredCancellation(api, to, input, null);
     return false;
+  }
+}
+
+/** Keeps a record in our inbox so the confirmation can be resent by hand. Never throws. */
+async function alertUndeliveredCancellation(
+  api: Resend,
+  to: string,
+  input: CancellationConfirmationInput,
+  body: string | null,
+) {
+  try {
+    const { error } = await sendWithRetry(
+      api,
+      {
+        from: FROM,
+        to: WITHDRAWAL_INBOX,
+        subject: "[Cancellation] CONFIRMATION NOT DELIVERED, resend by hand: " + to,
+        text:
+          "The automatic cancellation confirmation failed. Send it manually with the original receipt time.\nReceived: " +
+          input.receivedAt + "\nSubscription: " + input.subscriptionId + "\nName: " + (input.consumerName || "(not given)") +
+          "\nEnds: " + (input.endsAt || "(end of current period)") + "\nSend to: " + to + "\nLocale: " + input.locale +
+          (body ? "\n\n---\n" + body : ""),
+      },
+      "cancellation/" + input.subscriptionId + "/" + input.receivedAt + "/failed",
+    );
+    if (error) console.error("[contract-emails] CANCELLATION RECORD LOST, confirmation and alert both failed", JSON.stringify({ to, ...input }), error);
+  } catch (error) {
+    console.error("[contract-emails] CANCELLATION RECORD LOST, confirmation and alert both failed", JSON.stringify({ to, ...input }), error);
   }
 }
