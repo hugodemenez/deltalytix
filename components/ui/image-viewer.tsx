@@ -517,6 +517,10 @@ function ImageViewerDialog({
   return (
     <DialogPrimitive.Root open onOpenChange={(next) => !next && onClose()}>
       <DialogPrimitive.Portal>
+        {/* The overlay registers this layer with Radix's scroll lock, so a parent
+            dialog or drawer (e.g. the calendar day view) does not cancel the
+            viewer's touch and wheel events. It also keeps pinch-zoom allowed. */}
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black" />
         <DialogPrimitive.Content
           className="dark fixed inset-x-0 top-0 z-50 flex h-dvh max-h-dvh flex-col overflow-hidden bg-black text-white outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0"
           onCloseAutoFocus={onCloseAutoFocus}
