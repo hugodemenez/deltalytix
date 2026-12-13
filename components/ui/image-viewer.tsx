@@ -582,6 +582,7 @@ function ImageViewerDialog({
                 {status !== 'error' && (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
+                    key={imageKey}
                     ref={imageRef}
                     src={item.src}
                     alt={item.alt}

@@ -112,6 +112,25 @@ describe('ImageViewer', () => {
     expect(onIndexChange).not.toHaveBeenCalled()
   })
 
+  it('reloads the image element when browsing to an entry that shares its URL', () => {
+    const shared = [
+      { src: '/same.png', alt: 'First' },
+      { src: '/same.png', alt: 'Second' },
+    ]
+    const props = { open: true, items: shared, onIndexChange: vi.fn(), onClose: vi.fn(), title: 'MNQ' }
+    const { rerender } = render(<ImageViewer {...props} index={0} />)
+    const first = screen.getByRole('img', { name: 'First' })
+    fireEvent.load(first)
+    expect(first.classList.contains('opacity-0')).toBe(false)
+
+    rerender(<ImageViewer {...props} index={1} />)
+    const second = screen.getByRole('img', { name: 'Second' })
+    expect(second).not.toBe(first)
+    expect(second.classList.contains('opacity-0')).toBe(true)
+    fireEvent.load(second)
+    expect(second.classList.contains('opacity-0')).toBe(false)
+  })
+
   it('does not offer browsing for a single image', () => {
     const { surface, onIndexChange } = setup({ items: [items[0]] })
     expect(screen.queryByRole('button', { name: 'Next image' })).toBeNull()
