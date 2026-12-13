@@ -79,7 +79,8 @@ export default function BillingManagement() {
         action,
         subscription.id,
         action === 'cancel' ? confirmationEmail.trim() || undefined : undefined,
-        action === 'cancel' ? consumerName.trim() : undefined
+        action === 'cancel' ? consumerName.trim() : undefined,
+        action === 'cancel' ? subscription.current_period_end : undefined
       )
       if (!result.success) throw new Error(result.error)
 

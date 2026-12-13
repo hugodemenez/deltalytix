@@ -15,7 +15,7 @@ vi.mock("@/server/auth", () => ({
 vi.mock("@/server/stripe", () => ({
   stripe: {
     subscriptions: {
-      retrieve: vi.fn(async () => ({ id: "sub_1", customer: { id: "cus_1", email: mocks.customerEmail } })),
+      retrieve: vi.fn(async () => ({ id: "sub_1", customer: { id: "cus_1", email: mocks.customerEmail }, items: { data: [{ current_period_end: 1_800_000_000 }] } })),
       update: mocks.update,
     },
   },
@@ -44,7 +44,7 @@ describe("updateSubscription", () => {
   });
 
   it("cancels at period end and confirms the end date by email", async () => {
-    expect(await updateSubscription("cancel", "sub_1", undefined, "Jane Doe")).toEqual({ success: true, confirmationSent: true });
+    expect(await updateSubscription("cancel", "sub_1", undefined, "Jane Doe", 1_800_000_000)).toEqual({ success: true, confirmationSent: true });
     expect(mocks.update).toHaveBeenCalledWith("sub_1", { cancel_at_period_end: true });
     expect(mocks.sendCancellation).toHaveBeenCalledWith(
       "Owner@Example.com",
@@ -57,14 +57,14 @@ describe("updateSubscription", () => {
   });
 
   it("sends the confirmation to the address the consumer gives", async () => {
-    await updateSubscription("cancel", "sub_1", "me@example.org", "Jane Doe");
+    await updateSubscription("cancel", "sub_1", "me@example.org", "Jane Doe", 1_800_000_000);
     expect(mocks.sendCancellation).toHaveBeenCalledWith("me@example.org", expect.anything());
-    expect((await updateSubscription("cancel", "sub_1", "nope", "Jane Doe")).success).toBe(false);
+    expect((await updateSubscription("cancel", "sub_1", "nope", "Jane Doe", 1_800_000_000)).success).toBe(false);
   });
 
   it("refuses to change someone else's subscription", async () => {
     mocks.customerEmail = "victim@example.com";
-    expect((await updateSubscription("cancel", "sub_1", undefined, "Jane Doe")).success).toBe(false);
+    expect((await updateSubscription("cancel", "sub_1", undefined, "Jane Doe", 1_800_000_000)).success).toBe(false);
     expect(mocks.update).not.toHaveBeenCalled();
     expect(mocks.sendCancellation).not.toHaveBeenCalled();
   });
@@ -82,7 +82,13 @@ describe("updateSubscription", () => {
 
   it("tells the caller when the confirmation email could not be sent", async () => {
     mocks.sendCancellation.mockResolvedValueOnce(false);
-    expect(await updateSubscription("cancel", "sub_1", undefined, "Jane Doe")).toEqual({ success: true, confirmationSent: false });
+    expect(await updateSubscription("cancel", "sub_1", undefined, "Jane Doe", 1_800_000_000)).toEqual({ success: true, confirmationSent: false });
     expect(mocks.update).toHaveBeenCalled();
+  });
+
+  it("refuses a cancellation when the period changed since the review", async () => {
+    expect(await updateSubscription("cancel", "sub_1", undefined, "Jane Doe", 1_700_000_000)).toEqual({ success: false, error: "Period changed" });
+    expect(await updateSubscription("cancel", "sub_1", undefined, "Jane Doe")).toEqual({ success: false, error: "Period changed" });
+    expect(mocks.update).not.toHaveBeenCalled();
   });
 });

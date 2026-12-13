@@ -368,6 +368,8 @@ export async function updateSubscription(
   confirmationEmail?: string,
   /** Name identifying a cancellation request (Code de la consommation D215-2). */
   consumerName?: string,
+  /** Period end (unix seconds) the consumer reviewed; a cancellation is refused if it has changed. */
+  reviewedPeriodEnd?: number,
 ) {
   try {
     const name = typeof consumerName === 'string' ? consumerName.trim() : ''
@@ -397,6 +399,12 @@ export async function updateSubscription(
     }
 
     if (action === 'pause' || action === 'cancel') {
+      const currentEnd = existing.items?.data?.[0]?.current_period_end ?? null
+      if (typeof reviewedPeriodEnd !== 'number' || currentEnd === null || reviewedPeriodEnd !== currentEnd) {
+        // The period renewed (or the request is stale) since the consumer
+        // reviewed the effective date, so they must review it again.
+        return { success: false, error: 'Period changed' }
+      }
       // Cancel at period end for all subscriptions
       const updated = await stripe.subscriptions.update(subscriptionId, {
         cancel_at_period_end: true
