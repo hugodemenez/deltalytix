@@ -651,9 +651,9 @@ function ImageViewerDialog({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="size-11 text-white hover:bg-white/10 hover:text-white"
+                className="size-11 text-white hover:bg-white/10 hover:text-white aria-disabled:opacity-50"
                 aria-label={labels.zoomOut}
-                disabled={!canZoom || transform.scale <= MIN_SCALE}
+                aria-disabled={!canZoom || transform.scale <= MIN_SCALE}
                 onClick={() => zoomBy(1 / BUTTON_STEP)}
               >
                 <ZoomOut className="size-5" aria-hidden />
@@ -661,9 +661,9 @@ function ImageViewerDialog({
               <Button
                 type="button"
                 variant="ghost"
-                className="h-11 min-w-16 px-2 tabular-nums text-white hover:bg-white/10 hover:text-white"
+                className="h-11 min-w-16 px-2 tabular-nums text-white hover:bg-white/10 hover:text-white aria-disabled:opacity-50"
                 aria-label={labels.resetZoom}
-                disabled={!zoomed}
+                aria-disabled={!zoomed}
                 onClick={resetZoom}
               >
                 {Math.round(transform.scale * 100)}%
@@ -672,9 +672,9 @@ function ImageViewerDialog({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="size-11 text-white hover:bg-white/10 hover:text-white"
+                className="size-11 text-white hover:bg-white/10 hover:text-white aria-disabled:opacity-50"
                 aria-label={labels.zoomIn}
-                disabled={!canZoom || transform.scale >= MAX_SCALE}
+                aria-disabled={!canZoom || transform.scale >= MAX_SCALE}
                 onClick={() => zoomBy(BUTTON_STEP)}
               >
                 <ZoomIn className="size-5" aria-hidden />
