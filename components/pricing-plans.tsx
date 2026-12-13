@@ -39,6 +39,12 @@ import {
   changeBillingPlan,
   submitBillingCheckout,
 } from "@/lib/billing-plan-change.client";
+import { CheckoutConsentChecks } from "@/components/checkout-consent-checks";
+import {
+  EMPTY_CHECKOUT_CONSENT,
+  isCheckoutConsentComplete,
+  type CheckoutConsentState,
+} from "@/lib/checkout-consent";
 
 type Plan = {
   name: string;
@@ -90,6 +96,11 @@ export default function PricingPlans({
   const [showLifetimeConfirm, setShowLifetimeConfirm] = useState(false);
   const [pendingLookupKey, setPendingLookupKey] = useState<string>("");
   const [referralCode, setReferralCode] = useState<string | null>(null);
+  const [consent, setConsent] = useState<CheckoutConsentState>(
+    EMPTY_CHECKOUT_CONSENT,
+  );
+  const [consentHighlight, setConsentHighlight] = useState(false);
+  const consentComplete = isCheckoutConsentComplete(consent);
   const [loadedPromo, setLoadedPromo] = useState<BackToWorkPricingDisplay | null>(
     promoProp ?? null,
   );
@@ -113,6 +124,27 @@ export default function PricingPlans({
         }
       });
     }
+  }, []);
+
+  // The checkout route sends buyers back here (consent_required=true) when a
+  // checkout request arrived without the Terms / withdrawal acknowledgement,
+  // e.g. after signing up from an older link. Preselect their period and
+  // point at the two boxes.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("consent_required") !== "true") return;
+    const period = params.get("lookup_key")?.split("_")[1] as
+      | BillingPeriod
+      | undefined;
+    // Deferred so the URL read stays a one-off sync from the address bar.
+    const timer = window.setTimeout(() => {
+      setConsentHighlight(true);
+      if (period && (BILLING_PERIODS as readonly string[]).includes(period)) {
+        setChosenPeriod(period);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {
@@ -157,8 +189,13 @@ export default function PricingPlans({
 
   // Function to handle plan switching
   const handlePlanSwitch = async (lookupKey: string) => {
+    if (!consentComplete) {
+      setConsentHighlight(true);
+      return;
+    }
+
     if (!currentSubscription) {
-      submitBillingCheckout(lookupKey, referralCode);
+      submitBillingCheckout(lookupKey, referralCode, locale);
       return;
     }
 
@@ -205,6 +242,7 @@ export default function PricingPlans({
         lookupKey,
         hasSubscription: Boolean(currentSubscription),
         referralCode,
+        consentLocale: locale,
       });
 
       if (result.status === "switched") {
@@ -526,7 +564,24 @@ export default function PricingPlans({
             const isBlockedLifetime = isBlockedFromLifetime(lookupKey);
             const isBlocked = isBlockedRecurring || isBlockedLifetime;
 
+            const showConsent = !isCurrent && !isBlocked;
+
             return (
+              <>
+              {showConsent ? (
+                <CheckoutConsentChecks
+                  idPrefix="pricing-plus"
+                  value={consent}
+                  onChange={(next) => {
+                    setConsent(next);
+                    if (isCheckoutConsentComplete(next)) {
+                      setConsentHighlight(false);
+                    }
+                  }}
+                  highlight={consentHighlight}
+                  className="mb-3"
+                />
+              ) : null}
               <Button
                 onClick={() => handlePlanSwitch(lookupKey)}
                 disabled={isLoading || isCurrent || isBlocked}
@@ -550,15 +605,10 @@ export default function PricingPlans({
                             : t("billing.changePlan")
                           : t("pricing.trialPeriod")}
               </Button>
+              </>
             );
           })()}
 
-          <p className="mt-3 text-center text-[11px] leading-relaxed text-black/45 dark:text-white/45">
-            {t("terms.pricing.disclaimer")}
-            <Link href="/terms" className="underline underline-offset-2">
-              {t("terms.pricing.termsOfService")}
-            </Link>
-          </p>
         </div>
       </div>
     </article>

@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { useI18n } from '@/locales/landing-client';
+import { TERMS_VERSION } from '@/lib/checkout-consent';
 
 export default function TermsOfService() {
   const t = useI18n();
@@ -46,6 +47,31 @@ export default function TermsOfService() {
       </section>
 
       <section className="mb-6">
+        <h2 className="text-2xl font-semibold mb-3">{t('terms.sections.renewalCancellation.title')}</h2>
+        <p>{t('terms.sections.renewalCancellation.renewal')}</p>
+        <p className="mt-2">{t('terms.sections.renewalCancellation.cancellation')}</p>
+      </section>
+
+      <section id="withdrawal" className="mb-6 scroll-mt-24">
+        <h2 className="text-2xl font-semibold mb-3">{t('terms.sections.withdrawal.title')}</h2>
+        <p>{t('terms.sections.withdrawal.intro')}</p>
+        <p className="mt-2">{t('terms.sections.withdrawal.immediateAccess')}</p>
+        <ul className="list-disc ml-6 mt-2 space-y-1">
+          <li>{t('terms.sections.withdrawal.digitalContent')}</li>
+          <li>{t('terms.sections.withdrawal.services')}</li>
+        </ul>
+        <p className="mt-2">{t('terms.sections.withdrawal.howTo')}</p>
+        <p className="mt-2">{t('terms.sections.withdrawal.refund')}</p>
+        <h3 className="text-lg font-semibold mt-4 mb-2">{t('terms.sections.withdrawal.modelForm.title')}</h3>
+        <blockquote className="border-l-2 pl-4 italic">{t('terms.sections.withdrawal.modelForm.content')}</blockquote>
+      </section>
+
+      <section className="mb-6">
+        <h2 className="text-2xl font-semibold mb-3">{t('terms.sections.conformity.title')}</h2>
+        <p>{t('terms.sections.conformity.content')}</p>
+      </section>
+
+      <section className="mb-6">
         <h2 className="text-2xl font-semibold mb-3">{t('terms.sections.intellectualProperty.title')}</h2>
         <p>{t('terms.sections.intellectualProperty.content')}</p>
       </section>
@@ -78,6 +104,11 @@ export default function TermsOfService() {
       </section>
 
       <section className="mb-6">
+        <h2 className="text-2xl font-semibold mb-3">{t('terms.sections.disputes.title')}</h2>
+        <p>{t('terms.sections.disputes.content')}</p>
+      </section>
+
+      <section className="mb-6">
         <h2 className="text-2xl font-semibold mb-3">{t('terms.sections.governingLaw.title')}</h2>
         <p>{t('terms.sections.governingLaw.content')}</p>
       </section>
@@ -87,7 +118,7 @@ export default function TermsOfService() {
         <p>{t('terms.sections.changesTerms.content')}</p>
       </section>
 
-      <p className="mt-8 text-sm">{t('terms.lastUpdated')}2025-01-01</p>
+      <p className="mt-8 text-sm">{t('terms.lastUpdated')}{TERMS_VERSION}</p>
     </div>
   );
 }

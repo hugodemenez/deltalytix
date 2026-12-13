@@ -1,27 +1,36 @@
 "use client";
 
 import { switchSubscriptionPlan } from "@/server/billing";
+import { checkoutConsentEntries } from "@/lib/checkout-consent";
 
+function appendHidden(form: HTMLFormElement, name: string, value: string) {
+  const input = document.createElement("input");
+  input.type = "hidden";
+  input.name = name;
+  input.value = value;
+  form.appendChild(input);
+}
+
+/**
+ * Posts to the checkout route. Callers must only invoke this once the buyer
+ * ticked both consent boxes (Terms + withdrawal-right acknowledgement); the
+ * route rejects requests without these fields.
+ */
 export function submitBillingCheckout(
   lookupKey: string,
-  referralCode?: string | null,
+  referralCode: string | null | undefined,
+  consentLocale: string,
 ) {
   const form = document.createElement("form");
   form.method = "POST";
   form.action = "/api/stripe/create-checkout-session";
 
-  const lookupInput = document.createElement("input");
-  lookupInput.type = "hidden";
-  lookupInput.name = "lookup_key";
-  lookupInput.value = lookupKey;
-  form.appendChild(lookupInput);
-
+  appendHidden(form, "lookup_key", lookupKey);
   if (referralCode) {
-    const referralInput = document.createElement("input");
-    referralInput.type = "hidden";
-    referralInput.name = "referral";
-    referralInput.value = referralCode;
-    form.appendChild(referralInput);
+    appendHidden(form, "referral", referralCode);
+  }
+  for (const [name, value] of checkoutConsentEntries(consentLocale)) {
+    appendHidden(form, name, value);
   }
 
   document.body.appendChild(form);
@@ -42,13 +51,16 @@ export async function changeBillingPlan({
   lookupKey,
   hasSubscription,
   referralCode,
+  consentLocale,
 }: {
   lookupKey: string;
   hasSubscription: boolean;
   referralCode?: string | null;
+  /** Locale the consent boxes were shown in; only call after both are ticked. */
+  consentLocale: string;
 }): Promise<BillingPlanChangeResult> {
   if (!hasSubscription) {
-    submitBillingCheckout(lookupKey, referralCode);
+    submitBillingCheckout(lookupKey, referralCode, consentLocale);
     return { status: "redirecting" };
   }
 
@@ -58,7 +70,7 @@ export async function changeBillingPlan({
   }
 
   if ("requiresCheckout" in result && result.requiresCheckout) {
-    submitBillingCheckout(result.lookupKey || lookupKey, referralCode);
+    submitBillingCheckout(result.lookupKey || lookupKey, referralCode, consentLocale);
     return { status: "redirecting" };
   }
 
