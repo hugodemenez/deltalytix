@@ -172,7 +172,7 @@ export function buildCheckoutConfirmationEmail(input: CheckoutConfirmationInput)
         "Commande : " + input.planLabel + (amount ? " — " + amount : "") + "\nDate : " + formatDate(input.completedAt, "fr") + "\nRéférence : " + input.sessionId,
         subscription
           ? renewalSentence(input) + " Vous pouvez le résilier à tout moment, gratuitement, depuis la section Facturation de votre compte ; vous conservez l'accès jusqu'à la fin de la période payée."
-          : "Le plan à vie est un paiement unique, sans renouvellement.",
+          : "Le plan à vie est un paiement unique, sans renouvellement. Il donne accès à Deltalytix pendant la durée d'exploitation du service (et non la vie de l'utilisateur), avec un accès garanti d'au moins un (1) an à compter de l'achat ; en cas d'arrêt du service avant ce terme, vous recevez un remboursement au prorata de la période garantie restante ; tout arrêt ultérieur est notifié par écrit 90 jours à l'avance.",
         consented
           ? "Le " + formatDate(input.consentAcceptedAt as string, "fr") + ", vous avez accepté nos Conditions générales (version du " + (input.termsVersion ?? "") + ") et demandé expressément que l'exécution du service commence immédiatement, pendant le délai de rétractation de 14 jours."
           : "Nos Conditions générales s'appliquent à votre commande.",
@@ -192,7 +192,7 @@ export function buildCheckoutConfirmationEmail(input: CheckoutConfirmationInput)
         "Order: " + input.planLabel + (amount ? " — " + amount : "") + "\nDate: " + formatDate(input.completedAt, "en") + "\nReference: " + input.sessionId,
         subscription
           ? renewalSentence(input) + " You can cancel at any time, free of charge, from the Billing section of your account; you keep access until the end of the paid period."
-          : "The Lifetime plan is a one-time payment and does not renew.",
+          : "The Lifetime plan is a one-time payment and does not renew. It gives access to Deltalytix for the operational lifetime of the service (not the lifetime of the user), with guaranteed access for at least one (1) year from purchase; if the service is discontinued before then you receive a pro-rated refund for the remaining guaranteed period; any later discontinuation is notified in writing 90 days in advance.",
         consented
           ? "On " + formatDate(input.consentAcceptedAt as string, "en") + ", you accepted our Terms of Service (version " + (input.termsVersion ?? "") + ") and expressly requested that the service start immediately, during the 14-day withdrawal period."
           : "Our Terms of Service apply to your order.",

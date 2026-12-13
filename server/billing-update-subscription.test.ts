@@ -91,4 +91,11 @@ describe("updateSubscription", () => {
     expect(await updateSubscription("cancel", "sub_1", undefined, "Jane Doe")).toEqual({ success: false, error: "Period changed" });
     expect(mocks.update).not.toHaveBeenCalled();
   });
+
+  it("undoes the cancellation if a renewal slipped in before Stripe applied it", async () => {
+    mocks.update.mockResolvedValueOnce({ id: "sub_1", cancel_at: null, items: { data: [{ current_period_end: 1_900_000_000 }] } });
+    expect(await updateSubscription("cancel", "sub_1", undefined, "Jane Doe", 1_800_000_000)).toEqual({ success: false, error: "Period changed" });
+    expect(mocks.update).toHaveBeenLastCalledWith("sub_1", { cancel_at_period_end: false });
+    expect(mocks.sendCancellation).not.toHaveBeenCalled();
+  });
 });

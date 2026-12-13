@@ -57,6 +57,23 @@ function recurringUnitAmount(price: Stripe.Price, currency: string | null): numb
 }
 
 /**
+ * The price the buyer actually ordered, from the Checkout Session's own line
+ * item, so a plan switch before this webhook runs cannot change the plan or
+ * cadence stated in the confirmation. Falls back to the live price.
+ */
+async function orderedPrice(data: Stripe.Checkout.Session, fallback: Stripe.Price): Promise<Stripe.Price> {
+  try {
+    const items = await stripe.checkout.sessions.listLineItems(data.id, { limit: 1 })
+    const id = items.data[0]?.price?.id
+    if (!id || id === fallback.id) return fallback
+    return await stripe.prices.retrieve(id, { expand: ['product', 'currency_options'] })
+  } catch (error) {
+    console.error('[webhook] could not read ordered price', error)
+    return fallback
+  }
+}
+
+/**
  * Billing terms of the original checkout, read from the invoice the Checkout
  * Session created (not the live subscription, which a later plan switch or an
  * already-consumed single-use coupon would change). Unknown parts are null so
@@ -189,9 +206,12 @@ export async function POST(req: Request) {
 
             const currentPeriodEnd = getCurrentPeriodEnd(subscription);
 
-            const contractInterval = interval === 'quarter' || interval === 'year' ? interval : 'month'
-            const terms = await checkoutBillingTerms(data, price, contractInterval)
-            await sendContractConfirmation(data, `${productName} · ${interval}`, event.created, {
+            const ordered = await orderedPrice(data, price)
+            const orderedName = (ordered.product as Stripe.Product).name
+            const orderedInterval = ordered.recurring?.interval_count === 3 ? 'quarter' : ordered.recurring?.interval || 'month'
+            const contractInterval = orderedInterval === 'quarter' || orderedInterval === 'year' ? orderedInterval : 'month'
+            const terms = await checkoutBillingTerms(data, ordered, contractInterval)
+            await sendContractConfirmation(data, orderedName + ' · ' + orderedInterval, event.created, {
               // A discount whose schedule we cannot state exactly falls back to
               // a description instead of a figure.
               amount: terms.amount,

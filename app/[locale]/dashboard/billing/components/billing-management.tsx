@@ -104,7 +104,16 @@ export default function BillingManagement() {
             : t('billing.subscriptionResumed')
         )
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === 'Period changed') {
+        // The billing period moved on since the dialog was opened; reload the
+        // subscription so the next review shows the current effective date.
+        await refreshSubscription()
+        toast.error(t('billing.error'), {
+          description: t('terms.cancellationReview.periodChanged'),
+        })
+        return
+      }
       toast.error(t('billing.error'), {
         description:
           action === 'cancel'

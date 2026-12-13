@@ -409,10 +409,16 @@ export async function updateSubscription(
       const updated = await stripe.subscriptions.update(subscriptionId, {
         cancel_at_period_end: true
       })
-      // Confirm the termination, its end date and its effects on a durable
-      // medium (Code de la consommation L215-1-1). Never blocks the cancel.
       const endSeconds =
         updated.items?.data?.[0]?.current_period_end ?? updated.cancel_at ?? null
+      if (endSeconds !== reviewedPeriodEnd) {
+        // A renewal slipped in between the check and the update: undo, so the
+        // consumer never ends up with a date they did not confirm.
+        await stripe.subscriptions.update(subscriptionId, { cancel_at_period_end: false })
+        return { success: false, error: 'Period changed' }
+      }
+      // Confirm the termination, its end date and its effects on a durable
+      // medium (Code de la consommation L215-1-1). Never blocks the cancel.
       const dbUser = await prisma.user
         .findUnique({ where: { email: user.email }, select: { language: true } })
         .catch(() => null)
