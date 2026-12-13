@@ -105,6 +105,57 @@ describe('ImageViewer', () => {
     expect(onIndexChange).toHaveBeenLastCalledWith(2)
   })
 
+  it('preloads only the two neighbours at low priority and reuses them after a swipe', () => {
+    const gallery = [...items, { src: '/d.png', alt: 'Chart D' }]
+    const props = { open: true, items: gallery, onIndexChange: vi.fn(), onClose: vi.fn(), title: 'MNQ' }
+    const { rerender } = render(<ImageViewer {...props} index={0} />)
+    const surface = screen.getByRole('img').parentElement!.parentElement!
+    const slides = () => Array.from(surface.querySelectorAll('img'))
+    const [previous, current, next] = slides()
+    expect(slides().map(image => image.getAttribute('src'))).toEqual(['/d.png', '/a.png', '/b.png'])
+    for (const image of [previous, next]) {
+      expect(image.getAttribute('loading')).toBe('eager')
+      expect(image.getAttribute('fetchpriority')).toBe('low')
+    }
+    swipe(surface, 300, 100)
+    rerender(<ImageViewer {...props} index={1} />)
+    expect(slides()[0]).toBe(current)
+    expect(slides()[1]).toBe(next)
+    expect(next.getAttribute('fetchpriority')).toBe('high')
+    expect(slides()[2].getAttribute('src')).toBe('/c.png')
+  })
+
+  it('moves both neighbours with the finger and snaps back on cancellation', () => {
+    const { surface, image, onIndexChange } = setup()
+    const previous = surface.querySelector('img[src="/c.png"]')!.parentElement!
+    const next = surface.querySelector('img[src="/b.png"]')!.parentElement!
+    const pointer = { pointerId: 1, pointerType: 'touch', clientY: 100 }
+    fireEvent.pointerDown(surface, { ...pointer, clientX: 200 })
+    fireEvent.pointerMove(surface, { ...pointer, clientX: 80 })
+    expect(next.style.transform).toContain('100% + -108px')
+    expect(image.parentElement!.style.transform).toContain('0% + -120px')
+    expect(screen.getAllByRole('img')).toHaveLength(1)
+    fireEvent.pointerMove(surface, { ...pointer, clientX: 280 })
+    expect(previous.style.transform).toContain('-100% + 68px')
+    fireEvent.pointerCancel(surface, pointer)
+    expect(image.parentElement!.style.transform).toContain('0% + 0px')
+    expect(onIndexChange).not.toHaveBeenCalled()
+  })
+
+  it.each([[-1, 0], [1, 2]])('keeps the incoming slide mounted for direction %i', (direction, slot) => {
+    const props = { open: true, items: items.slice(0, 2), onIndexChange: vi.fn(), onClose: vi.fn(), title: 'MNQ' }
+    const { rerender } = render(<ImageViewer {...props} index={0} />)
+    const surface = screen.getByRole('img').parentElement!.parentElement!
+    const incoming = surface.querySelectorAll('img')[slot]
+    Object.defineProperties(incoming, { complete: { value: true }, naturalWidth: { value: 800 } })
+    swipe(surface, 200, 200 - direction * 150)
+    expect(props.onIndexChange).toHaveBeenCalledWith(1)
+    rerender(<ImageViewer {...props} index={1} />)
+    expect(screen.getByRole('img', { name: 'Chart B' })).toBe(incoming)
+    expect(incoming.classList.contains('opacity-0')).toBe(false)
+    expect(incoming.parentElement!.style.transform).toContain('0% + 0px')
+  })
+
   it('does not browse on a short drag or a mouse drag', () => {
     const { surface, onIndexChange } = setup()
     swipe(surface, 200, 190)

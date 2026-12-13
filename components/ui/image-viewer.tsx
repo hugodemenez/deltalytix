@@ -85,6 +85,7 @@ export interface ImageViewerProps {
 
 const BUTTON_STEP = 1.5
 const MOVE_THRESHOLD = 8
+const SLIDE_GAP = 12
 
 type Gesture = {
   kind: 'pending' | 'pan' | 'swipe' | 'pinch' | 'none'
@@ -164,13 +165,25 @@ function ImageViewerDialog({
   const [interacting, setInteracting] = useState(false)
   const [chromeVisible, setChromeVisible] = useState(true)
   const [status, setStatus] = useState<ImageViewerStatus>('loading')
+  // Keep the incoming slide mounted across wraparound, even when both
+  // neighbours show the same image in a two-item gallery.
+  const [position, setPosition] = useState(0)
+  const [swipeDirection, setSwipeDirection] = useState(0)
+  const attachImage = useCallback((image: HTMLImageElement | null) => {
+    imageRef.current = image
+    // A preloaded slide may have fired its load event while offscreen.
+    if (image?.complete) setStatus(image.naturalWidth ? 'ready' : 'error')
+  }, [])
+
   // Identify the shown image by position and URL: two entries may share a URL.
   const imageKey = index + ':' + item.src
   const [shownKey, setShownKey] = useState(imageKey)
 
-  // A different image always starts fitted, unzoomed and unloaded.
+  // Reset zoom and let the incoming image ref pick up any completed preload.
   if (shownKey !== imageKey) {
     setShownKey(imageKey)
+    setPosition(position + swipeDirection)
+    setSwipeDirection(0)
     setInteracting(false)
     setStatus('loading')
     setTransform(IDENTITY_TRANSFORM)
@@ -289,19 +302,6 @@ function ImageViewerDialog({
     surface.addEventListener('wheel', onWheel, { passive: false })
     return () => surface.removeEventListener('wheel', onWheel)
   }, [applyTransform, measure, relativeToCenter, surfaceElement])
-
-  // Warm the two neighbours once the current image is on screen.
-  const previousSrc = multiple ? items[(index - 1 + total) % total].src : undefined
-  const nextSrc = multiple ? items[(index + 1) % total].src : undefined
-  useEffect(() => {
-    if (status !== 'ready') return
-    for (const neighbour of new Set([previousSrc, nextSrc])) {
-      if (!neighbour || neighbour === item.src) continue
-      const preload = new window.Image()
-      preload.fetchPriority = 'low'
-      preload.src = neighbour
-    }
-  }, [status, item.src, previousSrc, nextSrc])
 
   const beginSingle = (point: Point, pointerType: string, multiTouch: boolean, at: number) => {
     gesture.current = {
@@ -445,7 +445,10 @@ function ImageViewerDialog({
       setDragX(0)
       if (!cancelled) {
         const direction = resolveSwipe(delta, elapsed)
-        if (direction !== 0) go(direction)
+        if (multiple && direction !== 0) {
+          setSwipeDirection(direction)
+          go(direction)
+        }
       }
       return
     }
@@ -574,34 +577,45 @@ function ImageViewerDialog({
                 if (pointers.current.has(event.pointerId)) finishPointer(event, true)
               }}
             >
-              {placeholder}
-              <div
-                className="absolute inset-0 flex items-center justify-center"
-                style={{
-                  transform: `translate3d(${transform.x + dragX}px, ${transform.y}px, 0) scale(${transform.scale})`,
-                  transition: interacting ? 'none' : 'transform 180ms ease-out',
-                  willChange: 'transform',
-                }}
-              >
-                {status !== 'error' && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    key={imageKey}
-                    ref={imageRef}
-                    src={item.src}
-                    alt={item.alt}
-                    draggable={false}
-                    loading="eager"
-                    fetchPriority="high"
+              {/* Eager, low-priority neighbours double as the swipe previews. */}
+              {(multiple ? [-1, 0, 1] : [0]).map((offset) => {
+                const current = offset === 0
+                const slideIndex = (index + offset + total) % total
+                const slide = items[slideIndex]
+                const view = current ? transform : IDENTITY_TRANSFORM
+                return (
+                  <div
+                    key={`${position + offset}:${slideIndex}:${slide.src}`}
+                    aria-hidden={!current}
                     className={cn(
-                      'pointer-events-none max-h-full max-w-full object-contain',
-                      status !== 'ready' && 'opacity-0'
+                      'absolute inset-0 flex items-center justify-center',
+                      !interacting && 'motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out'
                     )}
-                    onLoad={() => setStatus('ready')}
-                    onError={() => setStatus('error')}
-                  />
-                )}
-              </div>
+                    style={{
+                      transform: `translate3d(calc(${offset * 100}% + ${view.x + dragX + offset * SLIDE_GAP}px), ${view.y}px, 0) scale(${view.scale})`,
+                    }}
+                  >
+                    {current && placeholder}
+                    {(!current || status !== 'error') && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        ref={current ? attachImage : undefined}
+                        src={slide.src}
+                        alt={current ? slide.alt : ''}
+                        draggable={false}
+                        loading="eager"
+                        fetchPriority={current ? 'high' : 'low'}
+                        className={cn(
+                          'pointer-events-none max-h-full max-w-full object-contain',
+                          current && status !== 'ready' && 'opacity-0'
+                        )}
+                        onLoad={current ? () => setStatus('ready') : undefined}
+                        onError={current ? () => setStatus('error') : undefined}
+                      />
+                    )}
+                  </div>
+                )
+              })}
             </div>
             <div
               aria-live="polite"
