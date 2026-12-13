@@ -76,7 +76,7 @@ export default {
             },
             termination: {
                 title: "11. Termination",
-                content: "You may close your account at any time from the service or by contacting us; for subscriptions, see Section 5 for the effect on billing. We may suspend or terminate your access in case of a serious breach of these Terms (for example fraud, abuse or unlawful use), after prior notice where the situation allows. If we terminate a paid plan for a reason other than your breach, we will refund the amount paid for any billing period not yet started, and, for the Lifetime plan, apply the Lifetime Plan Terms."
+                content: "You may close your account at any time from the service or by contacting us; for subscriptions, see Section 5 for the effect on billing. We may suspend or terminate your access in case of a serious breach of these Terms (for example fraud, abuse or unlawful use), after prior notice where the situation allows. If we terminate a paid plan for a reason other than your breach, or we discontinue the service, we will refund, within 14 days and using the same means of payment, the part of the price paid that corresponds to the period after termination (for example the unused months of an annual plan), and, for the Lifetime plan, apply the Lifetime Plan Terms."
             },
             serviceAvailability: {
                 title: "12. Service Availability and Continuity",
@@ -128,6 +128,12 @@ export default {
             emailLabel: "Email for the confirmation (optional, defaults to your account email)",
             invalidEmail: "Enter a valid email address or leave this field empty.",
             nameLabel: "Your full name",
+            continue: "Review cancellation",
+            back: "Back and edit",
+            summaryTitle: "Check your cancellation request, then confirm",
+            summaryName: "Name: {name}",
+            summaryEmail: "Confirmation will be sent to: {email}",
+            accountEmail: "your account email",
             nameRequired: "Enter your name to identify the cancellation request.",
             confirmationPending: "Your cancellation is recorded and takes effect at the end of the current period. We could not email the confirmation automatically; we have been alerted and will send it by hand. Contact contact@deltalytix.app if you do not receive it."
         },

@@ -76,7 +76,7 @@ export default {
             },
             termination: {
                 title: "11. Résiliation",
-                content: "Vous pouvez fermer votre compte à tout moment depuis le service ou en nous contactant ; pour les abonnements, voir l'article 5 pour les effets sur la facturation. Nous pouvons suspendre ou résilier votre accès en cas de manquement grave aux présentes Conditions (par exemple fraude, abus ou usage illicite), après mise en demeure préalable lorsque la situation le permet. Si nous résilions un plan payant pour un motif autre que votre manquement, nous rembourserons les sommes versées pour toute période de facturation non commencée et, pour le plan à vie, appliquerons les Conditions du plan à vie."
+                content: "Vous pouvez fermer votre compte à tout moment depuis le service ou en nous contactant ; pour les abonnements, voir l'article 5 pour les effets sur la facturation. Nous pouvons suspendre ou résilier votre accès en cas de manquement grave aux présentes Conditions (par exemple fraude, abus ou usage illicite), après mise en demeure préalable lorsque la situation le permet. Si nous résilions un plan payant pour un motif autre que votre manquement, ou si nous mettons fin au service, nous rembourserons, dans les 14 jours et par le même moyen de paiement, la part du prix payé correspondant à la période postérieure à la résiliation (par exemple les mois non utilisés d'un plan annuel) et, pour le plan à vie, appliquerons les Conditions du plan à vie."
             },
             serviceAvailability: {
                 title: "12. Disponibilité et continuité du service",
@@ -128,6 +128,12 @@ export default {
             emailLabel: "Email pour la confirmation (facultatif, par défaut l'email de votre compte)",
             invalidEmail: "Saisissez une adresse email valide ou laissez ce champ vide.",
             nameLabel: "Vos nom et prénom",
+            continue: "Vérifier la résiliation",
+            back: "Retour et modifier",
+            summaryTitle: "Vérifiez votre demande de résiliation, puis confirmez",
+            summaryName: "Nom : {name}",
+            summaryEmail: "La confirmation sera envoyée à : {email}",
+            accountEmail: "l'email de votre compte",
             nameRequired: "Indiquez votre nom pour identifier la demande de résiliation.",
             confirmationPending: "Votre résiliation est enregistrée et prend effet à la fin de la période en cours. La confirmation n'a pas pu être envoyée automatiquement par email ; nous avons été alertés et vous l'enverrons manuellement. Écrivez à contact@deltalytix.app si vous ne la recevez pas."
         },

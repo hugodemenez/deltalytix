@@ -37,6 +37,7 @@ export default function BillingManagement() {
     (state) => state.refreshSubscription
   )
   const [cancelOpen, setCancelOpen] = useState(false)
+  const [cancelReviewing, setCancelReviewing] = useState(false)
   const [cancellationReason, setCancellationReason] = useState('')
   const [feedback, setFeedback] = useState('')
   const [confirmationEmail, setConfirmationEmail] = useState('')
@@ -260,7 +261,13 @@ export default function BillingManagement() {
         </p>
       ) : null}
 
-      <Dialog open={cancelOpen} onOpenChange={setCancelOpen}>
+      <Dialog
+        open={cancelOpen}
+        onOpenChange={(open) => {
+          setCancelOpen(open)
+          if (!open) setCancelReviewing(false)
+        }}
+      >
         <DialogContent className="rounded-[4px]">
           <DialogHeader>
             <DialogTitle>{t('pricing.cancelSubscription.title')}</DialogTitle>
@@ -268,7 +275,33 @@ export default function BillingManagement() {
               {t('pricing.cancelSubscription.description')}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-2">
+          {cancelReviewing ? (
+            <div data-cancellation-summary className="space-y-2 py-2 text-sm">
+              <p className="font-medium">{t('terms.cancellationReview.summaryTitle')}</p>
+              <p>{t('terms.cancellationReview.summaryName', { name: consumerName.trim() })}</p>
+              <p>
+                {t('terms.cancellationReview.summaryEmail', {
+                  email: confirmationEmail.trim() || t('terms.cancellationReview.accountEmail'),
+                })}
+              </p>
+              {subscription ? (
+                <>
+                  <p>
+                    {t('terms.cancellationReview.contract', {
+                      plan: subscription.plan.name,
+                      reference: subscription.id,
+                    })}
+                  </p>
+                  <p>
+                    {t('terms.cancellationReview.effective', {
+                      date: formatDate(subscription.current_period_end),
+                    })}
+                  </p>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+          <div className={cancelReviewing ? 'hidden' : 'space-y-4 py-2'}>
             {subscription ? (
               <div
                 data-cancellation-review
@@ -368,21 +401,34 @@ export default function BillingManagement() {
             <Button
               variant="outline"
               className="rounded-[4px]"
-              onClick={() => setCancelOpen(false)}
+              onClick={() => (cancelReviewing ? setCancelReviewing(false) : setCancelOpen(false))}
             >
-              {t('pricing.cancelSubscription.cancel')}
+              {cancelReviewing
+                ? t('terms.cancellationReview.back')
+                : t('pricing.cancelSubscription.cancel')}
             </Button>
-            <Button
-              variant="destructive"
-              className="rounded-[4px]"
-              disabled={confirmationEmailInvalid || consumerName.trim() === ''}
-              onClick={() => {
-                setCancelOpen(false)
-                void handleSubscriptionAction('cancel')
-              }}
-            >
-              {t('pricing.cancelSubscription.confirm')}
-            </Button>
+            {cancelReviewing ? (
+              <Button
+                variant="destructive"
+                className="rounded-[4px]"
+                onClick={() => {
+                  setCancelOpen(false)
+                  setCancelReviewing(false)
+                  void handleSubscriptionAction('cancel')
+                }}
+              >
+                {t('pricing.cancelSubscription.confirm')}
+              </Button>
+            ) : (
+              <Button
+                variant="destructive"
+                className="rounded-[4px]"
+                disabled={confirmationEmailInvalid || consumerName.trim() === ''}
+                onClick={() => setCancelReviewing(true)}
+              >
+                {t('terms.cancellationReview.continue')}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

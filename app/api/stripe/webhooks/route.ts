@@ -56,25 +56,40 @@ function recurringUnitAmount(price: Stripe.Price, currency: string | null): numb
   return price.currency_options?.[currency]?.unit_amount ?? null
 }
 
-/** Promotion schedule of the single coupon applied at checkout, if knowable. */
-async function checkoutPromotion(
-  subscription: Stripe.Subscription,
-  unitAmount: number | null,
-  currency: string | null,
+/**
+ * Billing terms of the original checkout, read from the invoice the Checkout
+ * Session created (not the live subscription, which a later plan switch or an
+ * already-consumed single-use coupon would change). Unknown parts are null so
+ * the email falls back to a description instead of stating a wrong figure.
+ */
+async function checkoutBillingTerms(
+  data: Stripe.Checkout.Session,
+  price: Stripe.Price,
   interval: 'month' | 'quarter' | 'year',
-): Promise<PromotionSchedule | null> {
+): Promise<{ amount: number | null; promotion: PromotionSchedule | null }> {
+  const regular = recurringUnitAmount(price, data.currency)
+  const hasDiscount = (data.total_details?.amount_discount ?? 0) > 0
   try {
-    const discounts = (subscription.discounts ?? []).filter(
-      (d): d is Stripe.Discount => typeof d === 'object' && d !== null,
-    )
-    if (discounts.length !== 1) return null
+    const invoiceId = typeof data.invoice === 'string' ? data.invoice : data.invoice?.id
+    if (!invoiceId) return { amount: hasDiscount ? null : regular, promotion: null }
+    const invoice = await stripe.invoices.retrieve(invoiceId, {
+      expand: ['total_discount_amounts.discount'],
+    })
+    const invoicedPrice = invoice.lines?.data?.[0]?.pricing?.price_details?.price
+    if (invoicedPrice !== price.id) return { amount: null, promotion: null }
+    if (!hasDiscount) return { amount: regular, promotion: null }
+    const discounts = (invoice.total_discount_amounts ?? [])
+      .map((d) => d.discount)
+      .filter((d): d is Stripe.Discount => typeof d === 'object' && d !== null && !('deleted' in d && d.deleted))
+    if (discounts.length !== 1) return { amount: null, promotion: null }
     const source = discounts[0].source?.coupon
-    if (!source) return null
+    if (!source) return { amount: null, promotion: null }
     const coupon = typeof source === 'string' ? await stripe.coupons.retrieve(source) : source
-    return promotionSchedule(coupon, unitAmount, currency, interval)
+    const promotion = promotionSchedule(coupon, regular, data.currency, interval)
+    return { amount: promotion ? regular : null, promotion }
   } catch (error) {
-    console.error('[webhook] could not read checkout promotion', error)
-    return null
+    console.error('[webhook] could not read checkout billing terms', error)
+    return { amount: hasDiscount ? null : regular, promotion: null }
   }
 }
 
@@ -150,8 +165,7 @@ export async function POST(req: Request) {
           if (data.mode === 'subscription' && data.subscription) {
             // Handle recurring subscription
             const subscription = await stripe.subscriptions.retrieve(
-              data.subscription as string,
-              { expand: ['discounts'] }
+              data.subscription as string
             );
 
             // Get the price information to determine the plan
@@ -176,19 +190,13 @@ export async function POST(req: Request) {
             const currentPeriodEnd = getCurrentPeriodEnd(subscription);
 
             const contractInterval = interval === 'quarter' || interval === 'year' ? interval : 'month'
-            const regularAmount = recurringUnitAmount(price, data.currency)
-            const hasDiscount = (data.total_details?.amount_discount ?? 0) > 0
-            const promotion = hasDiscount
-              ? await checkoutPromotion(subscription, regularAmount, data.currency, contractInterval)
-              : null
-
-            // Confirm the contract on a durable medium before access starts.
+            const terms = await checkoutBillingTerms(data, price, contractInterval)
             await sendContractConfirmation(data, `${productName} · ${interval}`, event.created, {
               // A discount whose schedule we cannot state exactly falls back to
               // a description instead of a figure.
-              amount: hasDiscount && !promotion ? null : regularAmount,
+              amount: terms.amount,
               interval: contractInterval,
-              promotion,
+              promotion: terms.promotion,
             })
 
             // We should register subscription as a business subscription if it is a business subscription
