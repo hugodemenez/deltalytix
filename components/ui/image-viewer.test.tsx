@@ -417,4 +417,53 @@ describe('ImageViewer', () => {
     rerender(<ImageViewer {...props} index={1} />)
     expect(screen.getByText("Couldn't load the image.")).toBeTruthy()
   })
+
+  it('ignores a stale neighbour decode after browsing on to a failed image', async () => {
+    const props = { open: true, items, onIndexChange: vi.fn(), onClose: vi.fn(), title: 'MNQ' }
+    const { rerender } = render(<ImageViewer {...props} index={0} />)
+    const first = screen.getByRole('img', { name: 'Chart A' })
+    fireEvent.load(first)
+    const surface = first.parentElement!.parentElement!
+    const b = surface.querySelector<HTMLImageElement>('img[src="/b.png"]')!
+    let finish!: () => void
+    const decoded = new Promise<void>(resolve => { finish = resolve })
+    b.decode = vi.fn(() => decoded)
+    fireEvent.load(b)
+
+    swipe(surface, 300, 100)
+    rerender(<ImageViewer {...props} index={1} />)
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'ArrowRight' })
+    rerender(<ImageViewer {...props} index={2} />)
+    fireEvent.error(screen.getByRole('img', { name: 'Chart C' }))
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+
+    await act(async () => { finish() })
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+  })
+
+  it('pans from the zoom reached by the wheel while the mouse button is held', () => {
+    const { surface, image } = setup()
+    measurable(surface, image)
+    const pointer = { pointerId: 1, pointerType: 'mouse', clientY: 300, button: 0 }
+    fireEvent.pointerDown(surface, { ...pointer, clientX: 400 })
+    fireEvent.wheel(surface, { deltaY: -20, clientX: 400, clientY: 300 })
+    const zoomed = image.parentElement!.style.transform
+    expect(zoomed).not.toContain('scale(1)')
+    fireEvent.pointerMove(surface, { ...pointer, clientX: 380 })
+    const scale = (value: string) => value.match(/scale\(([^)]+)\)/)![1]
+    expect(scale(image.parentElement!.style.transform)).toBe(scale(zoomed))
+  })
+
+  it('leaves the current thumbnail to the placeholder while the current image loads', () => {
+    const props = {
+      open: true,
+      items: items.map(item => ({ ...item, previewSrc: item.src + '.thumb' })),
+      onIndexChange: vi.fn(),
+      onClose: vi.fn(),
+      title: 'MNQ',
+    }
+    render(<ImageViewer {...props} index={0} />)
+    const current = document.querySelector('img[src="/a.png"]')!.parentElement!
+    expect(current.querySelectorAll('img[src="/a.png.thumb"]')).toHaveLength(0)
+  })
 })

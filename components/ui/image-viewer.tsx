@@ -400,8 +400,12 @@ function ImageViewerDialog({
       // Any drag breaks a tap sequence, so it cannot pair with a later tap.
       lastTap.current = null
       window.clearTimeout(tapTimer.current)
-      if (transformRef.current.scale > MIN_SCALE) active.kind = 'pan'
-      else if (active.pointerType !== 'mouse' && Math.abs(delta.x) > Math.abs(delta.y)) {
+      if (transformRef.current.scale > MIN_SCALE) {
+        active.kind = 'pan'
+        // Pan from the live transform: wheel or buttons may have zoomed since pointer-down.
+        active.startTransform = transformRef.current
+        active.start = { x: event.clientX, y: event.clientY }
+      } else if (active.pointerType !== 'mouse' && Math.abs(delta.x) > Math.abs(delta.y)) {
         active.kind = 'swipe'
       } else active.kind = 'none'
     }
@@ -629,6 +633,7 @@ function ImageViewerDialog({
                         current={current}
                         ready={current && status === 'ready'}
                         attachImage={attachImage}
+                        activeImageRef={imageRef}
                         setStatus={setStatus}
                       />
                     )}
@@ -750,12 +755,14 @@ const SlideImage = memo(function SlideImage({
   current,
   ready,
   attachImage,
+  activeImageRef,
   setStatus,
 }: {
   slide: ImageViewerItem
   current: boolean
   ready: boolean
   attachImage: (image: HTMLImageElement | null) => void
+  activeImageRef: { readonly current: HTMLImageElement | null }
   setStatus: (status: ImageViewerStatus) => void
 }) {
   // `decoded`: the full image has loaded and, for neighbours, finished decoding.
@@ -764,6 +771,9 @@ const SlideImage = memo(function SlideImage({
   const imageEl = useRef<HTMLImageElement | null>(null)
   const decodePending = useRef(false)
   const wasCurrent = useRef(current)
+  // Set when a neighbour is promoted while its decode is pending, so its
+  // thumbnail stays visible until the full image is decoded.
+  const [promotedPending, setPromotedPending] = useState(false)
   const setImage = useCallback(
     (image: HTMLImageElement | null) => {
       imageEl.current = image
@@ -784,13 +794,14 @@ const SlideImage = memo(function SlideImage({
       setFailed(true)
       setStatus('error')
     } else if (decodePending.current) {
+      setPromotedPending(true)
       setStatus('loading')
     }
   }, [current, failed, setStatus])
 
   return (
     <>
-      {!decoded && !(current && failed) && slide.previewSrc && slide.previewSrc !== slide.src && (
+      {!decoded && !failed && (!current || promotedPending) && slide.previewSrc && slide.previewSrc !== slide.src && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={slide.previewSrc}
@@ -822,7 +833,8 @@ const SlideImage = memo(function SlideImage({
               .then(() => {
                 decodePending.current = false
                 setDecoded(true)
-                if (wasCurrent.current) setStatus('ready')
+                // Only the slide that is still on screen may update the viewer status.
+                if (wasCurrent.current && activeImageRef.current === currentTarget) setStatus('ready')
               })
             return
           }
