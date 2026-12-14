@@ -135,11 +135,12 @@ export function ScreenshotsLightbox({
         loadError: t('dashboard.screenshots.lightbox.loadError'),
         retry: t('dashboard.screenshots.lightbox.retry'),
       }}
-      renderPlaceholder={({ status, alt }) => (
+      renderPlaceholder={({ status, alt, failedPreviewSrc }) => (
         <LightboxPlaceholder
           key={tile.src}
           src={tile.src}
           thumbnailSrc={thumbnails?.get(tile.src)}
+          failedPreviewSrc={failedPreviewSrc}
           alt={alt}
           status={status}
         />
@@ -213,18 +214,22 @@ export function ScreenshotsLightbox({
 function LightboxPlaceholder({
   src,
   thumbnailSrc,
+  failedPreviewSrc,
   alt,
   status,
 }: {
   src: string
   thumbnailSrc?: string
+  /** previewSrc that failed inside the viewer, so skip it and use a fresh source. */
+  failedPreviewSrc?: string
   alt: string
   status: 'loading' | 'error'
 }) {
   const [thumbnailFailed, setThumbnailFailed] = useState(false)
-  const thumbnail = thumbnailSrc
-    ? { kind: 'original' as const, src: thumbnailSrc }
-    : getScreenshotThumbnail(src)
+  const thumbnail =
+    thumbnailSrc && thumbnailSrc !== failedPreviewSrc
+      ? { kind: 'original' as const, src: thumbnailSrc }
+      : getScreenshotThumbnail(src)
   const showThumbnail =
     !thumbnailFailed && (thumbnail.kind !== 'original' || thumbnail.src !== src)
 

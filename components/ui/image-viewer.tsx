@@ -84,6 +84,8 @@ export interface ImageViewerProps {
   renderPlaceholder?: (context: {
     status: Exclude<ImageViewerStatus, 'ready'>
     alt: string
+    /** The item's previewSrc, when that preview failed to load. */
+    failedPreviewSrc?: string
   }) => ReactNode
   onCloseAutoFocus?: (event: Event) => void
 }
@@ -233,6 +235,16 @@ function ImageViewerDialog({
   const applyTransform = useCallback((next: ViewTransform) => {
     transformRef.current = next
     setTransform(next)
+    // Zooming (keys, buttons, wheel) while a finger swipes ends the swipe, so the
+    // release cannot browse away and drop the new zoom.
+    const active = gesture.current
+    if (active?.kind === 'swipe' && next.scale > MIN_SCALE) {
+      active.kind = 'pan'
+      active.startTransform = next
+      const pointer = Array.from(pointers.current.values())[0]
+      if (pointer) active.last = pointer
+      setDragX(0)
+    }
   }, [])
 
   useEffect(() => {
@@ -598,7 +610,12 @@ function ImageViewerDialog({
     !failedPreviews.has(item.previewSrc)
   const placeholder =
     status !== 'ready' && !slideShowsPreview
-      ? renderPlaceholder?.({ status, alt: item.alt })
+      ? renderPlaceholder?.({
+          status,
+          alt: item.alt,
+          failedPreviewSrc:
+            item.previewSrc && failedPreviews.has(item.previewSrc) ? item.previewSrc : undefined,
+        })
       : null
   const chromeClass = chromeVisible ? undefined : 'hidden'
 
@@ -620,8 +637,8 @@ function ImageViewerDialog({
               chromeClass
             )}
           >
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5">
-              <DialogPrimitive.Title className="min-w-0 line-clamp-1 wrap-anywhere text-base leading-5 font-semibold">
+            <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-x-2.5">
+              <DialogPrimitive.Title className="min-w-0 truncate wrap-anywhere text-base leading-5 font-semibold">
                 {title}
               </DialogPrimitive.Title>
               {headerExtras}
