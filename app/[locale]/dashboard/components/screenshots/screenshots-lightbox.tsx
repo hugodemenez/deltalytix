@@ -110,7 +110,7 @@ export function ScreenshotsLightbox({
       onClose={() => onIndexChange(null)}
       title={instrument}
       headerExtras={
-        <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap">
+        <span className="inline-flex min-w-0 shrink items-center gap-2 overflow-hidden whitespace-nowrap">
           <Badge className={cn(OUTCOME_BADGE_CLASSES[entry.outcome])}>
             {t(outcomeLabelKey(entry.outcome))}
           </Badge>

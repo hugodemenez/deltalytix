@@ -849,6 +849,9 @@ const SlideImage = memo(function SlideImage({
   const imageEl = useRef<HTMLImageElement | null>(null)
   const decodePending = useRef(false)
   const wasCurrent = useRef(current)
+  // Bumped to re-request an image that failed while it was an offscreen neighbour.
+  const [attempt, setAttempt] = useState(0)
+  const retriedAfterPreloadFailure = useRef(false)
   const setImage = useCallback(
     (image: HTMLImageElement | null) => {
       imageEl.current = image
@@ -866,8 +869,16 @@ const SlideImage = memo(function SlideImage({
     if (!promoted) return
     const image = imageEl.current
     if (failed || (image?.complete && !image.naturalWidth && image.getAttribute('src'))) {
-      setFailed(true)
-      setStatus('error')
+      if (!retriedAfterPreloadFailure.current) {
+        // The offscreen failure may have been transient: try once more in the foreground.
+        retriedAfterPreloadFailure.current = true
+        setFailed(false)
+        setStatus('loading')
+        setAttempt((value) => value + 1)
+      } else {
+        setFailed(true)
+        setStatus('error')
+      }
     } else if (decodePending.current) {
       setStatus('loading')
     }
@@ -894,6 +905,7 @@ const SlideImage = memo(function SlideImage({
       )}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
+        key={attempt}
         ref={setImage}
         src={slide.src}
         alt={current ? slide.alt : ''}

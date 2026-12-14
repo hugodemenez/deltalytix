@@ -415,7 +415,33 @@ describe('ImageViewer', () => {
     Object.defineProperties(incoming, { complete: { value: true }, naturalWidth: { value: 0 } })
     swipe(surface, 300, 100)
     rerender(<ImageViewer {...props} index={1} />)
+    // The promoted slide retries once in the foreground before offering Retry.
+    const retried = screen.getByRole('img', { name: 'Chart B' })
+    expect(retried).not.toBe(incoming)
+    expect(screen.queryByText("Couldn't load the image.")).toBeNull()
+    fireEvent.error(retried)
     expect(screen.getByText("Couldn't load the image.")).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    const manual = screen.getByRole('img', { name: 'Chart B' })
+    fireEvent.error(manual)
+    expect(screen.getByText("Couldn't load the image.")).toBeTruthy()
+  })
+
+  it('shows a neighbour that failed offscreen once its foreground retry loads', () => {
+    const props = { open: true, items, onIndexChange: vi.fn(), onClose: vi.fn(), title: 'MNQ' }
+    const { rerender } = render(<ImageViewer {...props} index={0} />)
+    const first = screen.getByRole('img', { name: 'Chart A' })
+    fireEvent.load(first)
+    const surface = first.parentElement!.parentElement!
+    const incoming = surface.querySelector<HTMLImageElement>('img[src="/b.png"]')!
+    fireEvent.error(incoming)
+    swipe(surface, 300, 100)
+    rerender(<ImageViewer {...props} index={1} />)
+    const retried = screen.getByRole('img', { name: 'Chart B' })
+    fireEvent.load(retried)
+    expect(retried.classList.contains('opacity-0')).toBe(false)
+    expect(screen.queryByText("Couldn't load the image.")).toBeNull()
   })
 
   it('ignores a stale neighbour decode after browsing on to a failed image', async () => {
