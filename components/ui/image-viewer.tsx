@@ -242,13 +242,18 @@ function ImageViewerDialog({
     setDragX(0)
   }
 
-  const applyTransform = useCallback((next: ViewTransform) => {
+  const applyTransform = useCallback((next: ViewTransform, options?: { fromPinch?: boolean }) => {
     transformRef.current = next
     setTransform(next)
     // Rebase an active pinch on the new transform and finger positions, so a
     // keyboard, button or wheel zoom during the pinch is not undone.
     const pinchGesture = gesture.current
-    if (pinchGesture?.kind === 'pinch' && pinchGesture.pinch && pointers.current.size >= 2) {
+    if (
+      !options?.fromPinch &&
+      pinchGesture?.kind === 'pinch' &&
+      pinchGesture.pinch &&
+      pointers.current.size >= 2
+    ) {
       const [a, b] = Array.from(pointers.current.values())
       pinchGesture.pinch = {
         transform: next,
@@ -464,7 +469,8 @@ function ImageViewerDialog({
           },
           size.container,
           size.content
-        )
+        ),
+        { fromPinch: true }
       )
       return
     }

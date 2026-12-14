@@ -495,4 +495,21 @@ describe('ImageViewer', () => {
     expect(current.querySelectorAll('img[src="/a.png.thumb"]')).toHaveLength(1)
     expect(screen.queryByTestId("placeholder")).toBeNull()
   })
+
+  it('returns to the fitted size when a pinch in and back out ends where it started', () => {
+    const { surface, image } = setup()
+    measurable(surface, image)
+    const zoom = () => screen.getByRole('button', { name: 'Reset zoom' }).textContent
+    const finger = (id: number, x: number) => ({ pointerId: id, pointerType: 'touch', clientX: x, clientY: 300, button: 0 })
+    fireEvent.pointerDown(surface, finger(1, 340))
+    fireEvent.pointerDown(surface, finger(2, 460))
+    fireEvent.pointerMove(surface, finger(1, 370))
+    fireEvent.pointerMove(surface, finger(2, 430))
+    fireEvent.pointerMove(surface, finger(1, 340))
+    fireEvent.pointerMove(surface, finger(2, 460))
+    expect(zoom()).toBe('100%')
+    fireEvent.pointerMove(surface, finger(1, 280))
+    fireEvent.pointerMove(surface, finger(2, 520))
+    expect(zoom()).toBe('200%')
+  })
 })
