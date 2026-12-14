@@ -889,15 +889,20 @@ const SlideImage = memo(function SlideImage({
   const retriedAfterPreloadFailure = useRef(false)
   const decodeThenReveal = (image: HTMLImageElement) => {
     decodePending.current = true
-    image
-      .decode()
-      .catch(() => {})
-      .then(() => {
+    image.decode().then(
+      () => {
         decodePending.current = false
         setDecoded(true)
         // Only the slide that is still on screen may update the viewer status.
         if (wasCurrent.current && activeImageRef.current === image) setStatus('ready')
-      })
+      },
+      () => {
+        // A decode failure (e.g. EncodingError) means the image cannot be shown.
+        decodePending.current = false
+        setFailed(true)
+        if (wasCurrent.current && activeImageRef.current === image) setStatus('error')
+      }
+    )
   }
 
   const setImage = useCallback(
