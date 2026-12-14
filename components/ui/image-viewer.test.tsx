@@ -454,16 +454,19 @@ describe('ImageViewer', () => {
     expect(scale(image.parentElement!.style.transform)).toBe(scale(zoomed))
   })
 
-  it('leaves the current thumbnail to the placeholder while the current image loads', () => {
+  it('shows the current thumbnail once while the current image loads, even with a placeholder', () => {
     const props = {
       open: true,
       items: items.map(item => ({ ...item, previewSrc: item.src + '.thumb' })),
       onIndexChange: vi.fn(),
       onClose: vi.fn(),
       title: 'MNQ',
+      renderPlaceholder: ({ status }: { status: string }) =>
+        status === "loading" ? <span data-testid="placeholder" /> : null,
     }
     render(<ImageViewer {...props} index={0} />)
     const current = document.querySelector('img[src="/a.png"]')!.parentElement!
-    expect(current.querySelectorAll('img[src="/a.png.thumb"]')).toHaveLength(0)
+    expect(current.querySelectorAll('img[src="/a.png.thumb"]')).toHaveLength(1)
+    expect(screen.queryByTestId("placeholder")).toBeNull()
   })
 })

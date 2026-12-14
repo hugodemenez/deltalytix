@@ -101,6 +101,8 @@ type Gesture = {
   /** True once a second finger touched, so the release is never a tap. */
   multiTouch: boolean
   pinch?: PinchStart
+  /** Last pointer position while panning, for incremental pan deltas. */
+  last?: Point
 }
 
 /**
@@ -176,6 +178,7 @@ function ImageViewerDialog({
   // neighbours show the same image in a two-item gallery.
   const [position, setPosition] = useState(0)
   const [swipeDirection, setSwipeDirection] = useState(0)
+  const [jumpCut, setJumpCut] = useState(false)
   const attachImage = useCallback((image: HTMLImageElement | null) => {
     imageRef.current = image
     // A preloaded slide may have fired its load event while offscreen.
@@ -185,12 +188,24 @@ function ImageViewerDialog({
   // Identify the shown image by position and URL: two entries may share a URL.
   const imageKey = index + ':' + item.src
   const [shownKey, setShownKey] = useState(imageKey)
+  const [shownIndex, setShownIndex] = useState(index)
 
   // Reset zoom and let the incoming image ref pick up any completed preload.
   if (shownKey !== imageKey) {
     setShownKey(imageKey)
-    setPosition(position + swipeDirection)
+    // Move the track by the browse direction so the incoming neighbour stays
+    // mounted, whether the change came from a swipe, a button, a key or a thumbnail.
+    let shift = swipeDirection
+    if (shift === 0 && total > 1 && shownIndex !== index) {
+      if ((shownIndex + 1) % total === index) shift = 1
+      else if ((shownIndex - 1 + total) % total === index) shift = -1
+    }
+    setShownIndex(index)
+    setPosition(position + shift)
     setSwipeDirection(0)
+    // Browsing without a swipe jumps straight to the fitted slide (no zoom or slide animation).
+    if (swipeDirection === 0) setJumpCut(true)
+    else if (jumpCut) setJumpCut(false)
     setInteracting(false)
     setStatus('loading')
     setTransform(IDENTITY_TRANSFORM)
@@ -211,6 +226,12 @@ function ImageViewerDialog({
   useEffect(() => {
     return () => window.clearTimeout(tapTimer.current)
   }, [])
+  // Re-enable transitions after a jump cut has painted.
+  useEffect(() => {
+    if (!jumpCut) return
+    const frame = requestAnimationFrame(() => setJumpCut(false))
+    return () => cancelAnimationFrame(frame)
+  }, [jumpCut, imageKey])
 
   // Drop any in-flight gesture and tap history when the image changes, so a
   // finger that is still down cannot restore the previous image's zoom.
@@ -402,9 +423,7 @@ function ImageViewerDialog({
       window.clearTimeout(tapTimer.current)
       if (transformRef.current.scale > MIN_SCALE) {
         active.kind = 'pan'
-        // Pan from the live transform: wheel or buttons may have zoomed since pointer-down.
-        active.startTransform = transformRef.current
-        active.start = { x: event.clientX, y: event.clientY }
+        active.last = active.start
       } else if (active.pointerType !== 'mouse' && Math.abs(delta.x) > Math.abs(delta.y)) {
         active.kind = 'swipe'
       } else active.kind = 'none'
@@ -412,12 +431,16 @@ function ImageViewerDialog({
     if (active.kind === 'pan') {
       const size = measure()
       if (!size) return
+      // Apply incremental deltas to the live transform, so wheel zoom during a pan sticks.
+      const last = active.last ?? active.start
+      const live = transformRef.current
+      active.last = { x: event.clientX, y: event.clientY }
       applyTransform(
         clampTransform(
           {
-            scale: active.startTransform.scale,
-            x: active.startTransform.x + delta.x,
-            y: active.startTransform.y + delta.y,
+            scale: live.scale,
+            x: live.x + event.clientX - last.x,
+            y: live.y + event.clientY - last.y,
           },
           size.container,
           size.content
@@ -443,6 +466,7 @@ function ImageViewerDialog({
       if (remaining) {
         // One finger is still down: keep panning from where it is now.
         beginSingle(remaining, active.pointerType, true, event.timeStamp)
+      if (gesture.current) gesture.current.last = remaining
         return
       }
       lastTap.current = null
@@ -544,8 +568,14 @@ function ImageViewerDialog({
   const zoomed = transform.scale > MIN_SCALE
   const canZoom = status === 'ready'
   const counter = description ?? t('imageViewer.description', { current: index + 1, total })
+  // The current slide paints its own previewSrc while loading, so the
+  // placeholder would draw the same thumbnail twice.
+  const slideShowsPreview =
+    status === 'loading' && !!item.previewSrc && item.previewSrc !== item.src
   const placeholder =
-    status !== 'ready' ? renderPlaceholder?.({ status, alt: item.alt }) : null
+    status !== 'ready' && !slideShowsPreview
+      ? renderPlaceholder?.({ status, alt: item.alt })
+      : null
   const chromeClass = chromeVisible ? undefined : 'hidden'
 
   return (
@@ -620,7 +650,7 @@ function ImageViewerDialog({
                     aria-hidden={!current}
                     className={cn(
                       'absolute inset-0 flex items-center justify-center',
-                      !interacting && 'motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out'
+                      !interacting && !jumpCut && 'motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out'
                     )}
                     style={{
                       transform: `translate3d(calc(${offset * 100}% + ${view.x + dragX + offset * SLIDE_GAP}px), ${view.y}px, 0) scale(${view.scale})`,
@@ -632,6 +662,7 @@ function ImageViewerDialog({
                         slide={slide}
                         current={current}
                         ready={current && status === 'ready'}
+                        status={current ? status : 'loading'}
                         attachImage={attachImage}
                         activeImageRef={imageRef}
                         setStatus={setStatus}
@@ -754,6 +785,7 @@ const SlideImage = memo(function SlideImage({
   slide,
   current,
   ready,
+  status,
   attachImage,
   activeImageRef,
   setStatus,
@@ -761,6 +793,7 @@ const SlideImage = memo(function SlideImage({
   slide: ImageViewerItem
   current: boolean
   ready: boolean
+  status: ImageViewerStatus
   attachImage: (image: HTMLImageElement | null) => void
   activeImageRef: { readonly current: HTMLImageElement | null }
   setStatus: (status: ImageViewerStatus) => void
@@ -771,9 +804,6 @@ const SlideImage = memo(function SlideImage({
   const imageEl = useRef<HTMLImageElement | null>(null)
   const decodePending = useRef(false)
   const wasCurrent = useRef(current)
-  // Set when a neighbour is promoted while its decode is pending, so its
-  // thumbnail stays visible until the full image is decoded.
-  const [promotedPending, setPromotedPending] = useState(false)
   const setImage = useCallback(
     (image: HTMLImageElement | null) => {
       imageEl.current = image
@@ -794,14 +824,13 @@ const SlideImage = memo(function SlideImage({
       setFailed(true)
       setStatus('error')
     } else if (decodePending.current) {
-      setPromotedPending(true)
       setStatus('loading')
     }
   }, [current, failed, setStatus])
 
   return (
     <>
-      {!decoded && !failed && (!current || promotedPending) && slide.previewSrc && slide.previewSrc !== slide.src && (
+      {!decoded && (!current || status === 'loading') && slide.previewSrc && slide.previewSrc !== slide.src && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={slide.previewSrc}
@@ -820,7 +849,9 @@ const SlideImage = memo(function SlideImage({
         decoding="async"
         fetchPriority={current ? 'high' : 'low'}
         className={cn(
-          'pointer-events-none max-h-full max-w-full object-contain',
+          // Fill the stage like the previewSrc thumbnail and beta's lightbox, so a
+          // small screenshot does not change size when the full image arrives.
+          'pointer-events-none absolute inset-0 size-full object-contain',
           !decoded && !ready && 'opacity-0'
         )}
         onLoad={({ currentTarget }) => {
