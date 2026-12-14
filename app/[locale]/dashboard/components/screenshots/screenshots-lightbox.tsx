@@ -111,8 +111,8 @@ export function ScreenshotsLightbox({
       title={instrument}
       headerExtras={
         <span className="inline-flex min-w-0 shrink items-center gap-2 whitespace-nowrap">
-          // Hidden on narrow phones so the P&L and counter stay readable; the outcome
-          // colour is still shown on the P&L itself.
+          {/* Hidden on narrow phones so the P&L and counter stay readable; the outcome
+              colour is still shown on the P&L itself. */}
           <Badge className={cn('max-sm:hidden', OUTCOME_BADGE_CLASSES[entry.outcome])}>
             {t(outcomeLabelKey(entry.outcome))}
           </Badge>
