@@ -361,6 +361,9 @@ function ImageViewerDialog({
     window.clearTimeout(tapTimer.current)
     setInteracting(true)
     if (pointers.current.size === 2) {
+      // A second finger interrupts a swipe; put the track back in place.
+      if (gesture.current?.kind === 'swipe') setDragX(0)
+      lastTap.current = null
       if (statusRef.current === 'ready') beginPinch(event.timeStamp)
       else gesture.current = { ...(gesture.current as Gesture), kind: 'none', multiTouch: true }
     } else {
@@ -394,6 +397,9 @@ function ImageViewerDialog({
 
     const delta = { x: event.clientX - active.start.x, y: event.clientY - active.start.y }
     if (active.kind === 'pending' && Math.hypot(delta.x, delta.y) > MOVE_THRESHOLD) {
+      // Any drag breaks a tap sequence, so it cannot pair with a later tap.
+      lastTap.current = null
+      window.clearTimeout(tapTimer.current)
       if (transformRef.current.scale > MIN_SCALE) active.kind = 'pan'
       else if (active.pointerType !== 'mouse' && Math.abs(delta.x) > Math.abs(delta.y)) {
         active.kind = 'swipe'
@@ -444,7 +450,9 @@ function ImageViewerDialog({
 
     gesture.current = null
     setInteracting(false)
-    snapBackIfNearlyFitted()
+    // Only a pinch that ends near the fitted size snaps back; a tap or click
+    // must not undo a small wheel / button zoom.
+    if (dragX !== 0) setDragX(0)
     const point = { x: event.clientX, y: event.clientY }
     const delta = { x: point.x - active.start.x, y: point.y - active.start.y }
     const elapsed = event.timeStamp - active.startTime
@@ -750,10 +758,39 @@ const SlideImage = memo(function SlideImage({
   attachImage: (image: HTMLImageElement | null) => void
   setStatus: (status: ImageViewerStatus) => void
 }) {
-  const [loaded, setLoaded] = useState(false)
+  // `decoded`: the full image has loaded and, for neighbours, finished decoding.
+  const [decoded, setDecoded] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const imageEl = useRef<HTMLImageElement | null>(null)
+  const decodePending = useRef(false)
+  const wasCurrent = useRef(current)
+  const setImage = useCallback(
+    (image: HTMLImageElement | null) => {
+      imageEl.current = image
+      if (current) attachImage(image)
+    },
+    [current, attachImage]
+  )
+
+  // A neighbour promoted by a swipe keeps its node. If its decode is still
+  // pending, wait for it before calling the image ready; if it had already
+  // failed offscreen, surface the error (and retry) now.
+  useEffect(() => {
+    const promoted = current && !wasCurrent.current
+    wasCurrent.current = current
+    if (!promoted) return
+    const image = imageEl.current
+    if (failed || (image?.complete && !image.naturalWidth && image.getAttribute('src'))) {
+      setFailed(true)
+      setStatus('error')
+    } else if (decodePending.current) {
+      setStatus('loading')
+    }
+  }, [current, failed, setStatus])
+
   return (
     <>
-      {!current && !loaded && slide.previewSrc && slide.previewSrc !== slide.src && (
+      {!decoded && !(current && failed) && slide.previewSrc && slide.previewSrc !== slide.src && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={slide.previewSrc}
@@ -764,7 +801,7 @@ const SlideImage = memo(function SlideImage({
       )}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        ref={current ? attachImage : undefined}
+        ref={setImage}
         src={slide.src}
         alt={current ? slide.alt : ''}
         draggable={false}
@@ -773,19 +810,30 @@ const SlideImage = memo(function SlideImage({
         fetchPriority={current ? 'high' : 'low'}
         className={cn(
           'pointer-events-none max-h-full max-w-full object-contain',
-          !loaded && !ready && 'opacity-0'
+          !decoded && !ready && 'opacity-0'
         )}
         onLoad={({ currentTarget }) => {
-          if (current) {
-            setStatus('ready')
-          } else if (currentTarget.decode) {
+          if (!current && currentTarget.decode) {
             // Decode offscreen so the first drag doesn't have to do it.
-            currentTarget.decode().catch(() => {}).then(() => setLoaded(true))
+            decodePending.current = true
+            currentTarget
+              .decode()
+              .catch(() => {})
+              .then(() => {
+                decodePending.current = false
+                setDecoded(true)
+                if (wasCurrent.current) setStatus('ready')
+              })
             return
           }
-          setLoaded(true)
+          if (current) setStatus('ready')
+          setDecoded(true)
         }}
-        onError={current ? () => setStatus('error') : undefined}
+        onError={() => {
+          decodePending.current = false
+          setFailed(true)
+          if (current) setStatus('error')
+        }}
       />
     </>
   )

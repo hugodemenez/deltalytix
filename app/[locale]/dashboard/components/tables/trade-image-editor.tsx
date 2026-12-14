@@ -69,10 +69,13 @@ export function TradeImageEditor({ trade, tradeIds }: TradeImageEditorProps) {
   });
 
   // Use new images array if available, otherwise fall back to legacy fields
-  const imageArray =
+  // `trade` is untyped, so pin the list to string[] for the keyed entries below.
+  const imageArray: string[] =
     trade.images && trade.images.length > 0
       ? trade.images
-      : [trade.imageBase64, trade.imageBase64Second].filter(Boolean);
+      : [trade.imageBase64, trade.imageBase64Second].filter(
+          (image: unknown): image is string => Boolean(image),
+        );
   // Images can be removed while the viewer is open; never point past the end.
   const activeImageIndex = Math.min(
     selectedImageIndex,
