@@ -891,12 +891,16 @@ const SlideImage = memo(function SlideImage({
     decodePending.current = true
     image.decode().then(
       () => {
+        // Ignore results from an element that a retry has since replaced.
+        if (imageEl.current !== image) return
         decodePending.current = false
         setDecoded(true)
         // Only the slide that is still on screen may update the viewer status.
         if (wasCurrent.current && activeImageRef.current === image) setStatus('ready')
       },
       () => {
+        // Ignore results from an element that a retry has since replaced.
+        if (imageEl.current !== image) return
         // A decode failure (e.g. EncodingError) means the image cannot be shown.
         decodePending.current = false
         setFailed(true)
