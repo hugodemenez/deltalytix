@@ -465,6 +465,8 @@ describe('Screenshots gallery widget', () => {
     expect(reloaded).not.toBe(original)
     expect(reloaded.getAttribute('src')).toBe(originalUrl)
     fireEvent.load(reloaded)
+    // The viewer reveals the image once it has decoded.
+    await act(async () => {})
     expect(dialog.queryByText(error)).toBeNull()
     expect(reloaded.classList.contains('opacity-0')).toBe(false)
   })

@@ -94,6 +94,10 @@ const BUTTON_STEP = 1.5
 const MOVE_THRESHOLD = 8
 const SLIDE_GAP = 12
 
+function supportsDecode(image: HTMLImageElement): boolean {
+  return typeof image.decode === 'function'
+}
+
 /** Midpoint of two pointers, relative to the centre of the stage. */
 function centerOf(surface: HTMLElement | null, a: Point, b: Point): Point {
   const rect = surface?.getBoundingClientRect()
@@ -211,7 +215,11 @@ function ImageViewerDialog({
   const attachImage = useCallback((image: HTMLImageElement | null) => {
     imageRef.current = image
     // A preloaded slide may have fired its load event while offscreen.
-    if (image?.complete) setStatus(image.naturalWidth ? 'ready' : 'error')
+    // Images that can decode asynchronously are marked ready by their slide
+    // once decoding finishes, so the preview stays until the picture can paint.
+    if (image?.complete && (!image.naturalWidth || !supportsDecode(image))) {
+      setStatus(image.naturalWidth ? 'ready' : 'error')
+    }
   }, [])
 
   // Identify the shown image by position and URL: two entries may share a URL.
@@ -879,11 +887,31 @@ const SlideImage = memo(function SlideImage({
   // Bumped to re-request an image that failed while it was an offscreen neighbour.
   const [attempt, setAttempt] = useState(0)
   const retriedAfterPreloadFailure = useRef(false)
+  const decodeThenReveal = (image: HTMLImageElement) => {
+    decodePending.current = true
+    image
+      .decode()
+      .catch(() => {})
+      .then(() => {
+        decodePending.current = false
+        setDecoded(true)
+        // Only the slide that is still on screen may update the viewer status.
+        if (wasCurrent.current && activeImageRef.current === image) setStatus('ready')
+      })
+  }
+
   const setImage = useCallback(
     (image: HTMLImageElement | null) => {
       imageEl.current = image
-      if (current) attachImage(image)
+      if (!current) return
+      attachImage(image)
+      // A cached image attached as current may already be loaded but not decoded.
+      if (image?.complete && image.naturalWidth && supportsDecode(image) && !decodePending.current) {
+        decodeThenReveal(image)
+      }
     },
+    // decodeThenReveal only uses refs and stable setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [current, attachImage]
   )
 
@@ -908,7 +936,11 @@ const SlideImage = memo(function SlideImage({
       }
     } else if (decodePending.current) {
       setStatus('loading')
+    } else if (!decoded && image?.complete && image.naturalWidth && supportsDecode(image)) {
+      setStatus('loading')
+      decodeThenReveal(image)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current, failed, setStatus])
 
   return (
@@ -950,18 +982,10 @@ const SlideImage = memo(function SlideImage({
           !decoded && !ready && 'opacity-0'
         )}
         onLoad={({ currentTarget }) => {
-          if (!current && currentTarget.decode) {
-            // Decode offscreen so the first drag doesn't have to do it.
-            decodePending.current = true
-            currentTarget
-              .decode()
-              .catch(() => {})
-              .then(() => {
-                decodePending.current = false
-                setDecoded(true)
-                // Only the slide that is still on screen may update the viewer status.
-                if (wasCurrent.current && activeImageRef.current === currentTarget) setStatus('ready')
-              })
+          if (supportsDecode(currentTarget)) {
+            // Wait for decoding so the preview stays until the picture can paint.
+            // Neighbours also decode offscreen so the first drag doesn't have to do it.
+            decodeThenReveal(currentTarget)
             return
           }
           if (current) setStatus('ready')

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/locales/en'
 import { ImageViewer, type ImageViewerProps } from './image-viewer'
 
@@ -17,7 +17,7 @@ const items = [
   { src: '/c.png', alt: 'Chart C' },
 ]
 
-function setup(overrides: Partial<ImageViewerProps> = {}) {
+async function setup(overrides: Partial<ImageViewerProps> = {}) {
   const onIndexChange = vi.fn()
   const onClose = vi.fn()
   render(
@@ -36,6 +36,7 @@ function setup(overrides: Partial<ImageViewerProps> = {}) {
   const image = screen.getByRole('img', { name: items[overrides.index ?? 0].alt })
   const surface = image.parentElement!.parentElement!
   fireEvent.load(image)
+  await finishDecoding()
   return { onIndexChange, onClose, dialog, image, surface }
 }
 
@@ -46,10 +47,24 @@ function swipe(surface: Element, from: number, to: number, pointerType = 'touch'
   fireEvent.pointerUp(surface, { pointerId: 1, pointerType, clientX: to, clientY: 304 })
 }
 
-afterEach(cleanup)
+const originalDecode = HTMLImageElement.prototype.decode
+
+beforeEach(() => {
+  // Resolve decodes on demand so tests can observe the state before decoding finishes.
+  HTMLImageElement.prototype.decode = vi.fn(() => Promise.resolve())
+})
+
+async function finishDecoding() {
+  await act(async () => {})
+}
+
+afterEach(() => {
+  cleanup()
+  HTMLImageElement.prototype.decode = originalDecode
+})
 
 describe('ImageViewer', () => {
-  it('renders nothing while closed or when the index is out of range', () => {
+  it('renders nothing while closed or when the index is out of range', async () => {
     const { rerender } = render(
       <ImageViewer open={false} items={items} index={0} onIndexChange={vi.fn()} onClose={vi.fn()} title="MNQ" />
     )
@@ -60,8 +75,8 @@ describe('ImageViewer', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('is a fullscreen dialog whose controls are outside the image stage', () => {
-    const { dialog, surface } = setup()
+  it('is a fullscreen dialog whose controls are outside the image stage', async () => {
+    const { dialog, surface } = await setup()
     expect(dialog.className).toContain('h-dvh')
     expect(dialog.className).toContain('inset-x-0')
     expect(surface.className).toContain('touch-none')
@@ -73,39 +88,39 @@ describe('ImageViewer', () => {
     expect(screen.getByText('Footer details')).toBeTruthy()
   })
 
-  it('browses with the toolbar buttons and wraps around', () => {
-    const { onIndexChange } = setup()
+  it('browses with the toolbar buttons and wraps around', async () => {
+    const { onIndexChange } = await setup()
     fireEvent.click(screen.getByRole('button', { name: 'Next image' }))
     expect(onIndexChange).toHaveBeenLastCalledWith(1)
     fireEvent.click(screen.getByRole('button', { name: 'Previous image' }))
     expect(onIndexChange).toHaveBeenLastCalledWith(2)
   })
 
-  it('browses with the arrow keys', () => {
-    const { dialog, onIndexChange } = setup({ index: 1 })
+  it('browses with the arrow keys', async () => {
+    const { dialog, onIndexChange } = await setup({ index: 1 })
     fireEvent.keyDown(dialog, { key: 'ArrowRight' })
     expect(onIndexChange).toHaveBeenLastCalledWith(2)
     fireEvent.keyDown(dialog, { key: 'ArrowLeft' })
     expect(onIndexChange).toHaveBeenLastCalledWith(0)
   })
 
-  it('closes with Escape and the close button', () => {
-    const { dialog, onClose } = setup()
+  it('closes with Escape and the close button', async () => {
+    const { dialog, onClose } = await setup()
     fireEvent.keyDown(dialog, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(onClose).toHaveBeenCalledTimes(2)
   })
 
-  it('swipes left for the next image and right for the previous one on touch', () => {
-    const { surface, onIndexChange } = setup()
+  it('swipes left for the next image and right for the previous one on touch', async () => {
+    const { surface, onIndexChange } = await setup()
     swipe(surface, 300, 120)
     expect(onIndexChange).toHaveBeenLastCalledWith(1)
     swipe(surface, 100, 300)
     expect(onIndexChange).toHaveBeenLastCalledWith(2)
   })
 
-  it('preloads only the two neighbours at low priority and reuses them after a swipe', () => {
+  it('preloads only the two neighbours at low priority and reuses them after a swipe', async () => {
     const gallery = [...items, { src: '/d.png', alt: 'Chart D' }]
     const props = { open: true, items: gallery, onIndexChange: vi.fn(), onClose: vi.fn(), title: 'MNQ' }
     const { rerender } = render(<ImageViewer {...props} index={0} />)
@@ -126,12 +141,13 @@ describe('ImageViewer', () => {
   })
 
   it('keeps the neighbour thumbnail visible until the original has decoded', async () => {
-    const { surface } = setup({ items: items.map(item => ({ ...item, previewSrc: item.src + '.thumb' })) })
+    const { surface } = await setup({ items: items.map(item => ({ ...item, previewSrc: item.src + '.thumb' })) })
     const incoming = surface.querySelector<HTMLImageElement>('img[src="/b.png"]')!
     let finish!: () => void
     const decoded = new Promise<void>(resolve => { finish = resolve })
     incoming.decode = vi.fn(() => decoded)
     fireEvent.load(incoming)
+    await finishDecoding()
     expect(incoming.decode).toHaveBeenCalledOnce()
     expect(surface.querySelector('img[src="/b.png.thumb"]')).toBeTruthy()
     await act(async () => { finish() })
@@ -139,8 +155,8 @@ describe('ImageViewer', () => {
     expect(incoming.classList.contains('opacity-0')).toBe(false)
   })
 
-  it('moves both neighbours with the finger and snaps back on cancellation', () => {
-    const { surface, image, onIndexChange } = setup()
+  it('moves both neighbours with the finger and snaps back on cancellation', async () => {
+    const { surface, image, onIndexChange } = await setup()
     const previous = surface.querySelector('img[src="/c.png"]')!.parentElement!
     const next = surface.querySelector('img[src="/b.png"]')!.parentElement!
     const pointer = { pointerId: 1, pointerType: 'touch', clientY: 100 }
@@ -156,7 +172,7 @@ describe('ImageViewer', () => {
     expect(onIndexChange).not.toHaveBeenCalled()
   })
 
-  it.each([[-1, 0], [1, 2]])('keeps the incoming slide mounted for direction %i', (direction, slot) => {
+  it.each([[-1, 0], [1, 2]])('keeps the incoming slide mounted for direction %i', async (direction, slot) => {
     const props = { open: true, items: items.slice(0, 2), onIndexChange: vi.fn(), onClose: vi.fn(), title: 'MNQ' }
     const { rerender } = render(<ImageViewer {...props} index={0} />)
     const surface = screen.getByRole('img').parentElement!.parentElement!
@@ -165,19 +181,20 @@ describe('ImageViewer', () => {
     swipe(surface, 200, 200 - direction * 150)
     expect(props.onIndexChange).toHaveBeenCalledWith(1)
     rerender(<ImageViewer {...props} index={1} />)
+    await finishDecoding()
     expect(screen.getByRole('img', { name: 'Chart B' })).toBe(incoming)
     expect(incoming.classList.contains('opacity-0')).toBe(false)
     expect(incoming.parentElement!.style.transform).toContain('0% + 0px')
   })
 
-  it('does not browse on a short drag or a mouse drag', () => {
-    const { surface, onIndexChange } = setup()
+  it('does not browse on a short drag or a mouse drag', async () => {
+    const { surface, onIndexChange } = await setup()
     swipe(surface, 200, 190)
     swipe(surface, 300, 100, 'mouse')
     expect(onIndexChange).not.toHaveBeenCalled()
   })
 
-  it('reloads the image element when browsing to an entry that shares its URL', () => {
+  it('reloads the image element when browsing to an entry that shares its URL', async () => {
     const shared = [
       { src: '/same.png', alt: 'First' },
       { src: '/same.png', alt: 'Second' },
@@ -186,6 +203,7 @@ describe('ImageViewer', () => {
     const { rerender } = render(<ImageViewer {...props} index={0} />)
     const first = screen.getByRole('img', { name: 'First' })
     fireEvent.load(first)
+    await finishDecoding()
     expect(first.classList.contains('opacity-0')).toBe(false)
 
     rerender(<ImageViewer {...props} index={1} />)
@@ -193,28 +211,29 @@ describe('ImageViewer', () => {
     expect(second).not.toBe(first)
     expect(second.classList.contains('opacity-0')).toBe(true)
     fireEvent.load(second)
+    await finishDecoding()
     expect(second.classList.contains('opacity-0')).toBe(false)
   })
 
-  it('does not offer browsing for a single image', () => {
-    const { surface, onIndexChange } = setup({ items: [items[0]] })
+  it('does not offer browsing for a single image', async () => {
+    const { surface, onIndexChange } = await setup({ items: [items[0]] })
     expect(screen.queryByRole('button', { name: 'Next image' })).toBeNull()
     swipe(surface, 300, 100)
     expect(onIndexChange).not.toHaveBeenCalled()
   })
 
-  it('shows a retry action when the image fails to load', () => {
-    const { image } = setup()
+  it('shows a retry action when the image fails to load', async () => {
+    const { image } = await setup()
     fireEvent.error(image)
     expect(screen.getByText("Couldn't load the image.")).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(screen.getByRole('img', { name: 'Chart A' })).toBeTruthy()
   })
 
-  it('hides the chrome when a touch tap is not followed by a second tap', () => {
+  it('hides the chrome when a touch tap is not followed by a second tap', async () => {
     vi.useFakeTimers()
     try {
-      const { surface } = setup()
+      const { surface } = await setup()
       const header = screen.getByRole('heading', { name: 'MNQ' }).closest('header')!
       fireEvent.pointerDown(surface, { pointerId: 1, pointerType: 'touch', clientX: 100, clientY: 100, button: 0 })
       fireEvent.pointerUp(surface, { pointerId: 1, pointerType: 'touch', clientX: 100, clientY: 100 })
@@ -227,7 +246,7 @@ describe('ImageViewer', () => {
     }
   })
 
-  it('applies footerClassName and resets footer scroll when changing images', () => {
+  it('applies footerClassName and resets footer scroll when changing images', async () => {
     const props = {
       open: true,
       items,
@@ -246,10 +265,10 @@ describe('ImageViewer', () => {
     expect(footer.scrollTop).toBe(0)
   })
 
-  it('toggles zoom on a normal desktop double click and a touch double tap with a slower second press', () => {
+  it('toggles zoom on a normal desktop double click and a touch double tap with a slower second press', async () => {
     vi.useFakeTimers()
     try {
-      const { surface, image } = setup()
+      const { surface, image } = await setup()
       Object.defineProperties(surface, {
         clientWidth: { value: 800, configurable: true },
         clientHeight: { value: 600, configurable: true },
@@ -293,12 +312,13 @@ describe('ImageViewer', () => {
     }
   })
 
-  it('mounts a fresh fitted slide wrapper when browsing away from a zoomed image', () => {
+  it('mounts a fresh fitted slide wrapper when browsing away from a zoomed image', async () => {
     const props = { open: true, items, onIndexChange: vi.fn(), onClose: vi.fn(), title: 'MNQ' }
     const { rerender } = render(<ImageViewer {...props} index={0} />)
     const first = screen.getByRole('img', { name: 'Chart A' })
     const surface = first.parentElement!.parentElement!
     fireEvent.load(first)
+    await finishDecoding()
     Object.defineProperties(surface, {
       clientWidth: { value: 800, configurable: true },
       clientHeight: { value: 600, configurable: true },
@@ -334,7 +354,7 @@ describe('ImageViewer', () => {
     fireEvent.pointerUp(surface, { pointerId: 1, pointerType, clientX: x, clientY: 200, button: 0 })
   }
 
-  it('recentres the swipe track when a second finger interrupts a swipe while loading', () => {
+  it('recentres the swipe track when a second finger interrupts a swipe while loading', async () => {
     const props = { open: true, items, onIndexChange: vi.fn(), onClose: vi.fn(), title: 'MNQ' }
     render(<ImageViewer {...props} index={0} />)
     // Do not load the current image: it is still loading.
@@ -351,8 +371,8 @@ describe('ImageViewer', () => {
     expect(props.onIndexChange).not.toHaveBeenCalled()
   })
 
-  it('does not pair taps separated by a short swipe into a double tap', () => {
-    const { surface, image } = setup()
+  it('does not pair taps separated by a short swipe into a double tap', async () => {
+    const { surface, image } = await setup()
     measurable(surface, image)
     const pointer = { pointerId: 1, pointerType: 'touch', clientY: 200 }
     tap(surface, 'touch')
@@ -364,8 +384,8 @@ describe('ImageViewer', () => {
     expect(screen.getByRole('button', { name: 'Reset zoom' }).textContent).toBe('100%')
   })
 
-  it('keeps a small wheel zoom after a single click', () => {
-    const { surface, image } = setup()
+  it('keeps a small wheel zoom after a single click', async () => {
+    const { surface, image } = await setup()
     measurable(surface, image)
     fireEvent.wheel(surface, { deltaY: -20 })
     const zoom = screen.getByRole('button', { name: 'Reset zoom' }).textContent!
@@ -385,12 +405,14 @@ describe('ImageViewer', () => {
     const { rerender } = render(<ImageViewer {...props} index={0} />)
     const first = screen.getByRole('img', { name: 'Chart A' })
     fireEvent.load(first)
+    await finishDecoding()
     const surface = first.parentElement!.parentElement!
     const incoming = surface.querySelector<HTMLImageElement>('img[src="/b.png"]')!
     let finish!: () => void
     const decoded = new Promise<void>(resolve => { finish = resolve })
     incoming.decode = vi.fn(() => decoded)
     fireEvent.load(incoming)
+    await finishDecoding()
     Object.defineProperties(incoming, { complete: { value: true }, naturalWidth: { value: 800 } })
 
     swipe(surface, 300, 100)
@@ -404,11 +426,12 @@ describe('ImageViewer', () => {
     expect(incoming.classList.contains('opacity-0')).toBe(false)
   })
 
-  it('shows the retry action when a neighbour that failed offscreen becomes current', () => {
+  it('shows the retry action when a neighbour that failed offscreen becomes current', async () => {
     const props = { open: true, items, onIndexChange: vi.fn(), onClose: vi.fn(), title: 'MNQ' }
     const { rerender } = render(<ImageViewer {...props} index={0} />)
     const first = screen.getByRole('img', { name: 'Chart A' })
     fireEvent.load(first)
+    await finishDecoding()
     const surface = first.parentElement!.parentElement!
     const incoming = surface.querySelector<HTMLImageElement>('img[src="/b.png"]')!
     fireEvent.error(incoming)
@@ -428,11 +451,12 @@ describe('ImageViewer', () => {
     expect(screen.getByText("Couldn't load the image.")).toBeTruthy()
   })
 
-  it('shows a neighbour that failed offscreen once its foreground retry loads', () => {
+  it('shows a neighbour that failed offscreen once its foreground retry loads', async () => {
     const props = { open: true, items, onIndexChange: vi.fn(), onClose: vi.fn(), title: 'MNQ' }
     const { rerender } = render(<ImageViewer {...props} index={0} />)
     const first = screen.getByRole('img', { name: 'Chart A' })
     fireEvent.load(first)
+    await finishDecoding()
     const surface = first.parentElement!.parentElement!
     const incoming = surface.querySelector<HTMLImageElement>('img[src="/b.png"]')!
     fireEvent.error(incoming)
@@ -440,6 +464,7 @@ describe('ImageViewer', () => {
     rerender(<ImageViewer {...props} index={1} />)
     const retried = screen.getByRole('img', { name: 'Chart B' })
     fireEvent.load(retried)
+    await finishDecoding()
     expect(retried.classList.contains('opacity-0')).toBe(false)
     expect(screen.queryByText("Couldn't load the image.")).toBeNull()
   })
@@ -449,12 +474,14 @@ describe('ImageViewer', () => {
     const { rerender } = render(<ImageViewer {...props} index={0} />)
     const first = screen.getByRole('img', { name: 'Chart A' })
     fireEvent.load(first)
+    await finishDecoding()
     const surface = first.parentElement!.parentElement!
     const b = surface.querySelector<HTMLImageElement>('img[src="/b.png"]')!
     let finish!: () => void
     const decoded = new Promise<void>(resolve => { finish = resolve })
     b.decode = vi.fn(() => decoded)
     fireEvent.load(b)
+    await finishDecoding()
 
     swipe(surface, 300, 100)
     rerender(<ImageViewer {...props} index={1} />)
@@ -467,8 +494,8 @@ describe('ImageViewer', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
   })
 
-  it('pans from the zoom reached by the wheel while the mouse button is held', () => {
-    const { surface, image } = setup()
+  it('pans from the zoom reached by the wheel while the mouse button is held', async () => {
+    const { surface, image } = await setup()
     measurable(surface, image)
     const pointer = { pointerId: 1, pointerType: 'mouse', clientY: 300, button: 0 }
     fireEvent.pointerDown(surface, { ...pointer, clientX: 400 })
@@ -480,7 +507,7 @@ describe('ImageViewer', () => {
     expect(scale(image.parentElement!.style.transform)).toBe(scale(zoomed))
   })
 
-  it('shows the current thumbnail once while the current image loads, even with a placeholder', () => {
+  it('shows the current thumbnail once while the current image loads, even with a placeholder', async () => {
     const props = {
       open: true,
       items: items.map(item => ({ ...item, previewSrc: item.src + '.thumb' })),
@@ -496,8 +523,8 @@ describe('ImageViewer', () => {
     expect(screen.queryByTestId("placeholder")).toBeNull()
   })
 
-  it('returns to the fitted size when a pinch in and back out ends where it started', () => {
-    const { surface, image } = setup()
+  it('returns to the fitted size when a pinch in and back out ends where it started', async () => {
+    const { surface, image } = await setup()
     measurable(surface, image)
     const zoom = () => screen.getByRole('button', { name: 'Reset zoom' }).textContent
     const finger = (id: number, x: number) => ({ pointerId: id, pointerType: 'touch', clientX: x, clientY: 300, button: 0 })
@@ -511,5 +538,26 @@ describe('ImageViewer', () => {
     fireEvent.pointerMove(surface, finger(1, 280))
     fireEvent.pointerMove(surface, finger(2, 520))
     expect(zoom()).toBe('200%')
+  })
+
+  it('keeps the current preview until the loaded image has decoded', async () => {
+    let finish!: () => void
+    HTMLImageElement.prototype.decode = vi.fn(() => new Promise<void>(resolve => { finish = resolve }))
+    const props = {
+      open: true,
+      items: items.map(item => ({ ...item, previewSrc: item.src + '.thumb' })),
+      onIndexChange: vi.fn(),
+      onClose: vi.fn(),
+      title: 'MNQ',
+    }
+    render(<ImageViewer {...props} index={0} />)
+    const image = document.querySelector<HTMLImageElement>('img[src="/a.png"]')!
+    const slide = image.parentElement!
+    fireEvent.load(image)
+    expect(slide.querySelector('img[src="/a.png.thumb"]')).toBeTruthy()
+    expect(image.classList.contains('opacity-0')).toBe(true)
+    await act(async () => { finish() })
+    expect(slide.querySelector('img[src="/a.png.thumb"]')).toBeNull()
+    expect(image.classList.contains('opacity-0')).toBe(false)
   })
 })
