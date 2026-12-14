@@ -92,6 +92,15 @@ const BUTTON_STEP = 1.5
 const MOVE_THRESHOLD = 8
 const SLIDE_GAP = 12
 
+/** Size of the picture drawn inside a stage-sized object-contain image. */
+function fittedSize(image: HTMLImageElement): Size {
+  const box = { width: image.offsetWidth, height: image.offsetHeight }
+  const { naturalWidth, naturalHeight } = image
+  if (!naturalWidth || !naturalHeight || !box.width || !box.height) return box
+  const fit = Math.min(box.width / naturalWidth, box.height / naturalHeight)
+  return { width: naturalWidth * fit, height: naturalHeight * fit }
+}
+
 type Gesture = {
   kind: 'pending' | 'pan' | 'swipe' | 'pinch' | 'none'
   start: Point
@@ -179,6 +188,14 @@ function ImageViewerDialog({
   const [position, setPosition] = useState(0)
   const [swipeDirection, setSwipeDirection] = useState(0)
   const [jumpCut, setJumpCut] = useState(false)
+  // Signed browse direction requested by the toolbar, keys or a swipe.
+  const [browseDirection, setBrowseDirection] = useState(0)
+  const [failedPreviews, setFailedPreviews] = useState<ReadonlySet<string>>(() => new Set())
+  const onPreviewError = useCallback(
+    (src: string) =>
+      setFailedPreviews((failed) => (failed.has(src) ? failed : new Set(failed).add(src))),
+    []
+  )
   const attachImage = useCallback((image: HTMLImageElement | null) => {
     imageRef.current = image
     // A preloaded slide may have fired its load event while offscreen.
@@ -195,7 +212,7 @@ function ImageViewerDialog({
     setShownKey(imageKey)
     // Move the track by the browse direction so the incoming neighbour stays
     // mounted, whether the change came from a swipe, a button, a key or a thumbnail.
-    let shift = swipeDirection
+    let shift = swipeDirection || browseDirection
     if (shift === 0 && total > 1 && shownIndex !== index) {
       if ((shownIndex + 1) % total === index) shift = 1
       else if ((shownIndex - 1 + total) % total === index) shift = -1
@@ -203,6 +220,7 @@ function ImageViewerDialog({
     setShownIndex(index)
     setPosition(position + shift)
     setSwipeDirection(0)
+    setBrowseDirection(0)
     // Browsing without a swipe jumps straight to the fitted slide (no zoom or slide animation).
     if (swipeDirection === 0) setJumpCut(true)
     else if (jumpCut) setJumpCut(false)
@@ -247,6 +265,8 @@ function ImageViewerDialog({
   const go = useCallback(
     (delta: number) => {
       if (total < 2) return
+      // Remember the signed direction: with two items, previous and next land on the same index.
+      setBrowseDirection(delta > 0 ? 1 : -1)
       onIndexChange((index + delta + total) % total)
     },
     [index, total, onIndexChange]
@@ -257,7 +277,8 @@ function ImageViewerDialog({
     const image = imageRef.current
     if (!surface || !image || statusRef.current !== 'ready') return null
     const container = { width: surface.clientWidth, height: surface.clientHeight }
-    const content = { width: image.offsetWidth, height: image.offsetHeight }
+    // The <img> fills the stage; the visible picture is its object-contain fit.
+    const content = fittedSize(image)
     if (!container.width || !container.height || !content.width || !content.height) {
       // Layout is not measurable yet (e.g. before the first paint).
       return null
@@ -571,7 +592,10 @@ function ImageViewerDialog({
   // The current slide paints its own previewSrc while loading, so the
   // placeholder would draw the same thumbnail twice.
   const slideShowsPreview =
-    status === 'loading' && !!item.previewSrc && item.previewSrc !== item.src
+    status === 'loading' &&
+    !!item.previewSrc &&
+    item.previewSrc !== item.src &&
+    !failedPreviews.has(item.previewSrc)
   const placeholder =
     status !== 'ready' && !slideShowsPreview
       ? renderPlaceholder?.({ status, alt: item.alt })
@@ -663,6 +687,7 @@ function ImageViewerDialog({
                         current={current}
                         ready={current && status === 'ready'}
                         status={current ? status : 'loading'}
+                        onPreviewError={onPreviewError}
                         attachImage={attachImage}
                         activeImageRef={imageRef}
                         setStatus={setStatus}
@@ -786,6 +811,7 @@ const SlideImage = memo(function SlideImage({
   current,
   ready,
   status,
+  onPreviewError,
   attachImage,
   activeImageRef,
   setStatus,
@@ -794,6 +820,7 @@ const SlideImage = memo(function SlideImage({
   current: boolean
   ready: boolean
   status: ImageViewerStatus
+  onPreviewError: (src: string) => void
   attachImage: (image: HTMLImageElement | null) => void
   activeImageRef: { readonly current: HTMLImageElement | null }
   setStatus: (status: ImageViewerStatus) => void
@@ -801,6 +828,7 @@ const SlideImage = memo(function SlideImage({
   // `decoded`: the full image has loaded and, for neighbours, finished decoding.
   const [decoded, setDecoded] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [previewFailed, setPreviewFailed] = useState(false)
   const imageEl = useRef<HTMLImageElement | null>(null)
   const decodePending = useRef(false)
   const wasCurrent = useRef(current)
@@ -830,12 +858,20 @@ const SlideImage = memo(function SlideImage({
 
   return (
     <>
-      {!decoded && (!current || status === 'loading') && slide.previewSrc && slide.previewSrc !== slide.src && (
+      {!decoded &&
+        (!current || status === 'loading') &&
+        slide.previewSrc &&
+        slide.previewSrc !== slide.src &&
+        !previewFailed && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={slide.previewSrc}
           alt=""
           draggable={false}
+          onError={() => {
+            setPreviewFailed(true)
+            onPreviewError(slide.previewSrc!)
+          }}
           className="pointer-events-none absolute inset-0 size-full object-contain"
         />
       )}
