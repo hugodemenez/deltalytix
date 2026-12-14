@@ -94,6 +94,16 @@ const BUTTON_STEP = 1.5
 const MOVE_THRESHOLD = 8
 const SLIDE_GAP = 12
 
+/** Midpoint of two pointers, relative to the centre of the stage. */
+function centerOf(surface: HTMLElement | null, a: Point, b: Point): Point {
+  const rect = surface?.getBoundingClientRect()
+  if (!rect) return { x: 0, y: 0 }
+  return {
+    x: (a.x + b.x) / 2 - (rect.left + rect.width / 2),
+    y: (a.y + b.y) / 2 - (rect.top + rect.height / 2),
+  }
+}
+
 /** Size of the picture drawn inside a stage-sized object-contain image. */
 function fittedSize(image: HTMLImageElement): Size {
   const box = { width: image.offsetWidth, height: image.offsetHeight }
@@ -235,6 +245,17 @@ function ImageViewerDialog({
   const applyTransform = useCallback((next: ViewTransform) => {
     transformRef.current = next
     setTransform(next)
+    // Rebase an active pinch on the new transform and finger positions, so a
+    // keyboard, button or wheel zoom during the pinch is not undone.
+    const pinchGesture = gesture.current
+    if (pinchGesture?.kind === 'pinch' && pinchGesture.pinch && pointers.current.size >= 2) {
+      const [a, b] = Array.from(pointers.current.values())
+      pinchGesture.pinch = {
+        transform: next,
+        center: centerOf(surfaceRef.current, a, b),
+        distance: Math.hypot(a.x - b.x, a.y - b.y),
+      }
+    }
     // Zooming (keys, buttons, wheel) while a finger swipes ends the swipe, so the
     // release cannot browse away and drop the new zoom.
     const active = gesture.current
@@ -910,13 +931,16 @@ const SlideImage = memo(function SlideImage({
         src={slide.src}
         alt={current ? slide.alt : ''}
         draggable={false}
+        onContextMenu={(event) => event.stopPropagation()}
         loading="eager"
         decoding="async"
         fetchPriority={current ? 'high' : 'low'}
         className={cn(
           // Fill the stage like the previewSrc thumbnail and beta's lightbox, so a
           // small screenshot does not change size when the full image arrives.
-          'pointer-events-none absolute inset-0 size-full object-contain',
+          'absolute inset-0 size-full object-contain',
+          // Let the browser offer "Save image" / "Copy image" on the shown image.
+          !(current && ready) && 'pointer-events-none',
           !decoded && !ready && 'opacity-0'
         )}
         onLoad={({ currentTarget }) => {
