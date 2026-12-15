@@ -7,8 +7,14 @@ describe("daily loss limits", () => {
   it("keeps legacy amounts independent of account size", () => {
     expect(dailyLossAmount({ dailyLoss: 550 })).toBe(550)
     expect(formatDailyLoss({ dailyLoss: 550 }, "en")).toBe("$550")
-    expect(formatDailyLoss({ dailyLoss: 0 }, "en")).toBeNull()
     expect(dailyLossAmount({ dailyLoss: null })).toBeNull()
+  })
+
+  it.each(["amount", "percent"] as const)("treats zero in %s mode as no daily limit", (dailyLossUnit) => {
+    const limit = { ...rule, dailyLossUnit, dailyLoss: 0 }
+    expect(dailyLossAmount(limit)).toBeNull()
+    expect(formatDailyLoss(limit, "en")).toBeNull()
+    expect(convertDailyLossUnit(limit)).toBeNull()
   })
 
   it("recalculates the limit from the starting balance, including fractional percentages", () => {
@@ -49,9 +55,13 @@ describe("daily loss limits", () => {
     expect(convertDailyLossUnit({ ...rule, dailyLoss: 0 })).toBeNull()
   })
 
-  it("rounds half cents the same way in the preview and the converted amount", () => {
-    const limit = { ...rule, dailyLoss: 1.03, startingBalance: 25_250 }
-    expect(formatDailyLoss(limit, "en")).toBe("1.03% ($260.08)")
-    expect(convertDailyLossUnit(limit)).toBe(260.08)
+  it.each([
+    [1.03, 260.075, 260.08],
+    [1.01, 255.025, 255.03],
+  ])("rounds half cents consistently in the preview and conversion for %s percent", (dailyLoss, amount, rounded) => {
+    const limit = { ...rule, dailyLoss, startingBalance: 25_250 }
+    expect(dailyLossAmount(limit)).toBe(amount)
+    expect(formatDailyLoss(limit, "en")).toBe(`${dailyLoss}% ($${rounded})`)
+    expect(convertDailyLossUnit(limit)).toBe(rounded)
   })
 })

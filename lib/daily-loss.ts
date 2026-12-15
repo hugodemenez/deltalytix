@@ -11,11 +11,22 @@ export function normalizeDailyLoss(value: number | null | undefined, unit: Daily
   return unit === "percent" ? Math.min(100, Math.max(0, value)) : value
 }
 
+function decimalParts(value: number) {
+  const [mantissa, exponent = "0"] = String(value).split("e")
+  const [whole, fraction = ""] = mantissa.split(".")
+  return { digits: BigInt(whole + fraction), exponent: Number(exponent) - fraction.length }
+}
+
 export function dailyLossAmount({ dailyLoss, dailyLossUnit, startingBalance }: DailyLossRule) {
   const value = normalizeDailyLoss(dailyLoss, dailyLossUnit)
-  if (value == null || dailyLossUnit !== "percent") return value
+  if (value == null || value === 0) return null
+  if (dailyLossUnit !== "percent") return value
   if (!startingBalance || startingBalance < 0 || !Number.isFinite(startingBalance)) return null
-  return startingBalance * (value / 100)
+
+  // Multiply decimal digits before dividing by 100 so half cents stay intact.
+  const balance = decimalParts(startingBalance)
+  const percent = decimalParts(value)
+  return Number(`${balance.digits * percent.digits}e${balance.exponent + percent.exponent - 2}`)
 }
 
 const amountPrecision = { minimumFractionDigits: 0, maximumFractionDigits: 2 }
@@ -45,11 +56,8 @@ export function formatDailyLossAmount(amount: number, locale: string) {
 
 export function formatDailyLoss(rule: DailyLossRule, locale: string) {
   const value = normalizeDailyLoss(rule.dailyLoss, rule.dailyLossUnit)
-  if (value == null) return null
-  if (rule.dailyLossUnit !== "percent") {
-    // Existing templates use a zero amount for no daily limit.
-    return value === 0 ? null : formatDailyLossAmount(value, locale)
-  }
+  if (value == null || value === 0) return null
+  if (rule.dailyLossUnit !== "percent") return formatDailyLossAmount(value, locale)
   const percent = (value / 100).toLocaleString(locale, { style: "percent", maximumFractionDigits: 6 })
   const amount = dailyLossAmount(rule)
   return amount == null ? percent : `${percent} (${formatDailyLossAmount(amount, locale)})`
