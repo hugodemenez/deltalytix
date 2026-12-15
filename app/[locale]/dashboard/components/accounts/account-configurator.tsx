@@ -17,8 +17,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Calendar } from "@/components/ui/calendar"
-import { CalendarIcon, X, Trash2, Check, ChevronsUpDown, Info, SearchCheck, Bookmark } from "lucide-react"
-// Tooltips replaced by Popovers
+import { CalendarIcon, X, Trash2, Check, Info, SearchCheck, Bookmark } from "lucide-react"
 import { format, Locale } from "date-fns"
 import { cn } from "@/lib/utils"
 import { convertDailyLossUnit, dailyLossAmount, formatDailyLossAmount, normalizeDailyLoss } from "@/lib/daily-loss"
@@ -26,6 +25,7 @@ import { useI18n } from "@/locales/client"
 import { useParams } from 'next/navigation'
 import { enUS, fr } from 'date-fns/locale'
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { AccountRulesPreview } from './account-rules-preview'
 import { getMatchingAccountSizes, propFirmMatchesSearch, propFirms } from './config'
 import { HIDDEN_GROUP_NAME } from "../filters/account-group-board"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -55,6 +55,23 @@ interface AccountConfiguratorProps {
 const localeMap: { [key: string]: Locale } = {
   en: enUS,
   fr: fr
+}
+
+function RuleInfo({ label, children }: { label: string; children: string }) {
+  const t = useI18n()
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label={t('propFirm.configurator.tooltips.about', { label })}
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
+          <Info aria-hidden className="size-4" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="max-w-[calc(100vw-2rem)] p-3 text-sm">
+        <p>{children}</p>
+      </PopoverContent>
+    </Popover>
+  )
 }
 
 export function AccountConfigurator({ 
@@ -258,13 +275,23 @@ export function AccountConfigurator({
     })
   }
 
-  const handleInputChange = <K extends keyof Account>(field: K, value: Partial<Account>[K]) => {
-    const newChanges: Partial<Account> = {
-      ...pendingChanges,
-      [field]: value
-    }
-    setPendingChanges(newChanges)
+  const updateForm = (changes: Partial<Account>) => {
+    setPendingChanges({ ...pendingChanges, ...changes })
     setSelectedTemplateId(null)
+    setSelectedAccountSize("")
+  }
+
+  const handleInputChange = <K extends keyof Account>(field: K, value: Partial<Account>[K]) => {
+    updateForm({ [field]: value })
+  }
+
+  const handleDailyLossUnitChange = (unit: string) => {
+    if (unit === dailyLossUnit || (unit !== 'amount' && unit !== 'percent')) return
+    updateForm({ dailyLossUnit: unit, dailyLoss: convertDailyLossUnit(dailyLossRule) })
+  }
+
+  const handleRenewalChange = (checked: boolean) => {
+    updateForm({ autoRenewal: checked, ...(checked && { renewalNotice: 3 }) })
   }
 
   const handleCreateGroup = async () => {
@@ -315,6 +342,9 @@ export function AccountConfigurator({
     (typeof pendingChanges?.consistencyPercentage === 'number' && pendingChanges.consistencyPercentage < 0) ||
     (pendingChanges?.trailingDrawdown && typeof pendingChanges?.trailingStopProfit === 'number' && pendingChanges.trailingStopProfit <= 0) ||
     isSaving
+
+  const previewAccount = { ...account, ...pendingChanges }
+  const previewGroup = groups.find(group => group.id === previewAccount.groupId)
 
   const filteredPropFirms = Object.entries(propFirms).filter(([firmKey, firm]) =>
     propFirmMatchesSearch(firmKey, firm, searchQuery)
@@ -514,6 +544,17 @@ export function AccountConfigurator({
           </Button>
         </div>
       </div>
+
+      <AccountRulesPreview
+        account={previewAccount}
+        onChange={handleInputChange}
+        onDailyLossUnitChange={handleDailyLossUnitChange}
+        onRenewalChange={handleRenewalChange}
+        groupName={previewGroup?.name === HIDDEN_GROUP_NAME
+          ? t('filters.hiddenAccounts')
+          : previewGroup?.name ?? t('filters.noGroup')}
+        locale={params.locale as string}
+      />
 
       <Accordion type="multiple" defaultValue={["basic-info"]} className="w-full">
         {/* Basic Account Info */}
@@ -721,8 +762,9 @@ export function AccountConfigurator({
               {/* Drawdown Configuration */}
               <div className="flex flex-col gap-4">
                 <div className="flex flex-col gap-2">
-                  <Label className="text-sm text-muted-foreground">{t('propFirm.configurator.fields.drawdown')}</Label>
+                  <Label htmlFor="drawdownThreshold" className="text-sm text-muted-foreground">{t('propFirm.configurator.fields.drawdown')}</Label>
                   <Input
+                    id="drawdownThreshold"
                     type="number"
                     value={pendingChanges?.drawdownThreshold ?? account.drawdownThreshold ?? ''}
                     onChange={(e) => handleInputChange('drawdownThreshold', e.target.value === '' ? 0 : parseFloat(e.target.value) || 0)}
@@ -738,28 +780,18 @@ export function AccountConfigurator({
                       onCheckedChange={(checked) => handleInputChange('trailingDrawdown', checked)}
                     />
                     <Label htmlFor="trailingDrawdown" className="cursor-pointer">{t('propFirm.configurator.fields.trailingDrawdown')}</Label>
-                      <Popover>
-                        <PopoverTrigger asChild>
-                          <button
-                            type="button"
-                            className="inline-flex items-center justify-center h-4 w-4 text-muted-foreground cursor-pointer"
-                            aria-label="Trailing drawdown information"
-                          >
-                            <Info className="h-4 w-4" />
-                          </button>
-                        </PopoverTrigger>
-                        <PopoverContent className="max-w-sm text-sm p-3">
-                          <p>{t('propFirm.configurator.tooltips.trailingDrawdown')}</p>
-                        </PopoverContent>
-                      </Popover>
+                    <RuleInfo label={t('propFirm.configurator.fields.trailingDrawdown')}>
+                      {t('propFirm.configurator.tooltips.trailingDrawdown')}
+                    </RuleInfo>
                   </div>
                 </div>
 
                 {(pendingChanges?.trailingDrawdown ?? account.trailingDrawdown) && (
                   <div className="flex flex-col gap-2">
-                    <Label className="text-sm text-muted-foreground">{t('propFirm.configurator.fields.trailingStopProfit')}</Label>
+                    <Label htmlFor="trailingStopProfit" className="text-sm text-muted-foreground">{t('propFirm.configurator.fields.trailingStopProfit')}</Label>
                     <p className="text-xs text-muted-foreground">{t('propFirm.configurator.tooltips.trailingStopProfit')}</p>
                     <Input
+                      id="trailingStopProfit"
                       type="number"
                       value={pendingChanges?.trailingStopProfit ?? account.trailingStopProfit ?? ''}
                       onChange={(e) => handleInputChange('trailingStopProfit', e.target.value === '' ? 0 : parseFloat(e.target.value) || 0)}
@@ -771,7 +803,7 @@ export function AccountConfigurator({
                 <div className="flex flex-col gap-2">
                   <Label className="text-sm text-muted-foreground">{t('propFirm.configurator.fields.trailingType')}</Label>
                   <Select
-                    value={pendingChanges?.trailing ?? account.trailing ?? 'EOD'}
+                    value={previewAccount.trailing === 'Intraday' ? 'Intraday' : 'EOD'}
                     onValueChange={(value) => handleInputChange('trailing', value as 'EOD' | 'Intraday')}
                   >
                     <SelectTrigger>
@@ -787,23 +819,13 @@ export function AccountConfigurator({
                   {/* Buffer Configuration */}
                   <div className="flex flex-col gap-2">
                     <div className="flex items-center gap-2">
-                      <Label className="text-sm text-muted-foreground">Buffer</Label>
-                      <Popover>
-                        <PopoverTrigger asChild>
-                          <button
-                            type="button"
-                            className="inline-flex items-center justify-center h-4 w-4 text-muted-foreground cursor-pointer"
-                            aria-label="Buffer information"
-                          >
-                            <Info className="h-4 w-4" />
-                          </button>
-                        </PopoverTrigger>
-                        <PopoverContent className="max-w-sm text-sm p-3">
-                          <p>Optional safety buffer applied alongside drawdown rules.</p>
-                        </PopoverContent>
-                      </Popover>
+                      <Label htmlFor="buffer" className="text-sm text-muted-foreground">{t('propFirm.configurator.fields.buffer')}</Label>
+                      <RuleInfo label={t('propFirm.configurator.fields.buffer')}>
+                        {t('propFirm.configurator.tooltips.buffer')}
+                      </RuleInfo>
                     </div>
                     <Input
+                      id="buffer"
                       type="number"
                       step="0.01"
                       value={pendingChanges?.buffer ?? account.buffer ?? ''}
@@ -814,23 +836,12 @@ export function AccountConfigurator({
                     {/* Consider buffer in metrics switch */}
                     <div className="flex items-center justify-between pt-1">
                       <div className="flex items-center gap-2">
-                        <Label className="text-sm text-muted-foreground">
+                        <Label htmlFor="considerBuffer" className="text-sm text-muted-foreground">
                           {t('propFirm.configurator.fields.considerBuffer')}
                         </Label>
-                        <Popover>
-                          <PopoverTrigger asChild>
-                            <button
-                              type="button"
-                              className="inline-flex items-center justify-center h-4 w-4 text-muted-foreground cursor-pointer"
-                              aria-label="Consider buffer information"
-                            >
-                              <Info className="h-4 w-4" />
-                            </button>
-                          </PopoverTrigger>
-                          <PopoverContent className="max-w-sm text-sm p-3">
-                            <p>{t('propFirm.configurator.tooltips.considerBuffer')}</p>
-                          </PopoverContent>
-                        </Popover>
+                        <RuleInfo label={t('propFirm.configurator.fields.considerBuffer')}>
+                          {t('propFirm.configurator.tooltips.considerBuffer')}
+                        </RuleInfo>
                       </div>
                       <Switch
                         id="considerBuffer"
@@ -858,11 +869,7 @@ export function AccountConfigurator({
                     />
                     <Select
                       value={dailyLossUnit}
-                      onValueChange={(unit) => {
-                        if (unit === dailyLossUnit || (unit !== 'amount' && unit !== 'percent')) return
-                        setPendingChanges({ ...pendingChanges, dailyLossUnit: unit, dailyLoss: convertDailyLossUnit(dailyLossRule) })
-                        setSelectedTemplateId(null)
-                      }}
+                      onValueChange={handleDailyLossUnitChange}
                     >
                       <SelectTrigger className="w-16 shrink-0" aria-label={t('propFirm.configurator.fields.dailyLossUnit')}>
                         <SelectValue>{dailyLossUnit === 'percent' ? '%' : '$'}</SelectValue>
@@ -884,23 +891,13 @@ export function AccountConfigurator({
 
                 <div className="flex flex-col gap-2">
                   <div className="flex items-center gap-2">
-                    <Label className="text-sm text-muted-foreground">{t('propFirm.configurator.fields.minPnlToCountAsDay')}</Label>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <button
-                          type="button"
-                          className="inline-flex items-center justify-center h-4 w-4 text-muted-foreground cursor-pointer"
-                          aria-label="Minimum PnL information"
-                        >
-                          <Info className="h-4 w-4" />
-                        </button>
-                      </PopoverTrigger>
-                      <PopoverContent className="max-w-sm text-sm p-3">
-                        <p>{t('propFirm.configurator.tooltips.minPnlToCountAsDay')}</p>
-                      </PopoverContent>
-                    </Popover>
+                    <Label htmlFor="minPnlToCountAsDay" className="text-sm text-muted-foreground">{t('propFirm.configurator.fields.minPnlToCountAsDay')}</Label>
+                    <RuleInfo label={t('propFirm.configurator.fields.minPnlToCountAsDay')}>
+                      {t('propFirm.configurator.tooltips.minPnlToCountAsDay')}
+                    </RuleInfo>
                   </div>
                   <Input
+                    id="minPnlToCountAsDay"
                     type="number"
                     step="0.01"
                     value={pendingChanges?.minPnlToCountAsDay ?? account.minPnlToCountAsDay ?? ''}
@@ -1110,15 +1107,7 @@ export function AccountConfigurator({
                     <Switch
                       id="renewalNotification"
                       checked={pendingChanges?.autoRenewal ?? account.autoRenewal ?? false}
-                      onCheckedChange={(checked) => {
-                        // Combine both updates into a single state change
-                        const newChanges: Partial<Account> = {
-                          ...pendingChanges,
-                          autoRenewal: checked,
-                          ...(checked && { renewalNotice: 3 })
-                        }
-                        setPendingChanges(newChanges)
-                      }}
+                      onCheckedChange={handleRenewalChange}
                     />
                     <Label htmlFor="renewalNotification" className="cursor-pointer">{t('propFirm.configurator.fields.enableRenewalNotification')}</Label>
                   </div>
@@ -1223,23 +1212,12 @@ export function AccountConfigurator({
               <div className="flex flex-col gap-2 mt-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <Label className="text-sm text-muted-foreground">
+                    <Label htmlFor="shouldConsiderTradesBeforeReset" className="text-sm text-muted-foreground">
                       {t('propFirm.resetDate.shouldConsiderTradesBeforeReset')}
                     </Label>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <button
-                          type="button"
-                          className="inline-flex items-center justify-center h-4 w-4 text-muted-foreground cursor-pointer"
-                          aria-label="Should consider trades before reset information"
-                        >
-                          <Info className="h-4 w-4" />
-                        </button>
-                      </PopoverTrigger>
-                      <PopoverContent className="max-w-sm text-sm p-3">
-                        <p>{t('propFirm.resetDate.shouldConsiderTradesBeforeResetTooltip')}</p>
-                      </PopoverContent>
-                    </Popover>
+                    <RuleInfo label={t('propFirm.resetDate.shouldConsiderTradesBeforeReset')}>
+                      {t('propFirm.resetDate.shouldConsiderTradesBeforeResetTooltip')}
+                    </RuleInfo>
                   </div>
                   <Switch
                     id="shouldConsiderTradesBeforeReset"
