@@ -22,6 +22,7 @@ const WIDGET_TYPE_LABEL_KEYS: Record<WidgetType, string> = {
   profitFactor: "widgets.types.profitFactor",
   statisticsWidget: "widgets.types.statisticsOverview",
   tradeTableReview: "widgets.types.tradeReviewTable",
+  tagResultsTable: "widgets.types.tagResultsTable",
   chatWidget: "widgets.types.chat",
   tradeDistribution: "widgets.types.tradeDistribution",
   propFirm: "widgets.types.propFirm",

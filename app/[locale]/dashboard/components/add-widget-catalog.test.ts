@@ -14,6 +14,7 @@ const catalog: { type: WidgetType }[] = [
   { type: 'calendarWidget' },
   { type: 'equityChart' },
   { type: 'tradeTableReview' },
+  { type: 'tagResultsTable' },
   { type: 'cumulativePnl' },
 ]
 
@@ -72,12 +73,17 @@ describe('Other catalog widgets', () => {
 })
 
 describe('omitPlacedWidgets', () => {
+  it('still offers tag results when the trade review table is already placed', () => {
+    const available = omitPlacedWidgets(catalog, ['tradeTableReview'])
+    expect(available).toContainEqual({ type: 'tagResultsTable' })
+  })
+
   it('drops types already on the board and keeps the rest', () => {
     expect(
       omitPlacedWidgets(catalog, ['calendarWidget', 'equityChart']).map(
         (item) => item.type
       )
-    ).toEqual(['tradeTableReview', 'cumulativePnl'])
+    ).toEqual(['tradeTableReview', 'tagResultsTable', 'cumulativePnl'])
   })
 
   it('returns the full catalog when nothing is placed', () => {
