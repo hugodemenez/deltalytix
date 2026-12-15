@@ -41,4 +41,17 @@ describe("daily loss limits", () => {
     expect(convertDailyLossUnit({ dailyLoss: 550, startingBalance: 25_000 })).toBe(2.2)
     expect(convertDailyLossUnit({ dailyLoss: 550, startingBalance: 500 })).toBe(100)
   })
+
+  it("preserves no daily limit when switching units in either direction", () => {
+    const percent = convertDailyLossUnit({ dailyLoss: 0, startingBalance: 50_000 })
+    expect(percent).toBeNull()
+    expect(convertDailyLossUnit({ ...rule, dailyLoss: percent })).toBeNull()
+    expect(convertDailyLossUnit({ ...rule, dailyLoss: 0 })).toBeNull()
+  })
+
+  it("rounds half cents the same way in the preview and the converted amount", () => {
+    const limit = { ...rule, dailyLoss: 1.03, startingBalance: 25_250 }
+    expect(formatDailyLoss(limit, "en")).toBe("1.03% ($260.08)")
+    expect(convertDailyLossUnit(limit)).toBe(260.08)
+  })
 })

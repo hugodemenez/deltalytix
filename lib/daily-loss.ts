@@ -18,12 +18,17 @@ export function dailyLossAmount({ dailyLoss, dailyLossUnit, startingBalance }: D
   return startingBalance * (value / 100)
 }
 
+const amountPrecision = { minimumFractionDigits: 0, maximumFractionDigits: 2 }
+// Match the currency preview's rounding while keeping the result parseable by Number.
+const decimalAmount = new Intl.NumberFormat("en-US", { ...amountPrecision, useGrouping: false })
+
 // Keep the same limit when switching units, if the account size is known.
 export function convertDailyLossUnit(rule: DailyLossRule) {
   const { dailyLoss, dailyLossUnit, startingBalance } = rule
+  if (dailyLoss === 0) return null
   if (dailyLossUnit === "percent") {
     const amount = dailyLossAmount(rule)
-    return amount == null ? null : Number(amount.toFixed(2))
+    return amount == null ? null : Number(decimalAmount.format(amount))
   }
   if (dailyLoss == null || !Number.isFinite(dailyLoss)) return null
   if (!startingBalance || startingBalance < 0 || !Number.isFinite(startingBalance)) return null
@@ -34,7 +39,7 @@ export function convertDailyLossUnit(rule: DailyLossRule) {
 export function formatDailyLossAmount(amount: number, locale: string) {
   return amount.toLocaleString(locale, {
     style: "currency", currency: "USD", currencyDisplay: "narrowSymbol",
-    minimumFractionDigits: 0, maximumFractionDigits: 2,
+    ...amountPrecision,
   })
 }
 
