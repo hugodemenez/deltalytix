@@ -33,10 +33,16 @@ describe("daily loss limits", () => {
     expect(convertDailyLossUnit({ ...noSize, dailyLossUnit: "amount" })).toBeNull()
   })
 
+  it.each(["amount", "percent"] as const)("rejects negative limits in %s mode", (dailyLossUnit) => {
+    const limit = { ...rule, dailyLossUnit, dailyLoss: -500 }
+    expect(normalizeDailyLoss(limit.dailyLoss, dailyLossUnit)).toBeNull()
+    expect(dailyLossAmount(limit)).toBeNull()
+    expect(convertDailyLossUnit(limit)).toBeNull()
+  })
+
   it("clamps only percentages and ignores non-finite inputs", () => {
     expect(normalizeDailyLoss(550, "amount")).toBe(550)
     expect(normalizeDailyLoss(101, "percent")).toBe(100)
-    expect(normalizeDailyLoss(-1, "percent")).toBe(0)
     expect(dailyLossAmount({ ...rule, dailyLoss: 120 })).toBe(rule.startingBalance)
     expect(dailyLossAmount({ ...rule, dailyLoss: NaN })).toBeNull()
     expect(formatDailyLoss({ ...rule, dailyLoss: Infinity }, "en")).toBeNull()
@@ -46,6 +52,14 @@ describe("daily loss limits", () => {
     expect(convertDailyLossUnit(rule)).toBe(2_000)
     expect(convertDailyLossUnit({ dailyLoss: 550, startingBalance: 25_000 })).toBe(2.2)
     expect(convertDailyLossUnit({ dailyLoss: 550, startingBalance: 500 })).toBe(100)
+  })
+
+  it("preserves cents when converting a small percentage back to dollars", () => {
+    const startingBalance = 3_000_000
+    const dailyLoss = convertDailyLossUnit({ dailyLoss: 550.01, startingBalance })
+    const limit = { ...rule, dailyLoss, startingBalance }
+    expect(formatDailyLoss(limit, "en")).toBe("0.018334% ($550.01)")
+    expect(convertDailyLossUnit(limit)).toBe(550.01)
   })
 
   it("preserves no daily limit when switching units in either direction", () => {

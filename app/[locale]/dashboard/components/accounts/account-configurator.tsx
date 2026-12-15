@@ -851,7 +851,7 @@ export function AccountConfigurator({
                       className="min-w-0"
                       type="number"
                       step="any"
-                      min={dailyLossUnit === 'percent' ? 0 : undefined}
+                      min={0}
                       max={dailyLossUnit === 'percent' ? 100 : undefined}
                       value={dailyLoss ?? ''}
                       onChange={(e) => handleInputChange('dailyLoss', normalizeDailyLoss(e.target.valueAsNumber, dailyLossUnit))}

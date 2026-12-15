@@ -7,8 +7,8 @@ type DailyLossRule = {
 }
 
 export function normalizeDailyLoss(value: number | null | undefined, unit: DailyLossUnit = "amount") {
-  if (value == null || !Number.isFinite(value)) return null
-  return unit === "percent" ? Math.min(100, Math.max(0, value)) : value
+  if (value == null || !Number.isFinite(value) || value < 0) return null
+  return unit === "percent" ? Math.min(100, value) : value
 }
 
 function decimalParts(value: number) {
@@ -35,16 +35,13 @@ const decimalAmount = new Intl.NumberFormat("en-US", { ...amountPrecision, useGr
 
 // Keep the same limit when switching units, if the account size is known.
 export function convertDailyLossUnit(rule: DailyLossRule) {
-  const { dailyLoss, dailyLossUnit, startingBalance } = rule
-  if (dailyLoss === 0) return null
-  if (dailyLossUnit === "percent") {
-    const amount = dailyLossAmount(rule)
-    return amount == null ? null : Number(decimalAmount.format(amount))
-  }
-  if (dailyLoss == null || !Number.isFinite(dailyLoss)) return null
+  const { dailyLossUnit, startingBalance } = rule
+  const amount = dailyLossAmount(rule)
+  if (amount == null) return null
+  if (dailyLossUnit === "percent") return Number(decimalAmount.format(amount))
   if (!startingBalance || startingBalance < 0 || !Number.isFinite(startingBalance)) return null
-  const percent = Math.min(1, Math.max(0, dailyLoss / startingBalance)) * 100
-  return Number(percent.toFixed(6))
+  // Round only the displayed percentage so converting back preserves cents.
+  return Math.min(100, (amount * 100) / startingBalance)
 }
 
 export function formatDailyLossAmount(amount: number, locale: string) {
