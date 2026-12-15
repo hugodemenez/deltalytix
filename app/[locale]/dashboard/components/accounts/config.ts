@@ -1,3 +1,5 @@
+import type { DailyLossUnit } from '@/prisma/generated/prisma/browser';
+
 interface AccountSize {
   name: string;
   balance: number;
@@ -7,6 +9,7 @@ interface AccountSize {
   minDays?: number | 'DIRECTLY FUNDED';
   target: number;
   dailyLoss?: number | null;
+  dailyLossUnit?: DailyLossUnit;
   drawdown: number;
   rulesDailyLoss?: 'Violation' | 'No' | 'Lock' | 'DIRECTLY FUNDED';
   trailing?: 'EOD' | 'Intraday' | 'Static' | 'DIRECTLY FUNDED';

@@ -275,6 +275,13 @@ export type FloatNullableFilter<$PrismaModel = never> = {
   not?: Prisma.NestedFloatNullableFilter<$PrismaModel> | number | null
 }
 
+export type EnumDailyLossUnitFilter<$PrismaModel = never> = {
+  equals?: $Enums.DailyLossUnit | Prisma.EnumDailyLossUnitFieldRefInput<$PrismaModel>
+  in?: $Enums.DailyLossUnit[] | Prisma.ListEnumDailyLossUnitFieldRefInput<$PrismaModel>
+  notIn?: $Enums.DailyLossUnit[] | Prisma.ListEnumDailyLossUnitFieldRefInput<$PrismaModel>
+  not?: Prisma.NestedEnumDailyLossUnitFilter<$PrismaModel> | $Enums.DailyLossUnit
+}
+
 export type EnumPaymentFrequencyNullableFilter<$PrismaModel = never> = {
   equals?: $Enums.PaymentFrequency | Prisma.EnumPaymentFrequencyFieldRefInput<$PrismaModel> | null
   in?: $Enums.PaymentFrequency[] | Prisma.ListEnumPaymentFrequencyFieldRefInput<$PrismaModel> | null
@@ -319,6 +326,16 @@ export type FloatNullableWithAggregatesFilter<$PrismaModel = never> = {
   _sum?: Prisma.NestedFloatNullableFilter<$PrismaModel>
   _min?: Prisma.NestedFloatNullableFilter<$PrismaModel>
   _max?: Prisma.NestedFloatNullableFilter<$PrismaModel>
+}
+
+export type EnumDailyLossUnitWithAggregatesFilter<$PrismaModel = never> = {
+  equals?: $Enums.DailyLossUnit | Prisma.EnumDailyLossUnitFieldRefInput<$PrismaModel>
+  in?: $Enums.DailyLossUnit[] | Prisma.ListEnumDailyLossUnitFieldRefInput<$PrismaModel>
+  notIn?: $Enums.DailyLossUnit[] | Prisma.ListEnumDailyLossUnitFieldRefInput<$PrismaModel>
+  not?: Prisma.NestedEnumDailyLossUnitWithAggregatesFilter<$PrismaModel> | $Enums.DailyLossUnit
+  _count?: Prisma.NestedIntFilter<$PrismaModel>
+  _min?: Prisma.NestedEnumDailyLossUnitFilter<$PrismaModel>
+  _max?: Prisma.NestedEnumDailyLossUnitFilter<$PrismaModel>
 }
 
 export type EnumPaymentFrequencyNullableWithAggregatesFilter<$PrismaModel = never> = {
@@ -681,6 +698,13 @@ export type NestedJsonNullableFilterBase<$PrismaModel = never> = {
   not?: runtime.InputJsonValue | Prisma.JsonFieldRefInput<$PrismaModel> | Prisma.JsonNullValueFilter
 }
 
+export type NestedEnumDailyLossUnitFilter<$PrismaModel = never> = {
+  equals?: $Enums.DailyLossUnit | Prisma.EnumDailyLossUnitFieldRefInput<$PrismaModel>
+  in?: $Enums.DailyLossUnit[] | Prisma.ListEnumDailyLossUnitFieldRefInput<$PrismaModel>
+  notIn?: $Enums.DailyLossUnit[] | Prisma.ListEnumDailyLossUnitFieldRefInput<$PrismaModel>
+  not?: Prisma.NestedEnumDailyLossUnitFilter<$PrismaModel> | $Enums.DailyLossUnit
+}
+
 export type NestedEnumPaymentFrequencyNullableFilter<$PrismaModel = never> = {
   equals?: $Enums.PaymentFrequency | Prisma.EnumPaymentFrequencyFieldRefInput<$PrismaModel> | null
   in?: $Enums.PaymentFrequency[] | Prisma.ListEnumPaymentFrequencyFieldRefInput<$PrismaModel> | null
@@ -725,6 +749,16 @@ export type NestedFloatNullableWithAggregatesFilter<$PrismaModel = never> = {
   _sum?: Prisma.NestedFloatNullableFilter<$PrismaModel>
   _min?: Prisma.NestedFloatNullableFilter<$PrismaModel>
   _max?: Prisma.NestedFloatNullableFilter<$PrismaModel>
+}
+
+export type NestedEnumDailyLossUnitWithAggregatesFilter<$PrismaModel = never> = {
+  equals?: $Enums.DailyLossUnit | Prisma.EnumDailyLossUnitFieldRefInput<$PrismaModel>
+  in?: $Enums.DailyLossUnit[] | Prisma.ListEnumDailyLossUnitFieldRefInput<$PrismaModel>
+  notIn?: $Enums.DailyLossUnit[] | Prisma.ListEnumDailyLossUnitFieldRefInput<$PrismaModel>
+  not?: Prisma.NestedEnumDailyLossUnitWithAggregatesFilter<$PrismaModel> | $Enums.DailyLossUnit
+  _count?: Prisma.NestedIntFilter<$PrismaModel>
+  _min?: Prisma.NestedEnumDailyLossUnitFilter<$PrismaModel>
+  _max?: Prisma.NestedEnumDailyLossUnitFilter<$PrismaModel>
 }
 
 export type NestedEnumPaymentFrequencyNullableWithAggregatesFilter<$PrismaModel = never> = {

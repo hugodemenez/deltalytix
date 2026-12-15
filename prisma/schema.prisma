@@ -410,6 +410,7 @@ model Account {
   activationFees                  Float?
   balanceRequired                 Float?
   dailyLoss                       Float?
+  dailyLossUnit                   DailyLossUnit     @default(amount)
   evaluation                      Boolean           @default(true)
   isRecursively                   String?
   maxFundedAccounts               Int?
@@ -787,6 +788,13 @@ enum PostStatus {
 enum VoteType {
   UPVOTE
   DOWNVOTE
+
+  @@schema("public")
+}
+
+enum DailyLossUnit {
+  amount
+  percent
 
   @@schema("public")
 }

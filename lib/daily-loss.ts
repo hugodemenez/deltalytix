@@ -1,0 +1,51 @@
+import type { DailyLossUnit } from "@/prisma/generated/prisma/browser"
+
+type DailyLossRule = {
+  dailyLoss?: number | null
+  dailyLossUnit?: DailyLossUnit
+  startingBalance?: number | null
+}
+
+export function normalizeDailyLoss(value: number | null | undefined, unit: DailyLossUnit = "amount") {
+  if (value == null || !Number.isFinite(value)) return null
+  return unit === "percent" ? Math.min(100, Math.max(0, value)) : value
+}
+
+export function dailyLossAmount({ dailyLoss, dailyLossUnit, startingBalance }: DailyLossRule) {
+  const value = normalizeDailyLoss(dailyLoss, dailyLossUnit)
+  if (value == null || dailyLossUnit !== "percent") return value
+  if (!startingBalance || startingBalance < 0 || !Number.isFinite(startingBalance)) return null
+  return startingBalance * (value / 100)
+}
+
+// Keep the same limit when switching units, if the account size is known.
+export function convertDailyLossUnit(rule: DailyLossRule) {
+  const { dailyLoss, dailyLossUnit, startingBalance } = rule
+  if (dailyLossUnit === "percent") {
+    const amount = dailyLossAmount(rule)
+    return amount == null ? null : Number(amount.toFixed(2))
+  }
+  if (dailyLoss == null || !Number.isFinite(dailyLoss)) return null
+  if (!startingBalance || startingBalance < 0 || !Number.isFinite(startingBalance)) return null
+  const percent = Math.min(1, Math.max(0, dailyLoss / startingBalance)) * 100
+  return Number(percent.toFixed(6))
+}
+
+export function formatDailyLossAmount(amount: number, locale: string) {
+  return amount.toLocaleString(locale, {
+    style: "currency", currency: "USD", currencyDisplay: "narrowSymbol",
+    minimumFractionDigits: 0, maximumFractionDigits: 2,
+  })
+}
+
+export function formatDailyLoss(rule: DailyLossRule, locale: string) {
+  const value = normalizeDailyLoss(rule.dailyLoss, rule.dailyLossUnit)
+  if (value == null) return null
+  if (rule.dailyLossUnit !== "percent") {
+    // Existing templates use a zero amount for no daily limit.
+    return value === 0 ? null : formatDailyLossAmount(value, locale)
+  }
+  const percent = (value / 100).toLocaleString(locale, { style: "percent", maximumFractionDigits: 6 })
+  const amount = dailyLossAmount(rule)
+  return amount == null ? percent : `${percent} (${formatDailyLossAmount(amount, locale)})`
+}

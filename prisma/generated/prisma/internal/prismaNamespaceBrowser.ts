@@ -411,6 +411,7 @@ export const AccountScalarFieldEnum = {
   activationFees: 'activationFees',
   balanceRequired: 'balanceRequired',
   dailyLoss: 'dailyLoss',
+  dailyLossUnit: 'dailyLossUnit',
   evaluation: 'evaluation',
   isRecursively: 'isRecursively',
   maxFundedAccounts: 'maxFundedAccounts',

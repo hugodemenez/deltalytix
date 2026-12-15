@@ -95,6 +95,7 @@ export type AccountMinAggregateOutputType = {
   activationFees: number | null
   balanceRequired: number | null
   dailyLoss: number | null
+  dailyLossUnit: $Enums.DailyLossUnit | null
   evaluation: boolean | null
   isRecursively: string | null
   maxFundedAccounts: number | null
@@ -144,6 +145,7 @@ export type AccountMaxAggregateOutputType = {
   activationFees: number | null
   balanceRequired: number | null
   dailyLoss: number | null
+  dailyLossUnit: $Enums.DailyLossUnit | null
   evaluation: boolean | null
   isRecursively: string | null
   maxFundedAccounts: number | null
@@ -193,6 +195,7 @@ export type AccountCountAggregateOutputType = {
   activationFees: number
   balanceRequired: number
   dailyLoss: number
+  dailyLossUnit: number
   evaluation: number
   isRecursively: number
   maxFundedAccounts: number
@@ -292,6 +295,7 @@ export type AccountMinAggregateInputType = {
   activationFees?: true
   balanceRequired?: true
   dailyLoss?: true
+  dailyLossUnit?: true
   evaluation?: true
   isRecursively?: true
   maxFundedAccounts?: true
@@ -341,6 +345,7 @@ export type AccountMaxAggregateInputType = {
   activationFees?: true
   balanceRequired?: true
   dailyLoss?: true
+  dailyLossUnit?: true
   evaluation?: true
   isRecursively?: true
   maxFundedAccounts?: true
@@ -390,6 +395,7 @@ export type AccountCountAggregateInputType = {
   activationFees?: true
   balanceRequired?: true
   dailyLoss?: true
+  dailyLossUnit?: true
   evaluation?: true
   isRecursively?: true
   maxFundedAccounts?: true
@@ -526,6 +532,7 @@ export type AccountGroupByOutputType = {
   activationFees: number | null
   balanceRequired: number | null
   dailyLoss: number | null
+  dailyLossUnit: $Enums.DailyLossUnit
   evaluation: boolean
   isRecursively: string | null
   maxFundedAccounts: number | null
@@ -598,6 +605,7 @@ export type AccountWhereInput = {
   activationFees?: Prisma.FloatNullableFilter<"Account"> | number | null
   balanceRequired?: Prisma.FloatNullableFilter<"Account"> | number | null
   dailyLoss?: Prisma.FloatNullableFilter<"Account"> | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFilter<"Account"> | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFilter<"Account"> | boolean
   isRecursively?: Prisma.StringNullableFilter<"Account"> | string | null
   maxFundedAccounts?: Prisma.IntNullableFilter<"Account"> | number | null
@@ -653,6 +661,7 @@ export type AccountOrderByWithRelationInput = {
   activationFees?: Prisma.SortOrderInput | Prisma.SortOrder
   balanceRequired?: Prisma.SortOrderInput | Prisma.SortOrder
   dailyLoss?: Prisma.SortOrderInput | Prisma.SortOrder
+  dailyLossUnit?: Prisma.SortOrder
   evaluation?: Prisma.SortOrder
   isRecursively?: Prisma.SortOrderInput | Prisma.SortOrder
   maxFundedAccounts?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -712,6 +721,7 @@ export type AccountWhereUniqueInput = Prisma.AtLeast<{
   activationFees?: Prisma.FloatNullableFilter<"Account"> | number | null
   balanceRequired?: Prisma.FloatNullableFilter<"Account"> | number | null
   dailyLoss?: Prisma.FloatNullableFilter<"Account"> | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFilter<"Account"> | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFilter<"Account"> | boolean
   isRecursively?: Prisma.StringNullableFilter<"Account"> | string | null
   maxFundedAccounts?: Prisma.IntNullableFilter<"Account"> | number | null
@@ -767,6 +777,7 @@ export type AccountOrderByWithAggregationInput = {
   activationFees?: Prisma.SortOrderInput | Prisma.SortOrder
   balanceRequired?: Prisma.SortOrderInput | Prisma.SortOrder
   dailyLoss?: Prisma.SortOrderInput | Prisma.SortOrder
+  dailyLossUnit?: Prisma.SortOrder
   evaluation?: Prisma.SortOrder
   isRecursively?: Prisma.SortOrderInput | Prisma.SortOrder
   maxFundedAccounts?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -824,6 +835,7 @@ export type AccountScalarWhereWithAggregatesInput = {
   activationFees?: Prisma.FloatNullableWithAggregatesFilter<"Account"> | number | null
   balanceRequired?: Prisma.FloatNullableWithAggregatesFilter<"Account"> | number | null
   dailyLoss?: Prisma.FloatNullableWithAggregatesFilter<"Account"> | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitWithAggregatesFilter<"Account"> | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolWithAggregatesFilter<"Account"> | boolean
   isRecursively?: Prisma.StringNullableWithAggregatesFilter<"Account"> | string | null
   maxFundedAccounts?: Prisma.IntNullableWithAggregatesFilter<"Account"> | number | null
@@ -871,6 +883,7 @@ export type AccountCreateInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -925,6 +938,7 @@ export type AccountUncheckedCreateInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -975,6 +989,7 @@ export type AccountUpdateInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -1029,6 +1044,7 @@ export type AccountUncheckedUpdateInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -1081,6 +1097,7 @@ export type AccountCreateManyInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -1128,6 +1145,7 @@ export type AccountUpdateManyMutationInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -1176,6 +1194,7 @@ export type AccountUncheckedUpdateManyInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -1245,6 +1264,7 @@ export type AccountCountOrderByAggregateInput = {
   activationFees?: Prisma.SortOrder
   balanceRequired?: Prisma.SortOrder
   dailyLoss?: Prisma.SortOrder
+  dailyLossUnit?: Prisma.SortOrder
   evaluation?: Prisma.SortOrder
   isRecursively?: Prisma.SortOrder
   maxFundedAccounts?: Prisma.SortOrder
@@ -1318,6 +1338,7 @@ export type AccountMaxOrderByAggregateInput = {
   activationFees?: Prisma.SortOrder
   balanceRequired?: Prisma.SortOrder
   dailyLoss?: Prisma.SortOrder
+  dailyLossUnit?: Prisma.SortOrder
   evaluation?: Prisma.SortOrder
   isRecursively?: Prisma.SortOrder
   maxFundedAccounts?: Prisma.SortOrder
@@ -1367,6 +1388,7 @@ export type AccountMinOrderByAggregateInput = {
   activationFees?: Prisma.SortOrder
   balanceRequired?: Prisma.SortOrder
   dailyLoss?: Prisma.SortOrder
+  dailyLossUnit?: Prisma.SortOrder
   evaluation?: Prisma.SortOrder
   isRecursively?: Prisma.SortOrder
   maxFundedAccounts?: Prisma.SortOrder
@@ -1582,6 +1604,10 @@ export type NullableFloatFieldUpdateOperationsInput = {
   divide?: number
 }
 
+export type EnumDailyLossUnitFieldUpdateOperationsInput = {
+  set?: $Enums.DailyLossUnit
+}
+
 export type NullableEnumPaymentFrequencyFieldUpdateOperationsInput = {
   set?: $Enums.PaymentFrequency | null
 }
@@ -1639,6 +1665,7 @@ export type AccountCreateWithoutTradesInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -1692,6 +1719,7 @@ export type AccountUncheckedCreateWithoutTradesInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -1757,6 +1785,7 @@ export type AccountUpdateWithoutTradesInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -1810,6 +1839,7 @@ export type AccountUncheckedUpdateWithoutTradesInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -1859,6 +1889,7 @@ export type AccountCreateWithoutUserInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -1911,6 +1942,7 @@ export type AccountUncheckedCreateWithoutUserInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -1992,6 +2024,7 @@ export type AccountScalarWhereInput = {
   activationFees?: Prisma.FloatNullableFilter<"Account"> | number | null
   balanceRequired?: Prisma.FloatNullableFilter<"Account"> | number | null
   dailyLoss?: Prisma.FloatNullableFilter<"Account"> | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFilter<"Account"> | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFilter<"Account"> | boolean
   isRecursively?: Prisma.StringNullableFilter<"Account"> | string | null
   maxFundedAccounts?: Prisma.IntNullableFilter<"Account"> | number | null
@@ -2039,6 +2072,7 @@ export type AccountCreateWithoutConnectionInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -2092,6 +2126,7 @@ export type AccountUncheckedCreateWithoutConnectionInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -2167,6 +2202,7 @@ export type AccountCreateWithoutGroupInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -2219,6 +2255,7 @@ export type AccountUncheckedCreateWithoutGroupInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -2295,6 +2332,7 @@ export type AccountCreateWithoutPayoutsInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -2348,6 +2386,7 @@ export type AccountUncheckedCreateWithoutPayoutsInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -2413,6 +2452,7 @@ export type AccountUpdateWithoutPayoutsInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -2466,6 +2506,7 @@ export type AccountUncheckedUpdateWithoutPayoutsInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -2515,6 +2556,7 @@ export type AccountCreateWithoutRithmicProtocolFillsInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -2568,6 +2610,7 @@ export type AccountUncheckedCreateWithoutRithmicProtocolFillsInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -2633,6 +2676,7 @@ export type AccountUpdateWithoutRithmicProtocolFillsInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -2686,6 +2730,7 @@ export type AccountUncheckedUpdateWithoutRithmicProtocolFillsInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -2736,6 +2781,7 @@ export type AccountCreateManyUserInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -2783,6 +2829,7 @@ export type AccountUpdateWithoutUserInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -2835,6 +2882,7 @@ export type AccountUncheckedUpdateWithoutUserInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -2886,6 +2934,7 @@ export type AccountUncheckedUpdateManyWithoutUserInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -2935,6 +2984,7 @@ export type AccountCreateManyConnectionInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -2981,6 +3031,7 @@ export type AccountUpdateWithoutConnectionInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -3034,6 +3085,7 @@ export type AccountUncheckedUpdateWithoutConnectionInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -3085,6 +3137,7 @@ export type AccountUncheckedUpdateManyWithoutConnectionInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -3132,6 +3185,7 @@ export type AccountCreateManyGroupInput = {
   activationFees?: number | null
   balanceRequired?: number | null
   dailyLoss?: number | null
+  dailyLossUnit?: $Enums.DailyLossUnit
   evaluation?: boolean
   isRecursively?: string | null
   maxFundedAccounts?: number | null
@@ -3179,6 +3233,7 @@ export type AccountUpdateWithoutGroupInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -3231,6 +3286,7 @@ export type AccountUncheckedUpdateWithoutGroupInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -3282,6 +3338,7 @@ export type AccountUncheckedUpdateManyWithoutGroupInput = {
   activationFees?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   balanceRequired?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
   dailyLoss?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  dailyLossUnit?: Prisma.EnumDailyLossUnitFieldUpdateOperationsInput | $Enums.DailyLossUnit
   evaluation?: Prisma.BoolFieldUpdateOperationsInput | boolean
   isRecursively?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   maxFundedAccounts?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
@@ -3380,6 +3437,7 @@ export type AccountSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs 
   activationFees?: boolean
   balanceRequired?: boolean
   dailyLoss?: boolean
+  dailyLossUnit?: boolean
   evaluation?: boolean
   isRecursively?: boolean
   maxFundedAccounts?: boolean
@@ -3436,6 +3494,7 @@ export type AccountSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Exten
   activationFees?: boolean
   balanceRequired?: boolean
   dailyLoss?: boolean
+  dailyLossUnit?: boolean
   evaluation?: boolean
   isRecursively?: boolean
   maxFundedAccounts?: boolean
@@ -3488,6 +3547,7 @@ export type AccountSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Exten
   activationFees?: boolean
   balanceRequired?: boolean
   dailyLoss?: boolean
+  dailyLossUnit?: boolean
   evaluation?: boolean
   isRecursively?: boolean
   maxFundedAccounts?: boolean
@@ -3540,6 +3600,7 @@ export type AccountSelectScalar = {
   activationFees?: boolean
   balanceRequired?: boolean
   dailyLoss?: boolean
+  dailyLossUnit?: boolean
   evaluation?: boolean
   isRecursively?: boolean
   maxFundedAccounts?: boolean
@@ -3568,7 +3629,7 @@ export type AccountSelectScalar = {
   shouldConsiderTradesBeforeReset?: boolean
 }
 
-export type AccountOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "number" | "propfirm" | "drawdownThreshold" | "profitTarget" | "isPerformance" | "userId" | "createdAt" | "startingBalance" | "payoutCount" | "trailingDrawdown" | "trailingStopProfit" | "resetDate" | "consistencyPercentage" | "groupId" | "accountSize" | "accountSizeName" | "activationFees" | "balanceRequired" | "dailyLoss" | "evaluation" | "isRecursively" | "maxFundedAccounts" | "maxPayout" | "minDays" | "minPayout" | "minTradingDaysForPayout" | "payoutBonus" | "payoutPolicy" | "price" | "priceWithPromo" | "profitSharing" | "rulesDailyLoss" | "tradingNewsAllowed" | "trailing" | "autoRenewal" | "nextPaymentDate" | "paymentFrequency" | "promoPercentage" | "promoType" | "renewalNotice" | "minPnlToCountAsDay" | "connectionId" | "buffer" | "considerBuffer" | "shouldConsiderTradesBeforeReset", ExtArgs["result"]["account"]>
+export type AccountOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "number" | "propfirm" | "drawdownThreshold" | "profitTarget" | "isPerformance" | "userId" | "createdAt" | "startingBalance" | "payoutCount" | "trailingDrawdown" | "trailingStopProfit" | "resetDate" | "consistencyPercentage" | "groupId" | "accountSize" | "accountSizeName" | "activationFees" | "balanceRequired" | "dailyLoss" | "dailyLossUnit" | "evaluation" | "isRecursively" | "maxFundedAccounts" | "maxPayout" | "minDays" | "minPayout" | "minTradingDaysForPayout" | "payoutBonus" | "payoutPolicy" | "price" | "priceWithPromo" | "profitSharing" | "rulesDailyLoss" | "tradingNewsAllowed" | "trailing" | "autoRenewal" | "nextPaymentDate" | "paymentFrequency" | "promoPercentage" | "promoType" | "renewalNotice" | "minPnlToCountAsDay" | "connectionId" | "buffer" | "considerBuffer" | "shouldConsiderTradesBeforeReset", ExtArgs["result"]["account"]>
 export type AccountInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   group?: boolean | Prisma.Account$groupArgs<ExtArgs>
   user?: boolean | Prisma.UserDefaultArgs<ExtArgs>
@@ -3620,6 +3681,7 @@ export type $AccountPayload<ExtArgs extends runtime.Types.Extensions.InternalArg
     activationFees: number | null
     balanceRequired: number | null
     dailyLoss: number | null
+    dailyLossUnit: $Enums.DailyLossUnit
     evaluation: boolean
     isRecursively: string | null
     maxFundedAccounts: number | null
@@ -4095,6 +4157,7 @@ export interface AccountFieldRefs {
   readonly activationFees: Prisma.FieldRef<"Account", 'Float'>
   readonly balanceRequired: Prisma.FieldRef<"Account", 'Float'>
   readonly dailyLoss: Prisma.FieldRef<"Account", 'Float'>
+  readonly dailyLossUnit: Prisma.FieldRef<"Account", 'DailyLossUnit'>
   readonly evaluation: Prisma.FieldRef<"Account", 'Boolean'>
   readonly isRecursively: Prisma.FieldRef<"Account", 'String'>
   readonly maxFundedAccounts: Prisma.FieldRef<"Account", 'Int'>

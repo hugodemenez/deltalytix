@@ -3,7 +3,8 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { cn } from "@/lib/utils"
-import { useI18n } from "@/locales/client"
+import { useCurrentLocale, useI18n } from "@/locales/client"
+import { formatDailyLoss } from "@/lib/daily-loss"
 import { TradeProgressChart } from "./trade-progress-chart"
 import { Account } from "@/context/data-provider"
 import { WidgetSize } from '../../types/dashboard'
@@ -29,6 +30,7 @@ export function AccountCard({
   showRithmicBalance = false,
 }: AccountCardProps) {
   const t = useI18n()
+  const dailyLoss = formatDailyLoss(account, useCurrentLocale())
   
   // Extract metrics from account (computed server-side)
   const metrics = account.metrics
@@ -125,6 +127,12 @@ export function AccountCard({
             size === 'small' || size === 'small-long' ? "text-sm" : "text-base"
           )}>${currentBalance.toFixed(2)}</span>
         </div>
+        {dailyLoss && (
+          <div className="flex items-baseline justify-between gap-2 text-xs">
+            <span className="text-muted-foreground">{t('propFirm.configurator.fields.dailyLoss')}</span>
+            <span className="text-right font-medium">{dailyLoss}</span>
+          </div>
+        )}
         {showRithmicBalance && (
           <div className="flex justify-between items-baseline">
             <span className={cn(

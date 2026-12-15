@@ -3448,6 +3448,7 @@ export const AccountScalarFieldEnum = {
   activationFees: 'activationFees',
   balanceRequired: 'balanceRequired',
   dailyLoss: 'dailyLoss',
+  dailyLossUnit: 'dailyLossUnit',
   evaluation: 'evaluation',
   isRecursively: 'isRecursively',
   maxFundedAccounts: 'maxFundedAccounts',
@@ -3863,6 +3864,20 @@ export type JsonFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'J
  */
 export type EnumQueryModeFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'QueryMode'>
     
+
+
+/**
+ * Reference to a field of type 'DailyLossUnit'
+ */
+export type EnumDailyLossUnitFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'DailyLossUnit'>
+
+
+
+/**
+ * Reference to a field of type 'DailyLossUnit[]'
+ */
+export type ListEnumDailyLossUnitFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'DailyLossUnit[]'>
+
 
 
 /**
