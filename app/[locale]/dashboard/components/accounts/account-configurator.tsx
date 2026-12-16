@@ -25,7 +25,7 @@ import { useI18n } from "@/locales/client"
 import { useParams } from 'next/navigation'
 import { enUS, fr } from 'date-fns/locale'
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { AccountRulesPreview } from './account-rules-preview'
+import { BasicInfoChart, ConsistencyChart, DailyRulesChart, DrawdownChart, PayoutDaysChart } from './account-rules-preview'
 import { getMatchingAccountSizes, propFirmMatchesSearch, propFirms } from './config'
 import { HIDDEN_GROUP_NAME } from "../filters/account-group-board"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -344,7 +344,7 @@ export function AccountConfigurator({
     isSaving
 
   const previewAccount = { ...account, ...pendingChanges }
-  const previewGroup = groups.find(group => group.id === previewAccount.groupId)
+  const chartProps = { account: previewAccount, locale: params.locale as string, onChange: handleInputChange }
 
   const filteredPropFirms = Object.entries(propFirms).filter(([firmKey, firm]) =>
     propFirmMatchesSearch(firmKey, firm, searchQuery)
@@ -545,22 +545,12 @@ export function AccountConfigurator({
         </div>
       </div>
 
-      <AccountRulesPreview
-        account={previewAccount}
-        onChange={handleInputChange}
-        onDailyLossUnitChange={handleDailyLossUnitChange}
-        onRenewalChange={handleRenewalChange}
-        groupName={previewGroup?.name === HIDDEN_GROUP_NAME
-          ? t('filters.hiddenAccounts')
-          : previewGroup?.name ?? t('filters.noGroup')}
-        locale={params.locale as string}
-      />
-
       <Accordion type="multiple" defaultValue={["basic-info"]} className="w-full">
         {/* Basic Account Info */}
         <AccordionItem value="basic-info">
           <AccordionTrigger>{t('propFirm.configurator.sections.basicInfo')}</AccordionTrigger>
           <AccordionContent>
+            <BasicInfoChart {...chartProps} />
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 p-4">
               <div className="flex flex-col gap-2">
                 <Label>{t('propFirm.configurator.fields.propfirmName')}</Label>
@@ -758,6 +748,10 @@ export function AccountConfigurator({
         <AccordionItem value="drawdown-rules">
           <AccordionTrigger>{t('propFirm.configurator.sections.drawdownRules')}</AccordionTrigger>
           <AccordionContent>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,21rem),1fr))] items-start gap-3">
+              <DrawdownChart {...chartProps} />
+              <DailyRulesChart {...chartProps} onDailyLossUnitChange={handleDailyLossUnitChange} />
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4">
               {/* Drawdown Configuration */}
               <div className="flex flex-col gap-4">
@@ -925,7 +919,8 @@ export function AccountConfigurator({
         {/* Consistency Settings */}
         <AccordionItem value="consistency">
           <AccordionTrigger>{t('propFirm.consistency.title')}</AccordionTrigger>
-          <AccordionContent>
+          <AccordionContent className="space-y-3">
+            <ConsistencyChart {...chartProps} />
             <div className="p-4 border rounded-lg space-y-3 bg-muted/40">
               <div className="flex items-center justify-between">
                 <div className="flex flex-col">
@@ -980,6 +975,7 @@ export function AccountConfigurator({
         <AccordionItem value="pricing-payout">
           <AccordionTrigger>{t('propFirm.configurator.sections.pricingPayout')}</AccordionTrigger>
           <AccordionContent>
+            <PayoutDaysChart {...chartProps} onRenewalChange={handleRenewalChange} />
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4">
               {/* Price Section */}
               <div className="flex flex-col gap-4">

@@ -5,7 +5,7 @@ type Rules = Partial<Pick<Account,
   | 'startingBalance' | 'profitTarget' | 'drawdownThreshold'
   | 'trailingDrawdown' | 'trailing' | 'trailingStopProfit'
   | 'buffer' | 'considerBuffer' | 'dailyLoss' | 'dailyLossUnit'
-  | 'minPnlToCountAsDay' | 'consistencyPercentage'
+  | 'minPnlToCountAsDay' | 'consistencyPercentage' | 'minTradingDaysForPayout'
 >>
 
 // Illustrate EOD with one trade at each close and intraday with three trades.
@@ -23,7 +23,8 @@ function positive(value?: number | null) {
 }
 
 export type BalanceField = 'startingBalance' | 'profitTarget' | 'drawdownThreshold' | 'buffer' | 'dailyLoss' | 'trailingStopProfit'
-export type RuleField = BalanceField | 'consistencyPercentage'
+export type PlotKind = 'balance' | 'drawdown' | 'daily'
+export type RuleField = BalanceField | 'consistencyPercentage' | 'minTradingDaysForPayout'
 type Scale = { min: number; max: number }
 const plotHeight = 84 // percent of the viewBox, leaving room for the handles
 
@@ -31,7 +32,7 @@ export function balanceToY(value: number, scale: Scale) {
   return (100 - plotHeight) / 2 + plotHeight * (scale.max - value) / (scale.max - scale.min || 1)
 }
 
-export function buildAccountRulesVisual(rules: Rules, fixedScale?: Scale) {
+export function buildAccountRulesVisual(rules: Rules, kind: PlotKind = 'balance', fixedScale?: Scale) {
   const size = positive(rules.startingBalance)
   const threshold = positive(rules.drawdownThreshold)
   const target = positive(rules.profitTarget)
@@ -120,8 +121,17 @@ export function buildAccountRulesVisual(rules: Rules, fixedScale?: Scale) {
   const limit = rules.consistencyPercentage ?? 100
   const base = Math.max(total, targetBalance == null ? 0 : move)
   const ratio = total > 0 ? best / base : null
-  const min = Math.min(initialFloor, ...days.map(day => day.dailyFloor ?? start), ...balance.map(p => p.value), ...eligible.map(p => p.value))
-  const max = Math.max(targetBalance ?? start, start + buffer, lockFloor ?? start, ...balance.map(p => p.value))
+  // Fit only visible series. A large loss limit must not flatten the other charts.
+  const values = balance.map(p => p.value)
+  if (kind === 'drawdown') {
+    values.push(initialFloor, start + buffer, lockFloor ?? start, ...eligible.map(p => p.value))
+  } else if (kind === 'daily') {
+    values.push(...days.map(day => day.dailyFloor ?? day.open))
+  } else {
+    values.push(targetBalance ?? start)
+  }
+  const min = Math.min(...values)
+  const max = Math.max(...values)
   // One horizontal unit per session, with Y normalized to a 100-unit viewBox.
   // Keep the original bounds while dragging inward. Expand outward only as
   // needed so that a large drag cannot push the path out of the viewport.
@@ -143,7 +153,7 @@ export function buildAccountRulesVisual(rules: Rules, fixedScale?: Scale) {
   return {
     start, targetBalance, target: targetBalance == null ? 0 : move, drawdown, initialFloor, mode, stop, lockFloor,
     buffer, excluded, dailyRule, dailyLimit, minPnl, days, balance, floor,
-    examples,
+    kind, examples, payoutDays: rules.minTradingDaysForPayout ?? 0,
     counted: days.filter(day => day.counted).length,
     consistency: { best, total, base, ratio, limit: limit === 100 ? null : limit },
     paths, scale, y, balancePoints: points(balance), eligiblePoints: excluded ? points(eligible) : null,
@@ -166,7 +176,7 @@ export function ruleLevels(chart: RulesVisual) {
   function level(field: BalanceField, time: number, balance: number, value: number, min: number, max: number) {
     const isPercent = field === 'dailyLoss' && percent
     return {
-      field, value, min: Math.min(min, value), max, step: isPercent ? 0.5 : 50,
+      orientation: 'vertical' as const, field, value, min: Math.min(min, value), max, step: isPercent ? 0.5 : 50,
       dollarsPerUnit: isPercent ? start / 100 : 1,
       direction: field === 'drawdownThreshold' || field === 'dailyLoss' ? -1 : 1,
       x: 100 * time / chart.days.length, y: chart.y(balance),
@@ -175,9 +185,9 @@ export function ruleLevels(chart: RulesVisual) {
 
   const levels = [
     level('startingBalance', 2.5, start, start, minSize, maxSize),
-    level('profitTarget', 4.5, chart.targetBalance ?? start, chart.target, minimum, maxLoss),
+    level('profitTarget', 8.5, chart.targetBalance ?? start, chart.target, minimum, maxLoss),
     level('drawdownThreshold', 0.3, initialFloor, chart.drawdown, minimum, maxLoss),
-    level('buffer', 8.5, start + chart.buffer, chart.buffer, 0, maxLoss),
+    level('buffer', 6.5, start + chart.buffer, chart.buffer, 0, maxLoss),
     level('dailyLoss', day.index + 0.5, day.dailyFloor ?? day.open, dailyRule.dailyLoss ?? 0, 0, percent ? 100 : maxLoss),
   ]
   if (chart.mode !== 'static') {
@@ -189,12 +199,21 @@ export function ruleLevels(chart: RulesVisual) {
 export function consistencyLevel(chart: RulesVisual) {
   const value = chart.consistency.limit ?? 100
   return {
-    field: 'consistencyPercentage' as const, min: value === 0 ? 0 : 0.5, max: 100, step: 0.5,
+    orientation: 'horizontal' as const, field: 'consistencyPercentage' as const, min: value === 0 ? 0 : 0.5, max: 100, step: 0.5,
     x: Math.max(0, Math.min(100, value)), y: 50, value,
   }
 }
 
-export type RuleLevel = ReturnType<typeof ruleLevels>[number] | ReturnType<typeof consistencyLevel>
+export function payoutLevel(chart: RulesVisual, initialDays: number | null = chart.payoutDays) {
+  // Keep the original range when dragging a minimum longer than the example.
+  const max = Math.max(chart.days.length, initialDays ?? 0)
+  return {
+    orientation: 'horizontal' as const, field: 'minTradingDaysForPayout' as const, min: 0, max, step: 1,
+    x: Math.max(0, 100 * chart.payoutDays / max), y: 50, value: chart.payoutDays,
+  }
+}
+
+export type RuleLevel = ReturnType<typeof ruleLevels>[number] | ReturnType<typeof consistencyLevel> | ReturnType<typeof payoutLevel>
 
 export function snapRuleValue(level: RuleLevel, value: number) {
   if (value <= level.min) return level.min
@@ -206,7 +225,7 @@ export function snapRuleValue(level: RuleLevel, value: number) {
 // different segment of the trailing floor was grabbed.
 export function dragRuleValue(level: RuleLevel, scale: Scale, length: number, delta: number) {
   if (length <= 0 || !delta) return level.value
-  if (level.field === 'consistencyPercentage') return snapRuleValue(level, level.value + 100 * delta / length)
+  if (level.orientation === 'horizontal') return snapRuleValue(level, level.value + level.max * delta / length)
   const dollars = -delta * (scale.max - scale.min) / (length * plotHeight / 100)
   return snapRuleValue(level, level.value + level.direction * dollars / level.dollarsPerUnit)
 }

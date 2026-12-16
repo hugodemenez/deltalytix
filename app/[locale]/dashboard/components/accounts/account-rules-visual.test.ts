@@ -24,27 +24,36 @@ describe('account rules preview', () => {
   it('keeps the path, bands and rule levels in view across the bundled account sizes', () => {
     for (const firm of Object.values(propFirms)) {
       for (const size of Object.values(firm.accountSizes)) {
-        const chart = preview({
+        const settings = {
           startingBalance: size.balance, profitTarget: size.target, drawdownThreshold: size.drawdown,
           trailingDrawdown: size.trailing === 'EOD' || size.trailing === 'Intraday',
           trailing: size.trailing, trailingStopProfit: size.target,
           dailyLoss: size.dailyLoss, dailyLossUnit: size.dailyLossUnit,
-        })
-        const values = [
-          ...chart.balance.map(p => p.value), ...chart.floor.map(p => p.value),
-          ...chart.days.map(day => day.dailyFloor ?? day.open),
-          chart.start, chart.targetBalance ?? chart.start,
-        ]
-        expect(values.every(value => chart.y(value) >= 0 && chart.y(value) <= 100), size.name).toBe(true)
+        }
+        for (const kind of ['balance', 'drawdown', 'daily'] as const) {
+          const chart = preview(settings, kind)
+          const values = chart.balance.map(p => p.value)
+          if (kind === 'balance') values.push(chart.targetBalance ?? chart.start)
+          if (kind === 'drawdown') values.push(...chart.floor.map(p => p.value), chart.lockFloor ?? chart.start)
+          if (kind === 'daily') values.push(...chart.days.map(day => day.dailyFloor ?? day.open))
+          expect(values.every(value => chart.y(value) >= 0 && chart.y(value) <= 100), size.name).toBe(true)
+        }
       }
     }
+  })
+
+  it('scales each plot independently of hidden rules', () => {
+    const largeLoss = { ...account, dailyLoss: 40_000, buffer: 80_000 }
+    expect(preview(largeLoss, 'balance').scale).toEqual(preview(account, 'balance').scale)
+    expect(preview(largeLoss, 'drawdown').scale).toEqual({ min: 48_000, max: 130_000 })
+    expect(preview(largeLoss, 'daily').scale).toEqual({ min: 10_000, max: 53_660 })
   })
 
   it('draws the configured starting balance, target and flat floor even with stale trailing fields', () => {
     const chart = preview({
       startingBalance: 100_000, profitTarget: 6_000, drawdownThreshold: 3_500,
       trailingDrawdown: false, trailing: 'Intraday', trailingStopProfit: 2_000,
-    })
+    }, 'drawdown')
     expect(chart.examples).toEqual({ start: false, target: false, drawdown: false })
     expect(chart.balance[0].value).toBe(100_000)
     expect(chart.targetBalance).toBe(106_000)

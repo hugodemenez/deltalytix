@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { convertDailyLossUnit, dailyLossAmount } from '@/lib/daily-loss'
 import {
-  balanceToY, buildAccountRulesVisual, consistencyLevel, dragRuleValue, keyboardRuleValue, ruleLevels,
+  buildAccountRulesVisual, consistencyLevel, dragRuleValue, keyboardRuleValue, payoutLevel, ruleLevels,
   type BalanceField,
 } from './account-rules-visual'
 
@@ -11,13 +11,19 @@ const account = {
   dailyLoss: 4, dailyLossUnit: 'percent',
 } as const
 
-const chart = buildAccountRulesVisual(account)
+const chart = buildAccountRulesVisual(account, 'daily')
+const balance = buildAccountRulesVisual(account, 'balance')
+const drawdown = buildAccountRulesVisual(account, 'drawdown')
+const plots = {
+  startingBalance: balance, profitTarget: balance, dailyLoss: chart,
+  buffer: drawdown, drawdownThreshold: drawdown, trailingStopProfit: drawdown,
+}
 const height = 200
-const pixels = (dollars: number) =>
-  (balanceToY(chart.start + dollars, chart.scale) - chart.y(chart.start)) * height / 100
-const level = (field: BalanceField, visual = chart) => ruleLevels(visual).find(item => item.field === field)!
-const drag = (field: BalanceField, dollars: number) =>
-  dragRuleValue(level(field), chart.scale, height, pixels(dollars))
+const level = (field: BalanceField, visual = plots[field]) => ruleLevels(visual).find(item => item.field === field)!
+function drag(field: BalanceField, dollars: number, visual = plots[field]) {
+  const pixels = (visual.y(visual.start + dollars) - visual.y(visual.start)) * height / 100
+  return dragRuleValue(level(field, visual), visual.scale, height, pixels)
+}
 
 describe('editing account rules', () => {
   it.each([
@@ -37,17 +43,17 @@ describe('editing account rules', () => {
     const updated = { ...account, dailyLoss: drag('dailyLoss', -265) }
     const amount = convertDailyLossUnit(updated)
     expect(amount).toBe(2_250)
-    const dollars = buildAccountRulesVisual({ ...updated, dailyLossUnit: 'amount', dailyLoss: amount })
+    const dollars = buildAccountRulesVisual({ ...updated, dailyLossUnit: 'amount', dailyLoss: amount }, 'daily')
     expect(dollars.days).toEqual(buildAccountRulesVisual(updated).days)
-    expect(dragRuleValue(level('dailyLoss', dollars), chart.scale, height, pixels(80))).toBe(2_150)
+    expect(drag('dailyLoss', 80, dollars)).toBe(2_150)
   })
 
   it('allows zero to turn off daily loss in either unit and restores it from the open', () => {
     for (const dailyLossUnit of ['amount', 'percent'] as const) {
-      const current = buildAccountRulesVisual({ ...account, dailyLossUnit })
+      const current = buildAccountRulesVisual({ ...account, dailyLossUnit }, 'daily')
       const dailyLoss = dragRuleValue(level('dailyLoss', current), current.scale, height, -height)
       expect(dailyLoss).toBe(0)
-      const off = buildAccountRulesVisual({ ...account, dailyLossUnit, dailyLoss })
+      const off = buildAccountRulesVisual({ ...account, dailyLossUnit, dailyLoss }, 'daily')
       expect(dailyLossAmount(off.dailyRule)).toBeNull()
       expect(level('dailyLoss', off).y).toBe(off.y(off.days[6].open))
       expect(keyboardRuleValue(level('dailyLoss', off), 'ArrowUp')).toBe(dailyLossUnit === 'amount' ? 50 : 0.5)
@@ -74,8 +80,20 @@ describe('editing account rules', () => {
     expect(consistencyLevel(chart).value).toBe(100)
   })
 
+  it('maps the payout threshold to whole days and accommodates longer configured minimums', () => {
+    const minimum = payoutLevel(buildAccountRulesVisual({ ...account, minTradingDaysForPayout: 5 }))
+    expect(minimum.x).toBeCloseTo(100 * 5 / 12)
+    expect(dragRuleValue(minimum, chart.scale, 240, 32)).toBe(7)
+    expect(dragRuleValue(minimum, chart.scale, 240, -240)).toBe(0)
+    expect(keyboardRuleValue(minimum, 'ArrowRight')).toBe(6)
+    const longer = payoutLevel(buildAccountRulesVisual({ minTradingDaysForPayout: 20 }))
+    expect(longer.x).toBe(100)
+    expect(payoutLevel(buildAccountRulesVisual({ minTradingDaysForPayout: 10 }), longer.value).x).toBe(50)
+    expect(dragRuleValue(longer, chart.scale, 240, -120)).toBe(10)
+  })
+
   it('keeps large drags visible without changing the original pointer scale', () => {
-    const moved = buildAccountRulesVisual({ ...account, dailyLoss: 100 }, chart.scale)
+    const moved = buildAccountRulesVisual({ ...account, dailyLoss: 100 }, 'daily', chart.scale)
     expect(moved.y(moved.days[0].dailyFloor!)).toBeGreaterThan(0)
     expect(moved.y(moved.days[0].dailyFloor!)).toBeLessThan(100)
     expect(moved.scale.min).toBe(0)

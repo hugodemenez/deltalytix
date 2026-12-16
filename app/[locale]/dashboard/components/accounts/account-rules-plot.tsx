@@ -4,7 +4,7 @@ import type { Account } from '@/context/data-provider'
 import { cn } from '@/lib/utils'
 import {
   buildAccountRulesVisual, dragRuleValue, keyboardRuleValue, ruleLevels,
-  type RuleField, type RuleLevel, type RulesVisual,
+  type BalanceField, type PlotKind, type RuleField, type RuleLevel, type RulesVisual,
 } from './account-rules-visual'
 
 // Mix toward the theme foreground to keep thin strokes legible on tinted cards.
@@ -30,28 +30,31 @@ type Drag = {
 
 type Edit = (field: RuleField, value: number) => void
 
-export function useRuleEditor(account: Account, edit: Edit) {
+export function useRuleEditor(account: Account, edit: Edit, kind?: PlotKind) {
   // Preview locally, then update the dialog once on release. The pending
   // form lives above the entire accounts list. Cancelled gestures leave it alone.
-  const [focused, setFocused] = useState<RuleField>()
-  const [hovered, setHovered] = useState<RuleField>()
   const [drag, setDrag] = useState<Drag | null>(null)
   const draft = drag && drag.value !== drag.level.value
     ? { ...account, [drag.level.field]: drag.value }
     : account
-  const rules = buildAccountRulesVisual(draft, drag?.scale)
+  const rules = buildAccountRulesVisual(draft, kind, drag?.scale)
 
   function begin(event: PointerEvent<SVGPathElement | HTMLDivElement>, level: RuleLevel) {
     if (!event.isPrimary || event.button !== 0 || drag) return
     // A swipe on a line must still scroll the dialog. Only the handles
     // reserve touch gestures. Mouse users can also grab a line.
     if (event.pointerType === 'touch' && event.currentTarget.tagName === 'path') return
-    event.preventDefault()
-    // Capture on the track, which survives even when a line disappears at zero.
     const track = event.currentTarget.closest('[data-rule-track]')
     if (!track) return
-    track.setPointerCapture(event.pointerId)
-    const horizontal = level.field === 'consistencyPercentage'
+    track.querySelector<HTMLElement>(`[data-rule-handle="${level.field}"]`)?.focus({ preventScroll: true })
+    // Capture on the track, which survives even when a line disappears at zero.
+    try {
+      track.setPointerCapture(event.pointerId)
+    } catch {
+      // The pointer may already have been released while focus changed.
+      return
+    }
+    const horizontal = level.orientation === 'horizontal'
     const rect = track.getBoundingClientRect()
     setDrag({
       level, value: level.value, scale: rules.scale, pointerId: event.pointerId,
@@ -62,7 +65,7 @@ export function useRuleEditor(account: Account, edit: Edit) {
 
   function pointerValue(event: PointerEvent<HTMLDivElement>, gesture: Drag) {
     const { level, scale, length, origin } = gesture
-    const position = level.field === 'consistencyPercentage' ? event.clientX : event.clientY
+    const position = level.orientation === 'horizontal' ? event.clientX : event.clientY
     const delta = position - origin
     // Tapping an example or an off-grid amount must not dirty the form.
     if (Math.abs(delta) < (event.pointerType === 'touch' ? 3 : 1)) return level.value
@@ -92,7 +95,6 @@ export function useRuleEditor(account: Account, edit: Edit) {
 
   return {
     rules, edit, begin, trackEvents, active: drag?.level.field,
-    readout: drag?.level.field ?? focused ?? hovered, setFocused, setHovered,
   }
 }
 
@@ -100,28 +102,24 @@ type Editor = ReturnType<typeof useRuleEditor>
 export type RuleText = { label: string; value: string }
 
 export function RuleHandle({ level, editor, text }: { level: RuleLevel; editor: Editor; text: RuleText }) {
-  const horizontal = level.field === 'consistencyPercentage'
-  const mark = level.field !== 'consistencyPercentage' ? marks[level.field] : null
+  const mark = level.orientation === 'vertical' ? marks[level.field] : null
   const active = editor.active === level.field
   return (
     <div
       role="slider" tabIndex={0} aria-label={text.label}
-      aria-orientation={horizontal ? 'horizontal' : 'vertical'}
+      data-rule-handle={level.field} aria-orientation={level.orientation}
       // Manual entries can exceed a drag bound. Describe the actual value
       // until the user edits it, without expanding the permitted drag range.
       aria-valuemin={Math.min(level.min, level.value)} aria-valuemax={Math.max(level.max, level.value)}
       aria-valuenow={level.value} aria-valuetext={text.value}
       className={cn(
         'group absolute grid size-8 -translate-x-1/2 -translate-y-1/2 touch-none select-none place-items-center rounded-full focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-ring',
-        horizontal ? 'cursor-ew-resize' : 'cursor-ns-resize', active && 'z-10',
+        mark ? 'cursor-ns-resize' : 'cursor-ew-resize', active && 'z-10',
       )}
       style={{ left: `${level.x}%`, top: `${Math.max(6, Math.min(94, level.y))}%` }}
       onPointerDown={event => editor.begin(event, level)}
-      onPointerEnter={() => editor.setHovered(level.field)}
-      onPointerLeave={() => editor.setHovered(undefined)}
-      onFocus={() => editor.setFocused(level.field)}
-      onBlur={() => editor.setFocused(undefined)}
       onKeyDown={event => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return
         const value = keyboardRuleValue(level, event.key)
         if (value == null) return
         event.preventDefault()
@@ -134,12 +132,6 @@ export function RuleHandle({ level, editor, text }: { level: RuleLevel; editor: 
           <mark.icon aria-hidden className="size-3.5" />
         </span>
       ) : <span className="h-4 w-2 rounded-sm border border-card bg-foreground" />}
-      {horizontal && editor.readout === level.field && (
-        <span aria-hidden className={cn(
-          'pointer-events-none absolute bottom-full w-max rounded bg-primary px-2 py-1 text-primary-foreground',
-          level.x > 50 ? 'right-2' : 'left-2',
-        )}>{text.value}</span>
-      )}
     </div>
   )
 }
@@ -147,23 +139,26 @@ export function RuleHandle({ level, editor, text }: { level: RuleLevel; editor: 
 export function AccountRulesPlot({ editor, summary, labels }: {
   editor: Editor
   summary: string
-  labels: Record<RuleField, RuleText>
+  labels: Partial<Record<BalanceField, RuleText>>
 }) {
   const { rules } = editor
-  const { start, days, y } = rules
-  const levels = ruleLevels(rules)
+  const { start, days, kind, y } = rules
+  const levels = ruleLevels(rules).flatMap(level => {
+    const text = labels[level.field]
+    return text ? [{ ...level, text }] : []
+  })
   return (
-    <div className="relative my-1 h-36 sm:h-44" {...editor.trackEvents}>
+    <div className="relative mx-1 my-2 h-28 select-none sm:h-32" {...editor.trackEvents}>
       <svg role="img" aria-label={summary} viewBox={`0 0 ${days.length} 100`}
         preserveAspectRatio="none" className="h-full w-full" fill="none">
-        {rules.buffer > 0 && (
+        {kind === 'drawdown' && rules.buffer > 0 && (
           <rect width={days.length} y={y(start + rules.buffer)} height={y(start) - y(start + rules.buffer)}
             fill={marks.buffer.color} opacity={0.1} />
         )}
         {days.map(day => (
           <g key={day.index}>
             <path d={`M${day.index} 0v100`} className="stroke-border" vectorEffect="non-scaling-stroke" />
-            {day.dailyFloor != null && (
+            {kind === 'daily' && day.dailyFloor != null && (
               <rect x={day.index} y={y(day.open)} width={1} height={y(day.dailyFloor) - y(day.open)}
                 fill={marks.dailyLoss.color} opacity={0.12} />
             )}
@@ -176,7 +171,7 @@ export function AccountRulesPlot({ editor, summary, labels }: {
         ))}
         <polyline points={rules.balancePoints} className="stroke-info"
           strokeWidth={2.5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-        {rules.eligiblePoints && (
+        {kind === 'drawdown' && rules.eligiblePoints && (
           <polyline points={rules.eligiblePoints} className="stroke-foreground" strokeDasharray="5 3"
             strokeWidth={2} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
         )}
@@ -188,7 +183,7 @@ export function AccountRulesPlot({ editor, summary, labels }: {
       </svg>
       {/* Keep the sliders outside role="img" so assistive technology can reach them. */}
       {levels.map(level => (
-        <RuleHandle key={level.field} level={level} editor={editor} text={labels[level.field]} />
+        <RuleHandle key={level.field} level={level} editor={editor} text={level.text} />
       ))}
     </div>
   )
