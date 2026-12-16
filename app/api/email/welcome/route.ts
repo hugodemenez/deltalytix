@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server"
-import { Resend } from 'resend'
+import { getResendClient } from '@/lib/resend'
+import { jsonError } from '@/lib/api/json-error'
 import { prisma } from '@/lib/prisma'
 import WelcomeEmail, { renderWelcomeEmailText, WELCOME_VIDEO_IDS } from '@/components/emails/welcome'
 import { getLatestVideoFromPlaylist } from "@/app/[locale]/admin/actions/youtube"
-
-const resend = new Resend(process.env.RESEND_API_KEY)
 
 export async function POST(req: Request) {
   const fifteenMinutesFromNow = new Date(Date.now() + 15 * 60 * 1000).toISOString();
@@ -18,6 +17,21 @@ export async function POST(req: Request) {
         { message: 'Ignored event type' },
         { status: 200 }
       )
+    }
+
+    // Without RESEND_API_KEY no welcome email can be sent, so stop before the
+    // newsletter upsert (this webhook is unauthenticated) and answer 503 so the
+    // sender can replay the signup once the key is configured. The client used to
+    // be created at module load, which failed the whole route when the key was unset.
+    const resend = getResendClient()
+    if (!resend) {
+      return jsonError({
+        code: 'internal_error',
+        status: 503,
+        message: 'Welcome email was not sent: RESEND_API_KEY is not configured.',
+        hint: 'Set RESEND_API_KEY in the deployment environment, then replay the signup webhook.',
+        request: req,
+      })
     }
 
     const { record } = payload

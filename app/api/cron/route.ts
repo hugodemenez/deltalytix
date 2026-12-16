@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server"
-import { Resend } from 'resend'
+import type { Resend } from 'resend'
 import { prisma } from '@/lib/prisma'
+import { getResendClient } from '@/lib/resend'
+import { jsonError } from '@/lib/api/json-error'
 import { headers } from 'next/headers'
 import {
   buildWeeklyRecapEmail,
@@ -17,8 +19,6 @@ import {
   isResendRateLimitError,
 } from "@/lib/resend-rate-limit"
 import { getRecapWeekUtc } from "@/lib/weekly-newsletter-window"
-
-const resend = new Resend(process.env.RESEND_API_KEY)
 
 // Every subscriber's recap is now built in-process: DB read + one LLM call +
 // email render each. The whole run must fit in a single invocation, so the
@@ -65,6 +65,19 @@ export async function GET(req: Request) {
         { message: 'No users found' },
         { status: 200 }
       )
+    }
+
+    // Created per request so a missing RESEND_API_KEY never breaks module load.
+    const resend = getResendClient()
+    if (!resend) {
+      // Emails are due but cannot be sent: report a failed run, not a success.
+      return jsonError({
+        code: 'internal_error',
+        status: 503,
+        message: 'Weekly recap emails were not sent: RESEND_API_KEY is not configured.',
+        hint: 'Set RESEND_API_KEY, then rerun the cron before Tuesday 00:00 UTC so it still covers the same week; later recovery needs a separate manual send.',
+        request: req,
+      })
     }
 
     // Build subscribers in chunks of 100 (LLM/DB concurrency), then send
@@ -130,7 +143,7 @@ export async function GET(req: Request) {
           }
 
           try {
-            let result: Awaited<ReturnType<typeof resend.emails.send>> | null =
+            let result: Awaited<ReturnType<Resend['emails']['send']>> | null =
               null
 
             for (
