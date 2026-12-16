@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
-import { Resend } from 'resend'
+import { getResendClient } from '@/lib/resend'
+import { jsonError } from '@/lib/api/json-error'
 import { prisma } from '@/lib/prisma'
 import { headers } from 'next/headers'
 import { subDays, isEqual, startOfDay } from 'date-fns'
@@ -8,8 +9,6 @@ import {
   buildRenewalNoticeCopy,
   resolveRenewalNoticeFirstName,
 } from '@/lib/renewal-notice-copy'
-
-const resend = new Resend(process.env.RESEND_API_KEY)
 
 function appOrigin(): string {
   return (process.env.NEXT_PUBLIC_APP_URL || "https://www.deltalytix.app").replace(
@@ -111,6 +110,21 @@ export async function GET(req: Request) {
         { message: 'No accounts need renewal notification today' },
         { status: 200 }
       )
+    }
+
+    // Created per request so a missing RESEND_API_KEY never breaks module load.
+    // Skip before sending so nextPaymentDate is not advanced for unsent notices.
+    const resend = getResendClient()
+    if (!resend) {
+      // Notices are due but cannot be sent: report a failed run, not a success,
+      // and leave nextPaymentDate untouched so nothing is silently advanced.
+      return jsonError({
+        code: 'internal_error',
+        status: 503,
+        message: 'Renewal notice emails were not sent: RESEND_API_KEY is not configured.',
+        hint: 'Set RESEND_API_KEY, then rerun the cron the same day; notices are only selected on their reminder date, so missed days need manual follow-up.',
+        request: req,
+      })
     }
 
     let successCount = 0
