@@ -1406,6 +1406,9 @@ export function AccountsOverview({ size }: { size: WidgetSize }) {
     />
   )
 
+  const saveLabel = isSaving ? t('common.saving') : t('common.save')
+  const addPayoutLabel = t('propFirm.payout.add')
+  const deleteLabel = t('propFirm.common.delete')
   const dialogs = (
     <>
       <Dialog
@@ -1417,33 +1420,37 @@ export function AccountsOverview({ size }: { size: WidgetSize }) {
           }
         }}
       >
-        <DialogContent className="flex h-[92dvh] w-[calc(100vw-1rem)] max-w-7xl flex-col overflow-hidden p-0 sm:h-[85vh] sm:w-[calc(100vw-2rem)] sm:p-6">
-          <DialogHeader className="shrink-0 border-b p-4 pb-4 sm:p-0 sm:pb-4">
-            <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div className="min-w-0 pr-8 sm:pr-0">
-                <DialogTitle>{t('propFirm.configurator.title', { accountNumber: selectedAccountForTable?.number })}</DialogTitle>
-                <DialogDescription>{t('propFirm.configurator.description')}</DialogDescription>
+        <DialogContent className="flex h-[92dvh] w-[calc(100vw-1rem)] max-w-7xl flex-col gap-0 overflow-hidden p-0 sm:h-[85vh] sm:w-[calc(100vw-2rem)] sm:p-6">
+          <DialogHeader className="shrink-0 border-b p-3 pr-11 text-start sm:p-0 sm:pr-5 sm:pb-4">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <DialogTitle className="text-base leading-tight [overflow-wrap:anywhere] sm:text-lg">{selectedAccountForTable?.number}</DialogTitle>
+                <DialogDescription className="sr-only">{t('propFirm.configurator.description')}</DialogDescription>
               </div>
-              <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:pr-4">
-
+              <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
                 <Button
                   variant="default"
                   onClick={handleSave}
                   disabled={pendingChanges === null}
-                  className="min-w-0"
+                  aria-label={saveLabel}
+                  title={saveLabel}
+                  className="w-9 px-0 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 disabled:shadow-none sm:w-auto sm:px-3"
                 >
-                  {isSaving ? t('common.saving') : t('common.save')}
+                  {isSaving ? <Loader2 aria-hidden className="animate-spin" /> : <Save aria-hidden />}
+                  <span className="hidden sm:inline">{saveLabel}</span>
                 </Button>
                 <Button
                   variant="outline"
-                  className="min-w-0"
+                  aria-label={addPayoutLabel}
+                  title={addPayoutLabel}
+                  className="w-9 px-0 sm:w-auto sm:px-3"
                   onClick={() => {
                     setSelectedPayout(undefined)
                     setPayoutDialogOpen(true)
                   }}
                 >
-                  <Plus className="w-4 h-4 mr-2" />
-                  {t('propFirm.payout.add')}
+                  <Plus aria-hidden />
+                  <span className="hidden sm:inline">{addPayoutLabel}</span>
                 </Button>
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
@@ -1451,10 +1458,12 @@ export function AccountsOverview({ size }: { size: WidgetSize }) {
                       variant="destructive"
                       size="sm"
                       disabled={isDeleting || !canDeleteAccount}
-                      className="min-w-0"
+                      aria-label={deleteLabel}
+                      title={deleteLabel}
+                      className="size-9 px-0 sm:w-auto sm:px-3"
                     >
-                      <Trash2 className="w-4 h-4 mr-2" />
-                      {t('propFirm.common.delete')}
+                      <Trash2 aria-hidden />
+                      <span className="hidden sm:inline">{deleteLabel}</span>
                     </Button>
                   </AlertDialogTrigger>
                   <AlertDialogContent>

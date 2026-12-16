@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 
 import { useState } from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Account } from '@/context/data-provider'
 import en from '@/locales/en/propfirm'
 import fr from '@/locales/fr/propfirm'
 import { normalizeTemplateConfig, useCustomPropfirmTemplatesStore } from '@/store/custom-propfirm-templates-store'
 import { AccountConfigurator } from './account-configurator'
+import { MobileRulesChart } from './account-rules-mobile'
 import { BasicInfoChart, ConsistencyChart, DailyRulesChart, DrawdownChart, PayoutDaysChart } from './account-rules-preview'
 
 vi.mock('next/navigation', () => ({ useParams: () => ({ locale: 'en' }) }))
@@ -203,15 +204,16 @@ it('edits the pending template, clears selection on a change and retains all fiv
   const template = screen.getByText('Example firm').closest('[data-slot=card]')!
   fireEvent.click(template)
   expect(template.classList.contains('ring-primary')).toBe(true)
-  expect(screen.getAllByRole('slider').map(handle => handle.getAttribute('aria-label'))).toEqual(['Starting balance', 'Profit target'])
-  expect(screen.getAllByRole('img')).toHaveLength(1)
+  const basic = within(screen.getByRole('region', { name: 'propFirm.configurator.sections.basicInfo' }))
+  expect(basic.getAllByRole('slider').map(handle => handle.getAttribute('aria-label'))).toEqual(['Starting balance', 'Profit target'])
+  expect(basic.getAllByRole('img')).toHaveLength(1)
   fireEvent.click(screen.getByText('propFirm.configurator.sections.drawdownRules'))
   fireEvent.click(screen.getByRole('button', { name: 'Daily loss in %' }))
   expect(template.classList.contains('ring-primary')).toBe(false)
   expect(updates).toHaveBeenLastCalledWith(expect.objectContaining({
     dailyLoss: 2000, dailyLossUnit: 'amount', startingBalance: 50_000,
   }))
-  fireEvent.keyDown(screen.getByRole('slider', { name: 'Profit target' }), { key: 'ArrowUp' })
+  fireEvent.keyDown(basic.getByRole('slider', { name: 'Profit target' }), { key: 'ArrowUp' })
   expect(updates).toHaveBeenLastCalledWith(expect.objectContaining({ profitTarget: 3050, dailyLoss: 2000 }))
   expect(screen.getByDisplayValue('3050')).toBeTruthy()
   fireEvent.click(screen.getByText('propFirm.consistency.title'))
@@ -228,6 +230,141 @@ it('edits the pending template, clears selection on a change and retains all fiv
     minTradingDaysForPayout: 1, autoRenewal: true, renewalNotice: 3, profitTarget: 3050, dailyLoss: 2000,
   }))
   fireEvent.click(screen.getByText('propFirm.configurator.sections.resetDate'))
-  expect(screen.getAllByRole('slider')).toHaveLength(7)
+  const sectionHandles = screen.getAllByRole('region').flatMap(section => within(section).queryAllByRole('slider'))
+  expect(sectionHandles).toHaveLength(7)
+  expect(sectionHandles.every(handle => handle.closest('.hidden.md\\:block'))).toBe(true)
   expect(screen.getAllByRole('button', { name: 'propFirm.configurator.tooltips.about' })).toHaveLength(5)
+})
+
+describe('mobile rule card', () => {
+  const pointer = { pointerId: 7, isPrimary: true, button: 0, pointerType: 'touch', clientX: 180, clientY: 100 }
+  function mobile(trailingDrawdown = false) {
+    const props = {
+      account: {
+        number: 'A', startingBalance: 50_000, profitTarget: 3000, drawdownThreshold: 2500,
+        trailingDrawdown, trailingStopProfit: 100, dailyLossUnit: 'percent', dailyLoss: 4, minTradingDaysForPayout: 5,
+      } as Account,
+      locale: 'en', onChange: vi.fn(), onDailyLossUnitChange: vi.fn(), onRenewalChange: vi.fn(),
+    }
+    const view = render(<MobileRulesChart {...props} />)
+    const card = screen.getByRole('combobox', { name: 'Choose a setting' }).closest<HTMLElement>('[data-slot=card]')!
+    const next = () => fireEvent.click(screen.getByRole('button', { name: 'Next setting' }))
+    const previous = () => fireEvent.click(screen.getByRole('button', { name: 'Previous setting' }))
+    return { ...view, props, card, next, previous }
+  }
+
+  it('wraps in both directions and only offers the lock for trailing accounts', () => {
+    const { card, next, previous, rerender, props } = mobile()
+    expect(card.classList.contains('md:hidden')).toBe(true)
+    expect(card.classList.contains('touch-pan-y')).toBe(true)
+    expect(screen.getByRole('status').textContent).toContain('1 / 5')
+    expect(screen.getByText('Start $50,000')).toBeTruthy()
+    expect(screen.getByText('Target $53,000')).toBeTruthy()
+    previous()
+    expect(screen.getByRole('status').textContent).toContain('5 / 5')
+    expect(screen.getByText('Min. days for payout · 5')).toBeTruthy()
+    next()
+    next()
+    expect(screen.getByText('Floor $47,500')).toBeTruthy()
+    expect(screen.getByText('Buffer $0')).toBeTruthy()
+    expect(screen.queryByText('Lock $47,600')).toBeNull()
+    rerender(<MobileRulesChart {...props} account={{ ...props.account, trailingDrawdown: true }} />)
+    next()
+    expect(screen.getByRole('status').textContent).toContain('3 / 6')
+    expect(screen.getByText('Lock $47,600')).toBeTruthy()
+    expect(screen.getByText('Buffer $0')).toBeTruthy()
+    expect(screen.getAllByRole('img')).toHaveLength(1)
+    rerender(<MobileRulesChart {...props} />)
+    expect(screen.getByText('Floor $47,500')).toBeTruthy()
+    next()
+    expect(screen.getByText('Daily loss 4%')).toBeTruthy()
+    expect(props.onChange).not.toHaveBeenCalled()
+  })
+
+  it('jumps to a setting with the dropdown', async () => {
+    mobile()
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' })
+    const option = await screen.findByRole('option', { name: 'Consistency' })
+    fireEvent.keyDown(option, { key: 'Enter' })
+    expect(screen.getByRole('status').textContent).toContain('4 / 5')
+    expect(screen.getByRole('slider', { name: 'Consistency' })).toBeTruthy()
+  })
+
+  it('ignores vertical, short, cancelled and unrelated touches and swipes across empty plot space', () => {
+    const { card, props } = mobile()
+    const plot = screen.getByRole('img')
+    for (const end of [{ clientX: 170 }, { clientX: 120, clientY: 190 }, { clientX: 50, pointerId: 8 }]) {
+      fireEvent.pointerDown(plot, pointer)
+      fireEvent.pointerUp(card, { ...pointer, ...end })
+    }
+    fireEvent.pointerCancel(card, pointer)
+    fireEvent.pointerUp(card, { ...pointer, clientX: 50 })
+    expect(screen.getByText('Target $53,000')).toBeTruthy()
+    fireEvent.pointerDown(plot, pointer)
+    fireEvent.pointerUp(card, { ...pointer, clientX: 50 })
+    expect(screen.getByText('Floor $47,500')).toBeTruthy()
+    fireEvent.pointerDown(card, pointer)
+    fireEvent.pointerUp(card, { ...pointer, clientX: 250 })
+    expect(screen.getByText('Target $53,000')).toBeTruthy()
+    expect(props.onChange).not.toHaveBeenCalled()
+  })
+
+  it.each(['handle', 'line'])('gives a touch on a %s to the editor even with a large horizontal movement', source => {
+    const { props } = mobile()
+    const handle = screen.getByRole('slider', { name: 'Profit target' })
+    const track = handle.closest<HTMLElement>('[data-rule-track]')!
+    track.setPointerCapture = vi.fn()
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 180))
+    const target = source === 'handle' ? handle : track.querySelectorAll('path[stroke="transparent"]')[1]
+    expect(fireEvent.pointerDown(target, { ...pointer, cancelable: true })).toBe(true)
+    expect(track.setPointerCapture).toHaveBeenCalledWith(7)
+    expect(screen.getByText(en.propFirm.configurator.preview.targetHelp)).toBeTruthy()
+    fireEvent.pointerUp(track, { ...pointer, clientX: 50, clientY: 80 })
+    expect(props.onChange).toHaveBeenCalledExactlyOnceWith('profitTarget', expect.any(Number))
+    expect(screen.getByRole('status').textContent).toContain('1 / 5')
+  })
+
+  it('keeps horizontal payout drags on the current slide, including failed capture', () => {
+    const { props, previous } = mobile()
+    previous()
+    const handle = screen.getByRole('slider', { name: 'Min Trading Days for Payout' })
+    const track = handle.closest<HTMLElement>('[data-rule-track]')!
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 240, 8))
+    track.setPointerCapture = () => { throw new DOMException('Pointer released') }
+    fireEvent.pointerDown(handle, pointer)
+    fireEvent.pointerUp(track, { ...pointer, clientX: 240 })
+    expect(screen.getByRole('status').textContent).toContain('5 / 5')
+    expect(props.onChange).not.toHaveBeenCalled()
+    track.setPointerCapture = vi.fn()
+    fireEvent.pointerDown(track, pointer)
+    fireEvent.pointerUp(track, { ...pointer, clientX: 240 })
+    expect(props.onChange).toHaveBeenCalledExactlyOnceWith('minTradingDaysForPayout', 8)
+    expect(screen.getByRole('status').textContent).toContain('5 / 5')
+  })
+
+  it('mirrors a drag into the form, restores it on cancel and keeps released edits in the draft', () => {
+    const account = { number: 'A', startingBalance: 50_000, profitTarget: 3000 } as Account
+    function Form() {
+      const [pending, setPending] = useState<Partial<Account> | null>(null)
+      return <AccountConfigurator account={account} pendingChanges={pending} setPendingChanges={setPending} isSaving={false} />
+    }
+    render(<Form />)
+    const card = screen.getByRole('combobox', { name: 'Choose a setting' }).closest<HTMLElement>('[data-slot=card]')!
+    const target = within(card).getByRole('slider', { name: 'Profit target' })
+    const input = screen.getByDisplayValue('3000') as HTMLInputElement
+    const track = target.closest<HTMLElement>('[data-rule-track]')!
+    track.setPointerCapture = vi.fn()
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 180))
+    fireEvent.pointerDown(target, pointer)
+    fireEvent.pointerMove(track, { ...pointer, clientY: 80 })
+    expect(Number(input.value)).toBeGreaterThan(3000)
+    expect(input.value).toBe(target.getAttribute('aria-valuenow'))
+    fireEvent.pointerCancel(track, pointer)
+    expect(input.value).toBe('3000')
+    fireEvent.pointerDown(target, pointer)
+    fireEvent.pointerUp(track, { ...pointer, clientY: 80 })
+    expect(Number(input.value)).toBeGreaterThan(3000)
+    fireEvent.change(input, { target: { value: '4000' } })
+    expect(within(card).getByText('Target $54,000')).toBeTruthy()
+  })
 })

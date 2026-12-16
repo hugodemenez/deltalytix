@@ -1,4 +1,4 @@
-import { useState, type PointerEvent } from 'react'
+import { useEffect, useState, type PointerEvent } from 'react'
 import { CalendarMinus, Flag, Layers, LockKeyhole, Shield, Wallet } from 'lucide-react'
 import type { Account } from '@/context/data-provider'
 import { cn } from '@/lib/utils'
@@ -28,12 +28,23 @@ type Drag = {
   value: number
 }
 
-type Edit = (field: RuleField, value: number) => void
+export type RuleEditorProps = {
+  account: Account
+  onChange: <K extends keyof Account>(field: K, value: Account[K]) => void
+  onPreview?: (changes: Partial<Account> | null) => void
+}
 
-export function useRuleEditor(account: Account, edit: Edit, kind?: PlotKind) {
-  // Preview locally, then update the dialog once on release. The pending
-  // form lives above the entire accounts list. Cancelled gestures leave it alone.
+export function useRuleEditor({ account, onChange: edit, onPreview }: RuleEditorProps, kind?: PlotKind) {
   const [drag, setDrag] = useState<Drag | null>(null)
+  const [selected, select] = useState<RuleField>()
+  // Mirror the gesture in the inputs without dirtying the dialog on a tap,
+  // cancellation or unmount. Only pointer-up commits to pending changes.
+  useEffect(() => {
+    if (!onPreview || !drag || drag.value === drag.level.value) return
+    onPreview({ [drag.level.field]: drag.value })
+    return () => onPreview(null)
+  }, [drag, onPreview])
+
   const draft = drag && drag.value !== drag.level.value
     ? { ...account, [drag.level.field]: drag.value }
     : account
@@ -41,9 +52,8 @@ export function useRuleEditor(account: Account, edit: Edit, kind?: PlotKind) {
 
   function begin(event: PointerEvent<SVGPathElement | HTMLDivElement>, level: RuleLevel) {
     if (!event.isPrimary || event.button !== 0 || drag) return
-    // A swipe on a line must still scroll the dialog. Only the handles
-    // reserve touch gestures. Mouse users can also grab a line.
-    if (event.pointerType === 'touch' && event.currentTarget.tagName === 'path') return
+    // A line or handle owns the gesture, even if capture subsequently fails.
+    event.stopPropagation()
     const track = event.currentTarget.closest('[data-rule-track]')
     if (!track) return
     track.querySelector<HTMLElement>(`[data-rule-handle="${level.field}"]`)?.focus({ preventScroll: true })
@@ -94,7 +104,7 @@ export function useRuleEditor(account: Account, edit: Edit, kind?: PlotKind) {
   }
 
   return {
-    rules, edit, begin, trackEvents, active: drag?.level.field,
+    rules, edit, begin, trackEvents, selected, select, active: drag?.level.field,
   }
 }
 
@@ -117,6 +127,7 @@ export function RuleHandle({ level, editor, text }: { level: RuleLevel; editor: 
         mark ? 'cursor-ns-resize' : 'cursor-ew-resize', active && 'z-10',
       )}
       style={{ left: `${level.x}%`, top: `${Math.max(6, Math.min(94, level.y))}%` }}
+      onFocus={() => editor.select(level.field)}
       onPointerDown={event => editor.begin(event, level)}
       onKeyDown={event => {
         if (event.altKey || event.ctrlKey || event.metaKey) return
@@ -136,22 +147,28 @@ export function RuleHandle({ level, editor, text }: { level: RuleLevel; editor: 
   )
 }
 
+export type PlotText = RuleText & { badge: string; explanation: string; detail?: string }
+
 export function AccountRulesPlot({ editor, summary, labels }: {
   editor: Editor
   summary: string
-  labels: Partial<Record<BalanceField, RuleText>>
+  labels: Partial<Record<BalanceField, PlotText>>
 }) {
   const { rules } = editor
   const { start, days, kind, y } = rules
   const levels = ruleLevels(rules).flatMap(level => {
     const text = labels[level.field]
-    return text ? [{ ...level, text }] : []
+    if (!text) return []
+    // With only the lock and buffer visible, move the buffer handle along
+    // its horizontal line into the left column, clear of the lock badge.
+    const x = level.field === 'buffer' && !labels.drawdownThreshold ? 25 : level.x
+    return [{ ...level, x, text }]
   })
   return (
-    <div className="relative mx-1 my-2 h-28 select-none sm:h-32" {...editor.trackEvents}>
+    <div className="relative mx-1 my-2 h-40 select-none" {...editor.trackEvents}>
       <svg role="img" aria-label={summary} viewBox={`0 0 ${days.length} 100`}
         preserveAspectRatio="none" className="h-full w-full" fill="none">
-        {kind === 'drawdown' && rules.buffer > 0 && (
+        {labels.buffer && rules.buffer > 0 && (
           <rect width={days.length} y={y(start + rules.buffer)} height={y(start) - y(start + rules.buffer)}
             fill={marks.buffer.color} opacity={0.1} />
         )}
@@ -177,10 +194,28 @@ export function AccountRulesPlot({ editor, summary, labels }: {
         )}
         {levels.map(level => (
           <path key={level.field} d={rules.paths[level.field]} stroke="transparent" strokeWidth={12}
-            className="cursor-ns-resize" vectorEffect="non-scaling-stroke"
+            className="touch-none cursor-ns-resize" vectorEffect="non-scaling-stroke"
             onPointerDown={event => editor.begin(event, level)} />
         ))}
       </svg>
+      {/* Each handle gets a separate column. Put its badge on the side
+          with more vertical room, even when several levels coincide. */}
+      <div aria-hidden className="pointer-events-none absolute inset-0 flex gap-1" dir="ltr">
+        {levels.map(({ field, x, y, text }, index) => {
+          const anchor = Math.max(0, Math.min(100, x * levels.length - index * 100))
+          return (
+            <div key={field} className="relative min-w-0 flex-1">
+              <span className="absolute w-max max-w-full rounded border bg-card px-1.5 py-0.5 text-center font-medium leading-tight shadow-xs"
+                style={{
+                  left: `${anchor}%`, transform: `translateX(-${anchor}%)`, borderColor: marks[field].color,
+                  ...(y > 50 ? { bottom: `calc(${100 - y}% + 1.125rem)` } : { top: `calc(${y}% + 1.125rem)` }),
+                }}>
+                {text.badge}
+              </span>
+            </div>
+          )
+        })}
+      </div>
       {/* Keep the sliders outside role="img" so assistive technology can reach them. */}
       {levels.map(level => (
         <RuleHandle key={level.field} level={level} editor={editor} text={level.text} />

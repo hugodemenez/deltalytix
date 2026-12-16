@@ -25,7 +25,8 @@ import { useI18n } from "@/locales/client"
 import { useParams } from 'next/navigation'
 import { enUS, fr } from 'date-fns/locale'
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { BasicInfoChart, ConsistencyChart, DailyRulesChart, DrawdownChart, PayoutDaysChart } from './account-rules-preview'
+import { BasicInfoChart, ConsistencyChart, DailyRulesChart, DrawdownChart, PayoutDaysChart, SectionChart } from './account-rules-preview'
+import { MobileRulesChart } from './account-rules-mobile'
 import { getMatchingAccountSizes, propFirmMatchesSearch, propFirms } from './config'
 import { HIDDEN_GROUP_NAME } from "../filters/account-group-board"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -106,6 +107,9 @@ export function AccountConfigurator({
   const [templateSizeName, setTemplateSizeName] = useState("")
   const [templateToDelete, setTemplateToDelete] = useState<CustomPropfirmTemplate | null>(null)
 
+  const [dragPreview, setDragPreview] = useState<Partial<Account> | null>(null)
+  const draft = dragPreview ? { ...pendingChanges, ...dragPreview } : pendingChanges
+
   // Resolve the effective value of an account field (pending change wins over saved value)
   const getEffective = <K extends keyof Account>(field: K, fallback: NonNullable<Account[K]>): NonNullable<Account[K]> => {
     const value = (pendingChanges && field in pendingChanges)
@@ -115,7 +119,7 @@ export function AccountConfigurator({
   }
 
   const effectiveConsistency =
-    pendingChanges?.consistencyPercentage ??
+    draft?.consistencyPercentage ??
     account.consistencyPercentage ??
     100
 
@@ -126,7 +130,7 @@ export function AccountConfigurator({
     dailyLossUnit
   )
   const dailyLossRule = { dailyLoss, dailyLossUnit, startingBalance: getEffective('startingBalance', 0) }
-  const effectiveDailyLoss = dailyLossAmount(dailyLossRule)
+  const effectiveDailyLoss = dailyLossAmount({ ...dailyLossRule, ...dragPreview })
 
   const handleTemplateChange = (firmKey: string, sizeKey: string) => {
     const firm = propFirms[firmKey]
@@ -344,7 +348,7 @@ export function AccountConfigurator({
     isSaving
 
   const previewAccount = { ...account, ...pendingChanges }
-  const chartProps = { account: previewAccount, locale: params.locale as string, onChange: handleInputChange }
+  const chartProps = { account: previewAccount, locale: params.locale as string, onChange: handleInputChange, onPreview: setDragPreview }
 
   const filteredPropFirms = Object.entries(propFirms).filter(([firmKey, firm]) =>
     propFirmMatchesSearch(firmKey, firm, searchQuery)
@@ -352,6 +356,8 @@ export function AccountConfigurator({
 
   return (
     <div className="space-y-6">
+      <MobileRulesChart {...chartProps} onDailyLossUnitChange={handleDailyLossUnitChange} onRenewalChange={handleRenewalChange} />
+
       {/* Template Loading Section */}
       <div className="flex flex-col gap-4 p-4 border rounded-lg bg-muted/50">
         <div className="flex items-center justify-between">
@@ -550,7 +556,7 @@ export function AccountConfigurator({
         <AccordionItem value="basic-info">
           <AccordionTrigger>{t('propFirm.configurator.sections.basicInfo')}</AccordionTrigger>
           <AccordionContent>
-            <BasicInfoChart {...chartProps} />
+            <SectionChart><BasicInfoChart {...chartProps} /></SectionChart>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 p-4">
               <div className="flex flex-col gap-2">
                 <Label>{t('propFirm.configurator.fields.propfirmName')}</Label>
@@ -567,7 +573,7 @@ export function AccountConfigurator({
                     ref={accountSizeInputRef}
                     type="text"
                     inputMode="numeric"
-                    value={pendingChanges?.startingBalance ?? account.startingBalance ?? ''}
+                    value={draft?.startingBalance ?? account.startingBalance ?? ''}
                     onChange={(e) => {
                       const value = e.target.value.replace(/[^0-9]/g, '')
                       handleInputChange('startingBalance', value === '' ? 0 : parseFloat(value) || 0)
@@ -628,7 +634,7 @@ export function AccountConfigurator({
                 <Label>{t('propFirm.target')}</Label>
                 <Input
                   type="number"
-                  value={pendingChanges?.profitTarget ?? account.profitTarget ?? ''}
+                  value={draft?.profitTarget ?? account.profitTarget ?? ''}
                   onChange={(e) =>
                     handleInputChange(
                       'profitTarget',
@@ -748,9 +754,9 @@ export function AccountConfigurator({
         <AccordionItem value="drawdown-rules">
           <AccordionTrigger>{t('propFirm.configurator.sections.drawdownRules')}</AccordionTrigger>
           <AccordionContent>
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,21rem),1fr))] items-start gap-3">
-              <DrawdownChart {...chartProps} />
-              <DailyRulesChart {...chartProps} onDailyLossUnitChange={handleDailyLossUnitChange} />
+            <div className="hidden grid-cols-[repeat(auto-fit,minmax(min(100%,21rem),1fr))] items-start gap-3 md:grid">
+              <SectionChart><DrawdownChart {...chartProps} /></SectionChart>
+              <SectionChart><DailyRulesChart {...chartProps} onDailyLossUnitChange={handleDailyLossUnitChange} /></SectionChart>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4">
               {/* Drawdown Configuration */}
@@ -760,7 +766,7 @@ export function AccountConfigurator({
                   <Input
                     id="drawdownThreshold"
                     type="number"
-                    value={pendingChanges?.drawdownThreshold ?? account.drawdownThreshold ?? ''}
+                    value={draft?.drawdownThreshold ?? account.drawdownThreshold ?? ''}
                     onChange={(e) => handleInputChange('drawdownThreshold', e.target.value === '' ? 0 : parseFloat(e.target.value) || 0)}
                   />
                 </div>
@@ -787,7 +793,7 @@ export function AccountConfigurator({
                     <Input
                       id="trailingStopProfit"
                       type="number"
-                      value={pendingChanges?.trailingStopProfit ?? account.trailingStopProfit ?? ''}
+                      value={draft?.trailingStopProfit ?? account.trailingStopProfit ?? ''}
                       onChange={(e) => handleInputChange('trailingStopProfit', e.target.value === '' ? 0 : parseFloat(e.target.value) || 0)}
                       placeholder={t('propFirm.configurator.placeholders.enterAmountToLockDrawdown')}
                     />
@@ -822,7 +828,7 @@ export function AccountConfigurator({
                       id="buffer"
                       type="number"
                       step="0.01"
-                      value={pendingChanges?.buffer ?? account.buffer ?? ''}
+                      value={draft?.buffer ?? account.buffer ?? ''}
                       onChange={(e) => handleInputChange('buffer', e.target.value === '' ? 0 : parseFloat(e.target.value) || 0)}
                       placeholder="0.00"
                     />
@@ -858,7 +864,7 @@ export function AccountConfigurator({
                       step="any"
                       min={0}
                       max={dailyLossUnit === 'percent' ? 100 : undefined}
-                      value={dailyLoss ?? ''}
+                      value={dragPreview?.dailyLoss ?? dailyLoss ?? ''}
                       onChange={(e) => handleInputChange('dailyLoss', normalizeDailyLoss(e.target.valueAsNumber, dailyLossUnit))}
                     />
                     <Select
@@ -920,7 +926,7 @@ export function AccountConfigurator({
         <AccordionItem value="consistency">
           <AccordionTrigger>{t('propFirm.consistency.title')}</AccordionTrigger>
           <AccordionContent className="space-y-3">
-            <ConsistencyChart {...chartProps} />
+            <SectionChart><ConsistencyChart {...chartProps} /></SectionChart>
             <div className="p-4 border rounded-lg space-y-3 bg-muted/40">
               <div className="flex items-center justify-between">
                 <div className="flex flex-col">
@@ -975,7 +981,7 @@ export function AccountConfigurator({
         <AccordionItem value="pricing-payout">
           <AccordionTrigger>{t('propFirm.configurator.sections.pricingPayout')}</AccordionTrigger>
           <AccordionContent>
-            <PayoutDaysChart {...chartProps} onRenewalChange={handleRenewalChange} />
+            <SectionChart><PayoutDaysChart {...chartProps} onRenewalChange={handleRenewalChange} /></SectionChart>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4">
               {/* Price Section */}
               <div className="flex flex-col gap-4">
@@ -1121,7 +1127,7 @@ export function AccountConfigurator({
                   <Label className="text-sm text-muted-foreground">{t('propFirm.configurator.fields.minTradingDays')}</Label>
                   <Input
                     type="number"
-                    value={pendingChanges?.minTradingDaysForPayout ?? account.minTradingDaysForPayout ?? ''}
+                    value={draft?.minTradingDaysForPayout ?? account.minTradingDaysForPayout ?? ''}
                     onChange={(e) => handleInputChange('minTradingDaysForPayout', e.target.value === '' ? 0 : parseInt(e.target.value) || 0)}
                   />
                 </div>
