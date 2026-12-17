@@ -19,6 +19,7 @@ export type WidgetType =
   | 'profitFactor'
   | 'statisticsWidget'
   | 'tradeTableReview'
+  | 'tagResultsTable'
   | 'chatWidget'
   | 'tradeDistribution'
   | 'propFirm'

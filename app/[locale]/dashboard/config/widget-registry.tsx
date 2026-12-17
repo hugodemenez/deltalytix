@@ -20,9 +20,9 @@ import CalendarPnl from '../components/calendar/calendar-widget'
 import CommissionsPnLChart from '../components/charts/commissions-pnl'
 import StatisticsWidget from '../components/statistics/statistics-widget'
 import { TradeTableReview } from '../components/tables/trade-table-review'
-import { MoodSelector } from '../components/calendar/mood-selector'
+import { TagResultsTable } from '../components/tables/tag-results-table'
 import TradeDistributionChart from '../components/charts/trade-distribution'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -52,19 +52,23 @@ export interface WidgetConfig {
   getMinimapPreview?: () => React.JSX.Element
 }
 
-// Helper function to create table preview
-function createTablePreview(type: 'tradeTableReview' | 'consistencyTable') {
+function TablePreview({ type }: { type: 'tradeTableReview' | 'tagResultsTable' }) {
+  const t = useI18n()
+  const columns = type === 'tradeTableReview' ? 4 : 7
   return (
-    <Card className="h-[300px]">
+    <Card className="h-[300px] overflow-hidden">
       <CardHeader className="pb-3">
         <CardTitle className="text-sm font-medium">
-          {type === 'tradeTableReview' ? 'Trade Review' : 'Consistency Analysis'}
+          {type === 'tradeTableReview' ? t('widgets.types.tradeReviewTable') : t('widgets.types.tagResultsTable')}
         </CardTitle>
+        {type === 'tagResultsTable' && (
+          <CardDescription>{t('widgets.tagResultsTable.description')}</CardDescription>
+        )}
       </CardHeader>
       <CardContent className="pb-2">
         <div className="w-full flex flex-col gap-2">
           <div className="flex items-center gap-2 sm:gap-4 px-2 sm:px-3 py-2 bg-muted rounded-md border">
-            {Array(type === 'tradeTableReview' ? 4 : 5).fill(0).map((_, i) => (
+            {Array(columns).fill(0).map((_, i) => (
               <div key={i} className={cn(
                 "h-4 bg-muted-foreground/20 rounded",
                 type === 'tradeTableReview' 
@@ -75,7 +79,7 @@ function createTablePreview(type: 'tradeTableReview' | 'consistencyTable') {
           </div>
           {[...Array(4)].map((_, rowIndex) => (
             <div key={rowIndex} className="flex items-center gap-2 sm:gap-4 px-2 sm:px-3 py-2 border border-border/50 rounded-md">
-              {Array(type === 'tradeTableReview' ? 4 : 5).fill(0).map((_, i) => (
+              {Array(columns).fill(0).map((_, i) => (
                 <div key={i} className={cn(
                   "h-3 bg-muted-foreground/10 rounded",
                   type === 'tradeTableReview' 
@@ -277,8 +281,6 @@ function CreateCalendarPreview() {
 }
 
 function CreateChatPreview() {
-  const t = useI18n()
-
   return (
     <Card className="h-[300px] flex flex-col bg-background relative">
       {/* Header */}
@@ -544,7 +546,17 @@ export const WIDGET_REGISTRY: Record<WidgetType, WidgetConfig> = {
     requiresFullWidth: true,
     previewHeight: 300,
     getComponent: () => <TradeTableReview />,
-    getPreview: () => createTablePreview('tradeTableReview')
+    getPreview: () => <TablePreview type="tradeTableReview" />
+  },
+  tagResultsTable: {
+    type: 'tagResultsTable',
+    defaultSize: 'extra-large',
+    allowedSizes: ['large', 'extra-large'],
+    category: 'tables',
+    requiresFullWidth: true,
+    previewHeight: 300,
+    getComponent: () => <TagResultsTable />,
+    getPreview: () => <TablePreview type="tagResultsTable" />
   },
   propFirm: {
     type: 'propFirm',
@@ -591,7 +603,7 @@ export const WIDGET_REGISTRY: Record<WidgetType, WidgetConfig> = {
     allowedSizes: ['small', 'medium', 'large'],
     category: 'other',
     previewHeight: 300,
-    getComponent: ({ size }) => <TagWidget />,
+    getComponent: () => <TagWidget />,
     getPreview: () => <div className="h-[300px]"><TagWidget /></div>
   },
   riskRewardRatio: {
