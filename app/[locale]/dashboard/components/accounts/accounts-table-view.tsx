@@ -14,6 +14,7 @@ import {
 } from "@tanstack/react-table"
 import { Account, Group } from "@/context/data-provider"
 import { cn } from "@/lib/utils"
+import { formatDailyLoss } from "@/lib/daily-loss"
 import { useI18n, useCurrentLocale } from "@/locales/client"
 import { Progress } from "@/components/ui/progress"
 import { useAccountOrderStore } from "@/store/account-order-store"
@@ -1009,10 +1010,16 @@ export function AccountsTableView({
           }
           const metrics = row.original.metrics
           const remainingLoss = metrics?.remainingLoss ?? 0
+          const dailyLoss = formatDailyLoss(row.original, currentLocale)
+          const dailyLossLabel = dailyLoss && (
+            <div className="text-xs text-muted-foreground">
+              {t("propFirm.configurator.fields.dailyLoss")} {dailyLoss}
+            </div>
+          )
           const isConfigured = metrics?.isConfigured ?? false
 
           if (!isConfigured) {
-            return (
+            return dailyLossLabel ?? (
               <div className="text-xs text-muted-foreground">
                 {t("accounts.table.notConfigured")}
               </div>
@@ -1038,6 +1045,7 @@ export function AccountsTableView({
                   })
                   : t("propFirm.card.drawdownBreached")}
               </span>
+              {dailyLossLabel}
             </div>
           )
         },
@@ -1217,6 +1225,7 @@ export function AccountsTableView({
     ],
     [
       t,
+      currentLocale,
       dateFormatter,
       showRithmicBalances,
       rithmicBalancesByAccountId,

@@ -2,6 +2,8 @@
 
 import { create } from "zustand"
 import { persist, createJSONStorage } from "zustand/middleware"
+import { normalizeDailyLoss } from "@/lib/daily-loss"
+import type { DailyLossUnit } from "@/prisma/generated/prisma/browser"
 
 /**
  * Serializable subset of an account's prop firm configuration.
@@ -21,7 +23,8 @@ export interface CustomPropfirmTemplateConfig {
   priceWithPromo: number
   evaluation: boolean
   minDays: number
-  dailyLoss: number
+  dailyLoss: number | null
+  dailyLossUnit: DailyLossUnit
   rulesDailyLoss: string
   trailing: string
   tradingNewsAllowed: boolean
@@ -84,6 +87,7 @@ export function normalizeTemplateConfig(
   const config = raw as Record<string, unknown>
   const propfirm = toString(config.propfirm, "").trim()
   if (!propfirm) return null
+  const dailyLossUnit = config.dailyLossUnit === "percent" ? "percent" : "amount"
 
   return {
     propfirm,
@@ -99,7 +103,8 @@ export function normalizeTemplateConfig(
     priceWithPromo: toNumber(config.priceWithPromo, 0),
     evaluation: toBoolean(config.evaluation, false),
     minDays: toNumber(config.minDays, 0),
-    dailyLoss: toNumber(config.dailyLoss, 0),
+    dailyLoss: normalizeDailyLoss(typeof config.dailyLoss === "number" ? config.dailyLoss : null, dailyLossUnit),
+    dailyLossUnit,
     rulesDailyLoss: toString(config.rulesDailyLoss, "No"),
     trailing: toString(config.trailing, "Static"),
     tradingNewsAllowed: toBoolean(config.tradingNewsAllowed, false),
@@ -167,7 +172,7 @@ export const useCustomPropfirmTemplatesStore =
       {
         name: "custom-propfirm-templates-store",
         storage: createJSONStorage(() => localStorage),
-        version: 1,
+        version: 2,
         migrate: (persistedState) => {
           if (!persistedState || typeof persistedState !== "object") {
             return { templates: [] }

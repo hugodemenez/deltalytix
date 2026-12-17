@@ -3,6 +3,7 @@
 import { getUserId } from '@/server/auth'
 import { Trade, Payout } from '@/prisma/generated/prisma/client'
 import { computeAccountMetrics, computeMetricsForAccounts } from '@/lib/account-metrics'
+import { normalizeDailyLoss } from '@/lib/daily-loss'
 import { Account } from '@/context/data-provider'
 import { revalidateTag, updateTag } from 'next/cache'
 import { prisma } from '@/lib/prisma'
@@ -217,6 +218,13 @@ export async function setupAccountAction(account: Account): Promise<Account> {
     connection,
     ...baseAccountData
   } = account
+
+  if (baseAccountData.dailyLoss !== undefined) {
+    baseAccountData.dailyLoss = normalizeDailyLoss(
+      baseAccountData.dailyLoss,
+      baseAccountData.dailyLossUnit ?? existingAccount?.dailyLossUnit
+    )
+  }
 
   // Only include considerBuffer when explicitly provided to avoid overriding unintentionally
   const considerBufferUpdate = considerBuffer === undefined ? {} : { considerBuffer }

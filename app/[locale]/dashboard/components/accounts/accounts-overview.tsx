@@ -1234,7 +1234,7 @@ export function AccountsOverview({ size }: { size: WidgetSize }) {
         priceWithPromo: pendingChanges?.priceWithPromo ?? selectedAccountForTable.priceWithPromo,
         evaluation: pendingChanges?.evaluation ?? selectedAccountForTable.evaluation,
         minDays: pendingChanges?.minDays ?? selectedAccountForTable.minDays,
-        dailyLoss: pendingChanges?.dailyLoss ?? selectedAccountForTable.dailyLoss,
+        dailyLossUnit: pendingChanges.dailyLossUnit ?? selectedAccountForTable.dailyLossUnit ?? 'amount',
         rulesDailyLoss: pendingChanges?.rulesDailyLoss ?? selectedAccountForTable.rulesDailyLoss,
         trailing: pendingChanges?.trailing ?? selectedAccountForTable.trailing,
         tradingNewsAllowed: pendingChanges?.tradingNewsAllowed ?? selectedAccountForTable.tradingNewsAllowed,
@@ -1410,7 +1410,12 @@ export function AccountsOverview({ size }: { size: WidgetSize }) {
     <>
       <Dialog
         open={!!selectedAccountForTable}
-        onOpenChange={(open) => !open && setSelectedAccountForTable(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingChanges(null)
+            setSelectedAccountForTable(null)
+          }
+        }}
       >
         <DialogContent className="flex h-[92dvh] w-[calc(100vw-1rem)] max-w-7xl flex-col overflow-hidden p-0 sm:h-[85vh] sm:w-[calc(100vw-2rem)] sm:p-6">
           <DialogHeader className="shrink-0 border-b p-4 pb-4 sm:p-0 sm:pb-4">

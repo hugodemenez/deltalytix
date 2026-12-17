@@ -36,6 +36,14 @@ export const VoteType = {
 export type VoteType = (typeof VoteType)[keyof typeof VoteType]
 
 
+export const DailyLossUnit = {
+  amount: 'amount',
+  percent: 'percent'
+} as const
+
+export type DailyLossUnit = (typeof DailyLossUnit)[keyof typeof DailyLossUnit]
+
+
 export const PaymentFrequency = {
   MONTHLY: 'MONTHLY',
   QUARTERLY: 'QUARTERLY',

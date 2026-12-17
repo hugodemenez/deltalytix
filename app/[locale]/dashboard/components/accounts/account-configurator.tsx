@@ -21,6 +21,7 @@ import { CalendarIcon, X, Trash2, Check, ChevronsUpDown, Info, SearchCheck, Book
 // Tooltips replaced by Popovers
 import { format, Locale } from "date-fns"
 import { cn } from "@/lib/utils"
+import { convertDailyLossUnit, dailyLossAmount, formatDailyLossAmount, normalizeDailyLoss } from "@/lib/daily-loss"
 import { useI18n } from "@/locales/client"
 import { useParams } from 'next/navigation'
 import { enUS, fr } from 'date-fns/locale'
@@ -102,6 +103,13 @@ export function AccountConfigurator({
     100
 
   const isConsistencyEnabled = effectiveConsistency !== 100
+  const dailyLossUnit = getEffective('dailyLossUnit', 'amount')
+  const dailyLoss = normalizeDailyLoss(
+    pendingChanges && 'dailyLoss' in pendingChanges ? pendingChanges.dailyLoss : account.dailyLoss,
+    dailyLossUnit
+  )
+  const dailyLossRule = { dailyLoss, dailyLossUnit, startingBalance: getEffective('startingBalance', 0) }
+  const effectiveDailyLoss = dailyLossAmount(dailyLossRule)
 
   const handleTemplateChange = (firmKey: string, sizeKey: string) => {
     const firm = propFirms[firmKey]
@@ -129,7 +137,8 @@ export function AccountConfigurator({
       priceWithPromo: accountSize.priceWithPromo,
       evaluation: accountSize.evaluation,
       minDays: typeof accountSize.minDays === 'number' ? accountSize.minDays : 0,
-      dailyLoss: accountSize.dailyLoss ?? 0,
+      dailyLoss: normalizeDailyLoss(accountSize.dailyLoss, accountSize.dailyLossUnit),
+      dailyLossUnit: accountSize.dailyLossUnit ?? 'amount',
       rulesDailyLoss: accountSize.rulesDailyLoss ?? 'No',
       trailing: accountSize.trailing ?? 'Static',
       tradingNewsAllowed: accountSize.tradingNewsAllowed ?? false,
@@ -161,6 +170,7 @@ export function AccountConfigurator({
       evaluation: c.evaluation,
       minDays: c.minDays,
       dailyLoss: c.dailyLoss,
+      dailyLossUnit: c.dailyLossUnit ?? 'amount',
       rulesDailyLoss: c.rulesDailyLoss,
       trailing: c.trailing,
       tradingNewsAllowed: c.tradingNewsAllowed,
@@ -215,7 +225,8 @@ export function AccountConfigurator({
       priceWithPromo: getEffective('priceWithPromo', 0),
       evaluation: getEffective('evaluation', false),
       minDays: getEffective('minDays', 0),
-      dailyLoss: getEffective('dailyLoss', 0),
+      dailyLoss,
+      dailyLossUnit,
       rulesDailyLoss: getEffective('rulesDailyLoss', 'No'),
       trailing: getEffective('trailing', 'Static'),
       tradingNewsAllowed: getEffective('tradingNewsAllowed', false),
@@ -247,7 +258,7 @@ export function AccountConfigurator({
     })
   }
 
-  const handleInputChange = (field: keyof Account, value: any) => {
+  const handleInputChange = <K extends keyof Account>(field: K, value: Partial<Account>[K]) => {
     const newChanges: Partial<Account> = {
       ...pendingChanges,
       [field]: value
@@ -483,6 +494,7 @@ export function AccountConfigurator({
                 evaluation: false,
                 minDays: 0,
                 dailyLoss: 0,
+                dailyLossUnit: "amount",
                 rulesDailyLoss: "No",
                 trailing: "Static",
                 tradingNewsAllowed: false,
@@ -832,12 +844,42 @@ export function AccountConfigurator({
               {/* Daily Loss Rules */}
               <div className="flex flex-col gap-4">
                 <div className="flex flex-col gap-2">
-                  <Label className="text-sm text-muted-foreground">{t('propFirm.configurator.fields.dailyLoss')}</Label>
-                  <Input
-                    type="number"
-                    value={pendingChanges?.dailyLoss ?? account.dailyLoss ?? ''}
-                    onChange={(e) => handleInputChange('dailyLoss', e.target.value === '' ? 0 : parseFloat(e.target.value) || 0)}
-                  />
+                  <Label htmlFor="dailyLoss" className="text-sm text-muted-foreground">{t('propFirm.configurator.fields.dailyLoss')}</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="dailyLoss"
+                      className="min-w-0"
+                      type="number"
+                      step="any"
+                      min={0}
+                      max={dailyLossUnit === 'percent' ? 100 : undefined}
+                      value={dailyLoss ?? ''}
+                      onChange={(e) => handleInputChange('dailyLoss', normalizeDailyLoss(e.target.valueAsNumber, dailyLossUnit))}
+                    />
+                    <Select
+                      value={dailyLossUnit}
+                      onValueChange={(unit) => {
+                        if (unit === dailyLossUnit || (unit !== 'amount' && unit !== 'percent')) return
+                        setPendingChanges({ ...pendingChanges, dailyLossUnit: unit, dailyLoss: convertDailyLossUnit(dailyLossRule) })
+                        setSelectedTemplateId(null)
+                      }}
+                    >
+                      <SelectTrigger className="w-16 shrink-0" aria-label={t('propFirm.configurator.fields.dailyLossUnit')}>
+                        <SelectValue>{dailyLossUnit === 'percent' ? '%' : '$'}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="amount">{t('propFirm.configurator.fields.dailyLossAmount')}</SelectItem>
+                        <SelectItem value="percent">{t('propFirm.configurator.fields.dailyLossPercent')}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {dailyLossUnit === 'percent' && effectiveDailyLoss != null && (
+                    <p className="text-xs text-muted-foreground" aria-live="polite">
+                      {t('propFirm.configurator.fields.dailyLossEquivalent', {
+                        amount: formatDailyLossAmount(effectiveDailyLoss, params.locale as string)
+                      })}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex flex-col gap-2">

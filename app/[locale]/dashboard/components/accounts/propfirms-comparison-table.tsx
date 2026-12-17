@@ -18,8 +18,12 @@ import {
 } from '@/components/ui/table';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { propFirms, AccountSize } from './config';
+import { formatDailyLoss } from '@/lib/daily-loss';
+import { useCurrentLocale, useI18n } from '@/locales/client';
 
 export function ComparisonTable() {
+  const t = useI18n();
+  const locale = useCurrentLocale();
   const [firstSelection, setFirstSelection] = useState<{
     propFirm: string;
     account: string;
@@ -36,7 +40,7 @@ export function ComparisonTable() {
     ? propFirms[secondSelection.propFirm].accountSizes[secondSelection.account]
     : null;
 
-  const renderValue = (value: any) => {
+  const renderValue = (value: AccountSize[keyof AccountSize]) => {
     if (value === null) return '-';
     if (typeof value === 'boolean') return value ? 'Yes' : 'No';
     if (typeof value === 'number') {
@@ -51,13 +55,17 @@ export function ComparisonTable() {
   const comparisonFields: {
     label: string;
     key: keyof AccountSize;
-    format?: (value: any) => string;
+    format?: (value: AccountSize[keyof AccountSize], account: AccountSize) => string;
   }[] = [
     { label: 'Account Name', key: 'name' },
     { label: 'Price', key: 'price', format: (v) => `$${v}` },
     { label: 'Price with Promo', key: 'priceWithPromo', format: (v) => `$${v}` },
     { label: 'Target', key: 'target', format: (v) => `$${v}` },
-    { label: 'Daily Loss', key: 'dailyLoss', format: (v) => v ? `$${v}` : '-' },
+    {
+      label: t('propFirm.configurator.fields.dailyLoss'),
+      key: 'dailyLoss',
+      format: (_, account) => formatDailyLoss({ ...account, startingBalance: account.balance }, locale) ?? '-',
+    },
     { label: 'Drawdown', key: 'drawdown', format: (v) => `$${v}` },
     { label: 'Min Days', key: 'minDays' },
     { label: 'Consistency', key: 'consistency', format: (v) => v ? `${v}%` : '-' },
@@ -191,14 +199,14 @@ export function ComparisonTable() {
                   <TableCell>
                     {firstAccount
                       ? format
-                        ? format(firstAccount[key])
+                        ? format(firstAccount[key], firstAccount)
                         : renderValue(firstAccount[key])
                       : '-'}
                   </TableCell>
                   <TableCell>
                     {secondAccount
                       ? format
-                        ? format(secondAccount[key])
+                        ? format(secondAccount[key], secondAccount)
                         : renderValue(secondAccount[key])
                       : '-'}
                   </TableCell>
