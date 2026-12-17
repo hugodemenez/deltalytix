@@ -37,8 +37,15 @@ export default function BillingManagement() {
     (state) => state.refreshSubscription
   )
   const [cancelOpen, setCancelOpen] = useState(false)
+  const [cancelReviewing, setCancelReviewing] = useState(false)
   const [cancellationReason, setCancellationReason] = useState('')
   const [feedback, setFeedback] = useState('')
+  const [confirmationEmail, setConfirmationEmail] = useState('')
+  const [consumerName, setConsumerName] = useState('')
+  const [earlierRequest, setEarlierRequest] = useState('')
+  const confirmationEmailInvalid =
+    confirmationEmail.trim() !== '' &&
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(confirmationEmail.trim())
 
   const formatDate = (timestamp: number) =>
     new Date(timestamp * 1000).toLocaleDateString(
@@ -69,7 +76,14 @@ export default function BillingManagement() {
     if (!subscription?.id) return
 
     try {
-      const result = await updateSubscription(action, subscription.id)
+      const result = await updateSubscription(
+        action,
+        subscription.id,
+        action === 'cancel' ? confirmationEmail.trim() || undefined : undefined,
+        action === 'cancel' ? consumerName.trim() : undefined,
+        action === 'cancel' ? subscription.current_period_end : undefined,
+        action === 'cancel' ? earlierRequest.trim() || undefined : undefined
+      )
       if (!result.success) throw new Error(result.error)
 
       if (action === 'cancel') {
@@ -80,12 +94,28 @@ export default function BillingManagement() {
         )
       }
       await refreshSubscription()
-      toast.success(
-        action === 'cancel'
-          ? t('billing.subscriptionCancelled')
-          : t('billing.subscriptionResumed')
-      )
-    } catch {
+      if (action === 'cancel' && 'confirmationSent' in result && result.confirmationSent === false) {
+        toast.warning(t('billing.subscriptionCancelled'), {
+          description: t('terms.cancellationReview.confirmationPending'),
+          duration: 15000,
+        })
+      } else {
+        toast.success(
+          action === 'cancel'
+            ? t('billing.subscriptionCancelled')
+            : t('billing.subscriptionResumed')
+        )
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message === 'Period changed') {
+        // The billing period moved on since the dialog was opened; reload the
+        // subscription so the next review shows the current effective date.
+        await refreshSubscription()
+        toast.error(t('billing.error'), {
+          description: t('terms.cancellationReview.periodChanged'),
+        })
+        return
+      }
       toast.error(t('billing.error'), {
         description:
           action === 'cancel'
@@ -243,7 +273,13 @@ export default function BillingManagement() {
         </p>
       ) : null}
 
-      <Dialog open={cancelOpen} onOpenChange={setCancelOpen}>
+      <Dialog
+        open={cancelOpen}
+        onOpenChange={(open) => {
+          setCancelOpen(open)
+          if (!open) setCancelReviewing(false)
+        }}
+      >
         <DialogContent className="rounded-[4px]">
           <DialogHeader>
             <DialogTitle>{t('pricing.cancelSubscription.title')}</DialogTitle>
@@ -251,7 +287,105 @@ export default function BillingManagement() {
               {t('pricing.cancelSubscription.description')}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-2">
+          {cancelReviewing ? (
+            <div data-cancellation-summary className="space-y-2 py-2 text-sm">
+              <p className="font-medium">{t('terms.cancellationReview.summaryTitle')}</p>
+              <p>{t('terms.cancellationReview.summaryName', { name: consumerName.trim() })}</p>
+              {earlierRequest.trim() ? (
+                <p>{t('terms.cancellationReview.summaryEarlier', { text: earlierRequest.trim() })}</p>
+              ) : null}
+              <p>
+                {t('terms.cancellationReview.summaryEmail', {
+                  email: confirmationEmail.trim() || t('terms.cancellationReview.accountEmail'),
+                })}
+              </p>
+              {subscription ? (
+                <>
+                  <p>
+                    {t('terms.cancellationReview.contract', {
+                      plan: subscription.plan.name,
+                      reference: subscription.id,
+                    })}
+                  </p>
+                  <p>
+                    {t('terms.cancellationReview.effective', {
+                      date: formatDate(subscription.current_period_end),
+                    })}
+                  </p>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+          <div className={cancelReviewing ? 'hidden' : 'space-y-4 py-2'}>
+            {subscription ? (
+              <div
+                data-cancellation-review
+                className="space-y-1 rounded-[4px] border border-[#E5E5E5] bg-[#FAFAFA] px-3 py-2 text-sm dark:border-border dark:bg-muted/30"
+              >
+                <p className="font-medium">{t('terms.cancellationReview.title')}</p>
+                <p className="text-[#686D67] dark:text-muted-foreground">
+                  {t('terms.cancellationReview.contract', {
+                    plan: subscription.plan.name,
+                    reference: subscription.id,
+                  })}
+                </p>
+                <p className="text-[#686D67] dark:text-muted-foreground">
+                  {t('terms.cancellationReview.effective', {
+                    date: formatDate(subscription.current_period_end),
+                  })}
+                </p>
+              </div>
+            ) : null}
+            <label className="block space-y-2 text-sm">
+              <span className="font-medium">
+                {t('terms.cancellationReview.nameLabel')}
+              </span>
+              <input
+                type="text"
+                autoComplete="name"
+                required
+                maxLength={200}
+                className="w-full rounded-[4px] border border-[#E5E5E5] bg-white px-3 py-2 text-base dark:border-border dark:bg-background sm:text-sm"
+                value={consumerName}
+                onChange={(event) => setConsumerName(event.target.value)}
+                aria-describedby="cancellation-name-hint"
+              />
+              {consumerName.trim() === '' ? (
+                <span id="cancellation-name-hint" className="block text-[#686D67] dark:text-muted-foreground">
+                  {t('terms.cancellationReview.nameRequired')}
+                </span>
+              ) : null}
+            </label>
+            <label className="block space-y-2 text-sm">
+              <span className="font-medium">
+                {t('terms.cancellationReview.earlierLabel')}
+              </span>
+              <textarea
+                maxLength={500}
+                className="min-h-16 w-full rounded-[4px] border border-[#E5E5E5] bg-white px-3 py-2 text-base dark:border-border dark:bg-background sm:text-sm"
+                value={earlierRequest}
+                onChange={(event) => setEarlierRequest(event.target.value)}
+              />
+            </label>
+            <label className="block space-y-2 text-sm">
+              <span className="font-medium">
+                {t('terms.cancellationReview.emailLabel')}
+              </span>
+              <input
+                type="email"
+                autoComplete="email"
+                maxLength={254}
+                className="w-full rounded-[4px] border border-[#E5E5E5] bg-white px-3 py-2 text-base dark:border-border dark:bg-background sm:text-sm"
+                value={confirmationEmail}
+                onChange={(event) => setConfirmationEmail(event.target.value)}
+                aria-invalid={confirmationEmailInvalid}
+              />
+              {confirmationEmailInvalid ? (
+                <span role="alert" className="block text-red-600 dark:text-red-400">
+                  {t('terms.cancellationReview.invalidEmail')}
+                </span>
+              ) : null}
+            </label>
             <label className="block space-y-2 text-sm">
               <span className="font-medium">
                 {t('billing.cancellationReason')}
@@ -293,20 +427,34 @@ export default function BillingManagement() {
             <Button
               variant="outline"
               className="rounded-[4px]"
-              onClick={() => setCancelOpen(false)}
+              onClick={() => (cancelReviewing ? setCancelReviewing(false) : setCancelOpen(false))}
             >
-              {t('pricing.cancelSubscription.cancel')}
+              {cancelReviewing
+                ? t('terms.cancellationReview.back')
+                : t('pricing.cancelSubscription.cancel')}
             </Button>
-            <Button
-              variant="destructive"
-              className="rounded-[4px]"
-              onClick={() => {
-                setCancelOpen(false)
-                void handleSubscriptionAction('cancel')
-              }}
-            >
-              {t('pricing.cancelSubscription.confirm')}
-            </Button>
+            {cancelReviewing ? (
+              <Button
+                variant="destructive"
+                className="rounded-[4px]"
+                onClick={() => {
+                  setCancelOpen(false)
+                  setCancelReviewing(false)
+                  void handleSubscriptionAction('cancel')
+                }}
+              >
+                {t('pricing.cancelSubscription.confirm')}
+              </Button>
+            ) : (
+              <Button
+                variant="destructive"
+                className="rounded-[4px]"
+                disabled={confirmationEmailInvalid || consumerName.trim() === ''}
+                onClick={() => setCancelReviewing(true)}
+              >
+                {t('terms.cancellationReview.continue')}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

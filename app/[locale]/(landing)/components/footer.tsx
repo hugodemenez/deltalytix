@@ -30,6 +30,7 @@ export default function Footer() {
       { name: t('footer.legal.privacy'), href: '/privacy' },
       { name: t('landing.consent.record.settings'), href: '/settings#privacy' },
       { name: t('footer.legal.terms'), href: '/terms' },
+      { name: t('terms.sections.withdrawal.onlineFunction'), href: '/withdrawal' },
       { name: t('footer.legal.disclaimers'), href: '/disclaimers' },
     ],
     social: [

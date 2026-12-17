@@ -32,6 +32,12 @@ import {
 } from '@/lib/back-to-work-promo'
 import { getBackToWorkPricingDisplay } from '@/server/back-to-work-pricing'
 import { changeBillingPlan } from '@/lib/billing-plan-change.client'
+import { CheckoutConsentChecks } from '@/components/checkout-consent-checks'
+import {
+  EMPTY_CHECKOUT_CONSENT,
+  isCheckoutConsentComplete,
+  type CheckoutConsentState,
+} from '@/lib/checkout-consent'
 
 function planIsPaid(planName: string | undefined): boolean {
   if (!planName) return false
@@ -67,6 +73,10 @@ export function BillingPlanList({
   const [changeLoading, setChangeLoading] = useState(false)
   const [pendingLifetime, setPendingLifetime] = useState(false)
   const [referralCode, setReferralCode] = useState<string | null>(null)
+  const [consent, setConsent] = useState<CheckoutConsentState>(
+    EMPTY_CHECKOUT_CONSENT
+  )
+  const [consentHighlight, setConsentHighlight] = useState(false)
   const [promo, setPromo] = useState<BackToWorkPricingDisplay | null>(null)
 
   const isLifetime = isLifetimeSubscription(subscription)
@@ -191,6 +201,7 @@ export function BillingPlanList({
         lookupKey: billingLookupKey(period, currency),
         hasSubscription: Boolean(subscription),
         referralCode,
+        consentLocale: locale,
       })
       if (result.status === 'switched') {
         toast.success(t('billing.planSwitched'), {
@@ -210,6 +221,10 @@ export function BillingPlanList({
   }
 
   const requestChange = (period: BillingPeriod) => {
+    if (!isCheckoutConsentComplete(consent)) {
+      setConsentHighlight(true)
+      return
+    }
     if (period === 'lifetime' && subscription) {
       setPendingLifetime(true)
       return
@@ -416,6 +431,18 @@ export function BillingPlanList({
               footerClassName
             )}
           >
+            <CheckoutConsentChecks
+              idPrefix={isPage ? 'billing-page' : 'billing-sheet'}
+              value={consent}
+              onChange={(next) => {
+                setConsent(next)
+                if (isCheckoutConsentComplete(next)) {
+                  setConsentHighlight(false)
+                }
+              }}
+              highlight={consentHighlight}
+              className="mb-3"
+            />
             <Button
               type="button"
               disabled={changeLoading || isLoading}

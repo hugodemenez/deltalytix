@@ -1,8 +1,29 @@
 import { NextResponse } from "next/server";
 import { createClient, getWebsiteURL } from "@/server/auth";
 import { stripe } from "@/server/stripe";
+import {
+    buildCheckoutConsentMetadata,
+    parseCheckoutConsent,
+    stripeCheckoutConsentParams,
+    createCheckoutSessionWithTosFallback,
+    type CheckoutConsent,
+} from "@/lib/checkout-consent";
 
-async function handleTeamCheckoutSession(user: any, websiteURL: string, teamName?: string, currency: 'USD' | 'EUR' = 'USD') {
+function consentRequiredResponse() {
+    return NextResponse.json(
+        { message: "Terms of Service and withdrawal-right acknowledgement are required" },
+        { status: 400 },
+    );
+}
+
+async function handleTeamCheckoutSession(user: any, websiteURL: string, consent: CheckoutConsent, teamName?: string, currency: 'USD' | 'EUR' = 'USD') {
+    // EU / French B2C: no paid checkout without explicit Terms acceptance and
+    // withdrawal-right acknowledgement (Code de la consommation L221-28).
+    if (!consent.accepted) {
+        return consentRequiredResponse();
+    }
+    const consentMetadata = buildCheckoutConsentMetadata(consent);
+
     // First, try to find existing customer
     const existingCustomers = await stripe.customers.list({
         email: user.email,
@@ -50,7 +71,9 @@ async function handleTeamCheckoutSession(user: any, websiteURL: string, teamName
                 plan: lookupKey,
                 teamName: teamName || '',
                 userId: user.id,
+                ...consentMetadata,
             },
+            ...stripeCheckoutConsentParams(consent, websiteURL),
             line_items: [
                 {
                     price: price.id,
@@ -67,11 +90,15 @@ async function handleTeamCheckoutSession(user: any, websiteURL: string, teamName
                 metadata: {
                     teamName: teamName || '',
                     userId: user.id,
+                    ...consentMetadata,
                 }
             }
         };
 
-        const session = await stripe.checkout.sessions.create(sessionConfig);
+        const session = await createCheckoutSessionWithTosFallback(
+            (params) => stripe.checkout.sessions.create(params as Parameters<typeof stripe.checkout.sessions.create>[0]),
+            sessionConfig,
+        );
         return NextResponse.redirect(session.url as string, 303);
     }
 
@@ -84,7 +111,9 @@ async function handleTeamCheckoutSession(user: any, websiteURL: string, teamName
             plan: lookupKey,
             teamName: teamName || '',
             userId: user.id,
+            ...consentMetadata,
         },
+        ...stripeCheckoutConsentParams(consent, websiteURL),
         line_items: [
             {
                 price: price.id,
@@ -101,11 +130,15 @@ async function handleTeamCheckoutSession(user: any, websiteURL: string, teamName
             metadata: {
                 teamName: teamName || '',
                 userId: user.id,
+                ...consentMetadata,
             }
         }
     };
 
-    const session = await stripe.checkout.sessions.create(sessionConfig);
+    const session = await createCheckoutSessionWithTosFallback(
+            (params) => stripe.checkout.sessions.create(params as Parameters<typeof stripe.checkout.sessions.create>[0]),
+            sessionConfig,
+        );
 
     return NextResponse.redirect(session.url as string, 303);
 }
@@ -130,7 +163,7 @@ export async function POST(req: Request) {
         );
     }
 
-    return handleTeamCheckoutSession(user, websiteURL, teamName || undefined, currency);
+    return handleTeamCheckoutSession(user, websiteURL, parseCheckoutConsent(body), teamName || undefined, currency);
 }
 
 export async function GET(req: Request) {
@@ -150,5 +183,5 @@ export async function GET(req: Request) {
         );
     }
 
-    return handleTeamCheckoutSession(user, websiteURL, teamName || undefined, currency);
-} 
+    return handleTeamCheckoutSession(user, websiteURL, parseCheckoutConsent(searchParams), teamName || undefined, currency);
+}

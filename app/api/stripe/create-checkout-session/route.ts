@@ -23,6 +23,14 @@ import {
   stripeCheckoutPromoParams,
 } from "@/lib/back-to-work-promo";
 import { resolveCheckoutAutoPromo } from "@/lib/black-friday-promo";
+import {
+  buildCheckoutConsentMetadata,
+  checkoutConsentQuery,
+  createCheckoutSessionWithTosFallback,
+  parseCheckoutConsent,
+  stripeCheckoutConsentParams,
+  type CheckoutConsent,
+} from "@/lib/checkout-consent";
 
 // This endpoint renders no page of ours — it redirects straight to Stripe — so
 // a signup marker arriving here would never reach the Google tag. Forward it to
@@ -53,7 +61,22 @@ function billingIntervalFromPrice(price: {
     return price.recurring?.interval || 'month';
 }
 
-async function handleCheckoutSession(lookup_key: string, user: any, websiteURL: string, referral?: string | null, promo_code?: string | null, signupSuccess = false) {
+function authenticationRedirect(
+    websiteURL: string,
+    lookup_key: string,
+    referral: string | null,
+    promo_code: string | null,
+    consent: CheckoutConsent,
+) {
+    const referralParam = referral ? `&referral=${encodeURIComponent(referral)}` : '';
+    const promoParam = promo_code ? `&promo_code=${encodeURIComponent(promo_code)}` : '';
+    return NextResponse.redirect(
+        `${websiteURL}authentication?subscription=true&lookup_key=${encodeURIComponent(lookup_key)}${referralParam}${promoParam}${checkoutConsentQuery(consent)}`,
+        303
+    );
+}
+
+async function handleCheckoutSession(lookup_key: string, user: any, websiteURL: string, consent: CheckoutConsent, referral?: string | null, promo_code?: string | null, signupSuccess = false) {
     const subscriptionDetails = await getSubscriptionDetails();
     
     // If referral code is provided, validate it (but don't block checkout if invalid)
@@ -80,6 +103,27 @@ async function handleCheckoutSession(lookup_key: string, user: any, websiteURL: 
             303
         );
     }
+
+    // EU / French B2C: every paid checkout needs the explicit Terms acceptance
+    // and withdrawal-right acknowledgement (Code de la consommation L221-28).
+    // Without it, send the buyer back to the pricing card to tick both boxes.
+    if (!consent.accepted) {
+        return NextResponse.redirect(
+            buildReturnUrl(
+                websiteURL,
+                'pricing',
+                {
+                    consent_required: 'true',
+                    lookup_key,
+                    ...(referral ? { referral } : {}),
+                    ...(promo_code ? { promo_code } : {}),
+                },
+                signupSuccess,
+            ),
+            303
+        );
+    }
+    const consentMetadata = buildCheckoutConsentMetadata(consent);
 
     // First, try to find existing customer
     const existingCustomers = await stripe.customers.list({
@@ -182,7 +226,9 @@ async function handleCheckoutSession(lookup_key: string, user: any, websiteURL: 
                 : consentDenied
                     ? { analytics_consent: 'denied' }
                     : {}),
+            ...consentMetadata,
         },
+        ...stripeCheckoutConsentParams(consent, websiteURL),
         line_items: [
             {
                 price: price.id,
@@ -209,25 +255,29 @@ async function handleCheckoutSession(lookup_key: string, user: any, websiteURL: 
     if (isLifetimePlan) {
         // One-time payment mode for lifetime plans
         sessionConfig.mode = 'payment';
+        sessionConfig.payment_intent_data = { metadata: consentMetadata };
     } else {
         // Subscription mode for recurring plans
         sessionConfig.mode = 'subscription';
         sessionConfig.payment_method_collection = 'if_required';
         
         // Add subscription-specific configuration
-        if (trialDays > 0) {
-            sessionConfig.subscription_data = {
-                trial_period_days: trialDays,
-            };
-        }
+        sessionConfig.subscription_data = {
+            metadata: consentMetadata,
+            ...(trialDays > 0 ? { trial_period_days: trialDays } : {}),
+        };
     }
 
     // If Stripe rejects the auto-applied promotion, retry without the
     // discount instead of failing checkout.
     const { session, discountStripped } = await createCheckoutSessionWithPromoFallback(
         (params) =>
-            stripe.checkout.sessions.create(
-                params as Parameters<typeof stripe.checkout.sessions.create>[0],
+            createCheckoutSessionWithTosFallback(
+                (finalParams) =>
+                    stripe.checkout.sessions.create(
+                        finalParams as Parameters<typeof stripe.checkout.sessions.create>[0],
+                    ),
+                params,
             ),
         sessionConfig,
     );
@@ -299,20 +349,16 @@ export async function POST(req: Request) {
     const lookup_key = body.get('lookup_key') as string;
     const referral = body.get('referral') as string | null;
     const promo_code = body.get('promo_code') as string | null;
+    const consent = parseCheckoutConsent(body);
 
     const supabase = await createClient();
     const {data:{user}} = await supabase.auth.getUser();
     
     if (!user) {
-        const referralParam = referral ? `&referral=${encodeURIComponent(referral)}` : '';
-        const promoParam = promo_code ? `&promo_code=${encodeURIComponent(promo_code)}` : '';
-        return NextResponse.redirect(
-            `${websiteURL}authentication?subscription=true&lookup_key=${lookup_key}${referralParam}${promoParam}`,
-            303
-        );
+        return authenticationRedirect(websiteURL, lookup_key, referral, promo_code, consent);
     }
 
-    return handleCheckoutSession(lookup_key, user, websiteURL, referral, promo_code, false);
+    return handleCheckoutSession(lookup_key, user, websiteURL, consent, referral, promo_code, false);
 }
 
 export async function GET(req: Request) {
@@ -321,6 +367,7 @@ export async function GET(req: Request) {
     const lookup_key = searchParams.get('lookup_key');
     const referral = searchParams.get('referral');
     const promo_code = searchParams.get('promo_code');
+    const consent = parseCheckoutConsent(searchParams);
 
     if (!lookup_key) {
         return NextResponse.json({ message: "Lookup key is required" }, { status: 400 });
@@ -330,18 +377,14 @@ export async function GET(req: Request) {
     const {data:{user}} = await supabase.auth.getUser();
     
     if (!user) {
-        const referralParam = referral ? `&referral=${encodeURIComponent(referral)}` : '';
-        const promoParam = promo_code ? `&promo_code=${encodeURIComponent(promo_code)}` : '';
-        return NextResponse.redirect(
-            `${websiteURL}authentication?subscription=true&lookup_key=${lookup_key}${referralParam}${promoParam}`,
-            303
-        );
+        return authenticationRedirect(websiteURL, lookup_key, referral, promo_code, consent);
     }
 
     return handleCheckoutSession(
         lookup_key,
         user,
         websiteURL,
+        consent,
         referral,
         promo_code,
         hasSignupSuccess(searchParams),

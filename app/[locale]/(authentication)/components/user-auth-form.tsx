@@ -33,6 +33,7 @@ import {
 import { useAuthPreferenceStore } from "@/store/auth-preference-store"
 import { openMailbox } from "@/lib/open-mailbox"
 import { signupRedirectPath } from "@/lib/signup-redirect"
+import { checkoutConsentQuery, parseCheckoutConsent } from "@/lib/checkout-consent"
 
 /* Landing-page control language: rounded-sm, hairline borders, no shadows, a
    filled oklch primary and hover washes instead of accent fills. Mirrors the
@@ -72,6 +73,9 @@ export function UserAuthForm({ className, ...props }: UserAuthFormProps) {
     const [lookupKey, setLookupKey] = React.useState<string | null>(null)
     const [referralCode, setReferralCode] = React.useState<string | null>(null)
     const [promoCode, setPromoCode] = React.useState<string | null>(null)
+    // Terms + withdrawal acknowledgement ticked on the pricing card before
+    // signing in; forwarded so checkout does not ask again.
+    const [checkoutConsentParams, setCheckoutConsentParams] = React.useState<string>("")
     const [authMethod, setAuthMethod] = React.useState<AuthMethod>(null)
     const [showOtpInput, setShowOtpInput] = React.useState<boolean>(false)
     const [nextUrl, setNextUrl] = React.useState<string | null>(null)
@@ -95,6 +99,7 @@ export function UserAuthForm({ className, ...props }: UserAuthFormProps) {
         setIsSubscription(subscription === 'true')
         const lookup_key = urlParams.get('lookup_key')
         setLookupKey(lookup_key)
+        setCheckoutConsentParams(checkoutConsentQuery(parseCheckoutConsent(urlParams)))
         setNextUrl(next)
         
         // Get promo code from URL
@@ -132,8 +137,21 @@ export function UserAuthForm({ className, ...props }: UserAuthFormProps) {
         const referralParam = referralCode ? `&referral=${encodeURIComponent(referralCode)}` : ''
         const promoParam = promoCode ? `&promo_code=${encodeURIComponent(promoCode)}` : ''
         return isSubscription
-            ? `api/stripe/create-checkout-session?lookup_key=${lookupKey}${referralParam}${promoParam}`
+            ? `api/stripe/create-checkout-session?lookup_key=${lookupKey}${referralParam}${promoParam}${checkoutConsentParams}`
             : nextUrl
+    }
+
+    /* Password and code sign-ins finish in the page (magic link and OAuth use
+       the callback), so a pending checkout has to be resumed here too. The
+       checkout endpoint is a route handler that redirects to Stripe, so it
+       needs a full navigation rather than a client-side push. */
+    function navigateAfterAuth(isNewUser: boolean) {
+        const destination = signupRedirectPath(getAuthNextPath(), isNewUser)
+        if (isSubscription) {
+            window.location.assign(destination)
+        } else {
+            router.push(destination)
+        }
     }
 
     const form = useForm<z.infer<typeof formSchema>>({
@@ -295,12 +313,12 @@ export function UserAuthForm({ className, ...props }: UserAuthFormProps) {
         setIsLoading(true)
         setAuthMethod('email')
         try {
-            const result = await signInWithPasswordAction(values.email, values.password || '')
+            const result = await signInWithPasswordAction(values.email, values.password || '', getAuthNextPath(), locale)
             toast.success(t('success'), { description: t('auth.signIn') })
             router.refresh()
             // This action doubles as registration when the account does not
             // exist yet, so it can legitimately return a brand-new user.
-            router.push(signupRedirectPath(nextUrl, result?.isNewUser ?? false))
+            navigateAfterAuth(result?.isNewUser ?? false)
             setLastAuthPreference('password')
         } catch (error) {
             console.error(error)
@@ -342,7 +360,7 @@ export function UserAuthForm({ className, ...props }: UserAuthFormProps) {
                 description: "Successfully verified. Redirecting...",
             })
             router.refresh()
-            router.push(signupRedirectPath(nextUrl, result?.isNewUser ?? false))
+            navigateAfterAuth(result?.isNewUser ?? false)
         } catch (error) {
             console.error(error)
             toast.error("Error", {
