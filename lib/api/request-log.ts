@@ -11,11 +11,23 @@ import { sha256 } from "@/lib/api/tokens"
 
 export type PublicApiTokenType = "oauth" | "pat" | "client" | "none" | "unknown"
 
+export type OAuthGrantFailureReason =
+  | "unknown"
+  | "revoked"
+  | "expired"
+  | "client_mismatch"
+  | "rotation_race"
+  | "reused"
+  | "consumed"
+  | "redirect_uri_mismatch"
+  | "pkce"
+
 export type PublicApiRequestLogContext = {
   tokenType?: PublicApiTokenType
   appId?: string | null
   clientId?: string | null
   userId?: string | null
+  errorReason?: OAuthGrantFailureReason
 }
 
 export type PublicApiRequestLogFields = {
@@ -30,6 +42,7 @@ export type PublicApiRequestLogFields = {
   userIdHash: string | null
   /** Present on 4xx/5xx when the response body exposes an error code. */
   errorCode?: string
+  errorReason?: OAuthGrantFailureReason
 }
 
 const requestLogStore = new AsyncLocalStorage<PublicApiRequestLogContext>()
@@ -130,6 +143,7 @@ export function buildPublicApiRequestLogFields(input: {
     clientId: context.clientId ?? null,
     userIdHash: userId ? hashUserIdForLog(userId) : null,
     ...(input.errorCode ? { errorCode: input.errorCode } : {}),
+    ...(context.errorReason ? { errorReason: context.errorReason } : {}),
   }
 }
 
@@ -166,6 +180,7 @@ export function serializePublicApiRequestLog(
     clientId: fields.clientId,
     userIdHash: fields.userIdHash,
     ...(fields.errorCode ? { errorCode: fields.errorCode } : {}),
+    ...(fields.errorReason ? { errorReason: fields.errorReason } : {}),
   })
 
   // Client ids (`dltx_app_…`) are intentional; access / refresh / PAT /

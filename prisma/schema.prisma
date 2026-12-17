@@ -207,22 +207,24 @@ model OAuthAuthorizationCode {
 }
 
 model OAuthAccessToken {
-  id                    String    @id @default(uuid())
-  name                  String?
-  tokenHash             String    @unique
-  refreshTokenHash      String?   @unique
-  appId                 String?
-  userId                String
-  scopes                String[]
-  expiresAt             DateTime?
-  refreshTokenExpiresAt DateTime?
+  id                       String    @id @default(uuid())
+  name                     String?
+  tokenHash                String    @unique
+  refreshTokenHash         String?   @unique
+  previousRefreshTokenHash String?   @unique
+  rotatedAt                DateTime?
+  appId                    String?
+  userId                   String
+  scopes                   String[]
+  expiresAt                DateTime?
+  refreshTokenExpiresAt    DateTime?
   /// RFC 8707 audience. Null for personal access tokens and older OAuth grants.
-  resource              String?
-  lastUsedAt            DateTime?
-  revokedAt             DateTime?
-  createdAt             DateTime  @default(now())
-  app                   OAuthApp? @relation(fields: [appId], references: [id], onDelete: Cascade)
-  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resource                 String?
+  lastUsedAt               DateTime?
+  revokedAt                DateTime?
+  createdAt                DateTime  @default(now())
+  app                      OAuthApp? @relation(fields: [appId], references: [id], onDelete: Cascade)
+  user                     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([appId])

@@ -82,7 +82,7 @@ GET /oauth/authorize
 | `code_challenge` | Recommended | PKCE S256 challenge |
 | `code_challenge_method` | With challenge | Must be `S256` |
 
-On approve, Deltalytix issues a single-use authorization code (10 minute TTL) and redirects. Re-approving the same app for the same user revokes that pair’s prior access and refresh tokens and invalidates unused authorization codes so only the new grant remains usable:
+On approve, Deltalytix issues a single-use authorization code (10 minute TTL) and redirects. Re-approving the same app for the same user supersedes that pair’s unused authorization codes. The prior access and refresh tokens stay valid until the new code is exchanged; a successful exchange then revokes them, so only the new grant remains usable:
 
 ```text
 https://your-app.example/callback?code=…&state=…
@@ -170,7 +170,7 @@ curl -X POST https://www.deltalytix.app/api/oauth/token \
   }'
 ```
 
-Refresh tokens rotate on use. Store the new `refresh_token` from each successful response.
+Refresh tokens rotate on use. Store the new `refresh_token` from each successful response. If you miss the response, you can retry the immediately previous refresh token once within 60 seconds of rotation.
 
 ### 5. Revoke a token
 

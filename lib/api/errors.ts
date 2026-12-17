@@ -160,6 +160,6 @@ export function oauthError(
 ): NextResponse {
   return NextResponse.json(
     { error, error_description: errorDescription },
-    { status },
+    { status, headers: { "Cache-Control": "no-store", Pragma: "no-cache" } },
   )
 }

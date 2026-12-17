@@ -3297,6 +3297,8 @@ export const OAuthAccessTokenScalarFieldEnum = {
   name: 'name',
   tokenHash: 'tokenHash',
   refreshTokenHash: 'refreshTokenHash',
+  previousRefreshTokenHash: 'previousRefreshTokenHash',
+  rotatedAt: 'rotatedAt',
   appId: 'appId',
   userId: 'userId',
   scopes: 'scopes',
