@@ -1,3 +1,4 @@
+import type { ConnectionStep } from '@/lib/connection-errors';
 import type { IgApiEnvironment } from "@/lib/ig-api/types";
 
 export interface IgStoredCredentials {
@@ -30,6 +31,7 @@ export type IgActionResult =
   | { success: true; message?: string; accountCount?: number }
   | {
       success?: false;
+      step?: ConnectionStep;
       error: string;
       errorParams?: Record<string, string | number>;
     };

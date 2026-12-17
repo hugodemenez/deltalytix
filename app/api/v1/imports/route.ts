@@ -8,6 +8,8 @@ import {
   SUPPORTED_IMPORT_PLATFORMS,
 } from "@/lib/import-parsers"
 import { parseTabularFile } from "@/lib/import-parsers/parse-file"
+import { capturePostHogEvent } from "@/lib/posthog-server"
+import { asFileImportPlatform, fileImportEventProperties } from "@/lib/import/file-import-events"
 import { saveTradesCore } from "@/lib/trades/save-trades-core"
 import type { Trade } from "@/prisma/generated/prisma/client"
 
@@ -42,13 +44,30 @@ async function postHandler(request: NextRequest) {
     return apiError(400, "validation_error", "type is required")
   }
 
+  const parser = getPlatformParser(type)
+  const platform = type === "ai" ? "csv-ai" : parser ? asFileImportPlatform(type) : undefined
+  const recordImport = async (
+    event: "import_started" | "import_failed" | "import_completed",
+    details?: Parameters<typeof fileImportEventProperties>[1],
+  ) => {
+    if (!platform) return
+    await capturePostHogEvent({
+      distinctId: auth.auth.userId,
+      event,
+      properties: fileImportEventProperties(platform, details),
+    })
+  }
+  await recordImport("import_started")
+
   const filename = file.name || "upload.csv"
   const lower = filename.toLowerCase()
   if (!lower.endsWith(".csv") && !lower.endsWith(".xlsx") && !lower.endsWith(".xls")) {
+    await recordImport("import_failed", { step: "parse", code: "PARSE_FAILED" })
     return apiError(400, "validation_error", "file must be .csv or .xlsx")
   }
 
   if (file.size > MAX_UPLOAD_BYTES) {
+    await recordImport("import_failed", { step: "parse", code: "PARSE_FAILED" })
     return apiError(
       400,
       "validation_error",
@@ -56,11 +75,12 @@ async function postHandler(request: NextRequest) {
     )
   }
 
-  const buffer = Buffer.from(await file.arrayBuffer())
   let parsed
   try {
+    const buffer = Buffer.from(await file.arrayBuffer())
     parsed = await parseTabularFile(buffer, filename)
   } catch (error) {
+    await recordImport("import_failed", { step: "parse", code: "PARSE_FAILED" })
     return apiError(
       400,
       "parse_error",
@@ -73,6 +93,7 @@ async function postHandler(request: NextRequest) {
 
   if (type === "ai") {
     if (parsed.objects.length > MAX_AI_IMPORT_ROWS) {
+      await recordImport("import_failed", { step: "mapping", code: "MAPPING_FAILED" })
       return apiError(
         400,
         "validation_error",
@@ -86,6 +107,7 @@ async function postHandler(request: NextRequest) {
         accountNumber,
       })
     } catch (error) {
+      await recordImport("import_failed", { step: "mapping", code: "MAPPING_FAILED" })
       return apiError(
         502,
         "ai_import_failed",
@@ -94,7 +116,6 @@ async function postHandler(request: NextRequest) {
       )
     }
   } else {
-    const parser = getPlatformParser(type)
     if (!parser) {
       return apiError(
         422,
@@ -110,6 +131,7 @@ async function postHandler(request: NextRequest) {
         userId: auth.auth.userId,
       }))
     } catch (error) {
+      await recordImport("import_failed", { step: "mapping", code: "MAPPING_FAILED" })
       return apiError(
         400,
         "parse_error",
@@ -120,6 +142,7 @@ async function postHandler(request: NextRequest) {
   }
 
   if (trades.length === 0) {
+    await recordImport("import_failed", { step: "mapping", code: "NO_TRADES" })
     return NextResponse.json({
       imported: 0,
       duplicates: 0,
@@ -128,15 +151,18 @@ async function postHandler(request: NextRequest) {
     })
   }
 
-  const result = await saveTradesCore(trades, { userId: auth.auth.userId })
+  const result = await saveTradesCore(trades, { userId: auth.auth.userId, fileImportPlatform: platform })
   if (result.error === "DATABASE_ERROR") {
+    await recordImport("import_failed", { step: "save", code: "STORAGE_FAILED" })
     return apiError(500, "database_error", "Failed to save imported trades", result.details)
   }
   if (result.error === "INVALID_DATA") {
+    await recordImport("import_failed", { step: "save", code: "NO_TRADES" })
     return apiError(400, "validation_error", "Imported trades have invalid data", result.details)
   }
 
   const imported = result.numberOfTradesAdded
+  await recordImport("import_completed", { tradeCount: imported })
   const total = trades.length
   return NextResponse.json({
     imported,

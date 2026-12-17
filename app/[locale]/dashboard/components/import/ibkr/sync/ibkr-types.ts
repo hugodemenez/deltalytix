@@ -1,3 +1,4 @@
+import type { ConnectionErrorCode } from '@/lib/connection-errors'
 import type { IbkrErrorCodeValue, IbkrErrorParams } from '@/lib/ibkr-flex-errors'
 
 /**
@@ -37,6 +38,7 @@ export interface IbkrActionResult {
 }
 
 export interface IbkrConnectResult extends IbkrActionResult {
+  connectionCode?: ConnectionErrorCode
   success?: boolean
   accountId?: string
   stats?: IbkrSyncStats

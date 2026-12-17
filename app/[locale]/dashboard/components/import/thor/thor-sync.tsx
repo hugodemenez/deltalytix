@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { CopyIcon, RefreshCwIcon, EyeIcon } from "lucide-react"
-import { useState } from "react"
+import { useState, type FC } from "react"
 import { generateThorToken } from "@/server/thor"
 import { toast } from "sonner"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -20,7 +20,9 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { useI18n } from "@/locales/client"
-import { captureConnectionCreated } from "@/lib/connection-analytics"
+import { captureConnectionFailed } from "@/lib/connection-analytics"
+import { classifyConnectionError, type ConnectionErrorCode } from "@/lib/connection-errors"
+import { ConnectionCsvFallback } from "../components/connection-csv-fallback"
 import { useUserStore } from "../../../../../../store/user-store"
 
 const fieldClassName =
@@ -29,8 +31,9 @@ const fieldClassName =
 const iconButtonClassName =
   'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-sm border border-black/20 bg-transparent text-black/55 shadow-none transition-[opacity,transform,background-color,color] duration-150 hover:bg-black/5 hover:text-black active:scale-[0.96] disabled:pointer-events-none disabled:opacity-40 dark:border-white/20 dark:text-white/55 dark:hover:bg-white/5 dark:hover:text-white'
 
-export function ThorSync({ setIsOpen: _setIsOpen }: { setIsOpen: (isOpen: boolean) => void }) {
+export const ThorSync: FC<{ setIsOpen: (isOpen: boolean) => void }> = function ThorSync() {
   const [isGenerating, setIsGenerating] = useState(false)
+  const [failure, setFailure] = useState<ConnectionErrorCode | null>(null)
   const [isRevealed, setIsRevealed] = useState(false)
   const user = useUserStore((state) => state.user)
   const setUser = useUserStore((state) => state.setUser)
@@ -39,18 +42,20 @@ export function ThorSync({ setIsOpen: _setIsOpen }: { setIsOpen: (isOpen: boolea
   const handleGenerateToken = async () => {
     try {
       setIsGenerating(true)
+      setFailure(null)
       setIsRevealed(false)
       const result = await generateThorToken()
       if (result.error || !result.token) {
-        toast.error(t('thor.error.generation'))
+        setFailure(result.error ?? 'UNKNOWN')
         return
       }
       if (!user) return
       setUser({ ...user, thorToken: result.token })
       toast.success(t('thor.generated'))
-      captureConnectionCreated('thor')
-    } catch {
-      toast.error(t('thor.error.generation'))
+    } catch (error) {
+      const { code } = classifyConnectionError(error)
+      captureConnectionFailed('thor', 'storage', code)
+      setFailure(code)
     } finally {
       setIsGenerating(false)
     }
@@ -147,6 +152,7 @@ export function ThorSync({ setIsOpen: _setIsOpen }: { setIsOpen: (isOpen: boolea
       <p className="text-sm leading-relaxed text-black/45 dark:text-white/45">
         {t('thor.invalidation')}
       </p>
+      {failure && <ConnectionCsvFallback platform="thor" code={failure} />}
     </div>
   )
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { classifyConnectionError, connectionHttpError, type ConnectionErrorCode } from "@/lib/connection-errors";
 import {
   createContext,
   useContext,
@@ -38,6 +39,15 @@ function parseRateLimitMessage(detail: string) {
     : { max: 2, period: 15, wait: 12 };
 }
 
+type RithmicSyncMessage = {
+  type: string
+  level?: string
+  status?: string
+  message?: string
+  account_id?: string
+  all_complete?: boolean
+}
+
 interface RithmicSyncContextType {
   // Core connection management
   connect: (
@@ -51,7 +61,7 @@ interface RithmicSyncContextType {
   connectionStatus: string;
 
   // Message handling
-  handleMessage: (message: any) => void;
+  handleMessage: (message: RithmicSyncMessage) => void;
 
   // Auto-sync functionality
   performSyncForCredential: (
@@ -63,7 +73,7 @@ interface RithmicSyncContextType {
   // Utilities
   calculateStartDate: (selectedAccounts: string[]) => string;
   authenticateAndGetAccounts: (credentials: RithmicCredentials) => Promise<
-    | { success: false; rateLimited: boolean; message: string }
+    | { success: false; rateLimited: boolean; error: ConnectionErrorCode }
     | {
         success: true;
         rateLimited: boolean;
@@ -131,7 +141,7 @@ export function RithmicSyncContextProvider({
   }, [ws, resetProcessingState, syncCheckInterval]);
 
   const handleMessage = useCallback(
-    (message: any) => {
+    (message: RithmicSyncMessage) => {
       if (!message) return;
 
       setLastMessage(message);
@@ -139,7 +149,7 @@ export function RithmicSyncContextProvider({
 
       switch (message.type) {
         case "log":
-          if (message.level === "info") {
+          if (message.level === "info" && typeof message.message === "string") {
             // Handle initial days count message
             if (
               message.message.includes("Processing") &&
@@ -154,7 +164,7 @@ export function RithmicSyncContextProvider({
                 // Look for the most recently added account that doesn't have totalDays set
                 const entries = Object.entries(accountsProgress);
                 const activeAccount = entries.find(
-                  ([_, progress]) =>
+                  ([, progress]) =>
                     !progress.isComplete && progress.totalDays === 0
                 );
 
@@ -331,7 +341,7 @@ export function RithmicSyncContextProvider({
           break;
 
         case "progress":
-          const progressMatch = message.message.match(
+          const progressMatch = message.message?.match(
             /\[(.*?)\] Processing date (\d+)\/(\d+)(?:: (\d{8}))?/
           );
           if (progressMatch) {
@@ -506,6 +516,7 @@ export function RithmicSyncContextProvider({
       setSelectedAccounts,
       setAccountsProgress,
       setCurrentAccount,
+      setIsAutoSyncing,
     ]
   );
 
@@ -613,9 +624,9 @@ export function RithmicSyncContextProvider({
 
         // If allAccounts is true, use all available accounts else use selected accounts (which exist in the data.accounts array)
         const accountsToSync = savedData.allAccounts
-          ? data.accounts.map((acc: any) => acc.account_id)
+          ? data.accounts.map((acc: { account_id: string }) => acc.account_id)
           : savedData.selectedAccounts.filter((account: string) =>
-              data.accounts.some((acc: any) => acc.account_id === account)
+              data.accounts.some((acc: { account_id: string }) => acc.account_id === account)
             );
 
         setAvailableAccounts(data.accounts);
@@ -724,48 +735,36 @@ export function RithmicSyncContextProvider({
       clearMessageHistory,
       setAvailableAccounts,
       setIsAutoSyncing,
+      trades,
     ]
   );
 
-  // Update authenticateAndGetAccounts to return a rate limit response object
   const authenticateAndGetAccounts = useCallback(
     async (credentials: RithmicCredentials) => {
+      const fail = (error: ConnectionErrorCode) => ({
+        success: false as const,
+        rateLimited: error === "RATE_LIMITED",
+        error,
+      });
+      const host = process.env.NEXT_PUBLIC_RITHMIC_API_URL;
+      if (!host) return fail("MISSING_APP_CONFIG");
       const { http } = getProtocols();
-      const response = await fetch(
-        `${http}//${process.env.NEXT_PUBLIC_RITHMIC_API_URL}/accounts`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(credentials),
-        }
-      );
+      const response = await fetch(`${http}//${host}/accounts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...credentials, username: credentials.username.trim() }),
+        signal: AbortSignal.timeout(30_000),
+      });
 
-      // Handle rate limit error specifically
-      if (response.status === 429) {
-        const data = await response.json();
-        const params = parseRateLimitMessage(data.detail);
-
-        toast.error(t("rithmic.rateLimit.title"), {
-          description: t("rithmic.rateLimit.description", params),
-        });
-
-        return {
-          success: false as const,
-          rateLimited: true,
-          message: data.detail || "Rate limit exceeded",
-        };
-      }
-
+      const httpError = connectionHttpError(response.status);
+      if (httpError) return fail(httpError);
       const data = await response.json();
-      if (!data.success) {
-        return {
-          success: false as const,
-          rateLimited: false,
-          message: data.message,
-        };
+      if (!response.ok || !data.success) {
+        const { code } = classifyConnectionError(data.message);
+        return fail(code === "UNKNOWN" ? "BROKER_REJECTED" : code);
       }
+      if (!Array.isArray(data.accounts)) return fail("BROKER_RESPONSE_INVALID");
+      if (!data.accounts.length) return fail("NO_ACCOUNTS");
 
       return {
         success: true as const,
@@ -775,7 +774,7 @@ export function RithmicSyncContextProvider({
         accounts: data.accounts,
       };
     },
-    [getProtocols, getWebSocketUrl, t]
+    [getProtocols, getWebSocketUrl]
   );
 
   // Add calculateStartDate function
@@ -860,7 +859,7 @@ export function RithmicSyncContextProvider({
     } catch (error) {
       console.warn("Error during rithmic auto-sync check:", error);
     }
-  }, [syncInterval, isAutoSyncing, performSyncForCredential]);
+  }, [syncInterval, isAutoSyncing, isLoading, performSyncForCredential]);
 
   // Auto-sync checking interval
   useEffect(() => {
@@ -874,7 +873,7 @@ export function RithmicSyncContextProvider({
     return () => {
       clearInterval(intervalId);
     };
-  }, [syncInterval]);
+  }, [checkAndPerformSyncs]);
 
   return (
     <RithmicSyncContext.Provider

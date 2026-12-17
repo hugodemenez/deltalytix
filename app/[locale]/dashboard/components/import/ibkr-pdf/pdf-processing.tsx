@@ -1,8 +1,8 @@
 'use client'
 
-import React, { useEffect, useState, useRef, useMemo } from 'react'
+import React, { useEffect, useState, useMemo } from 'react'
 import { useI18n } from "@/locales/client"
-import { Button } from "@/components/ui/button"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   Table,
   TableBody,
@@ -14,16 +14,15 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { format, isValid } from "date-fns"
+import { format } from "date-fns"
 import { parsePositionTime } from "@/lib/utils"
-import { cn } from "@/lib/utils"
 import {
   ColumnDef,
   flexRender,
   getCoreRowModel,
   useReactTable,
-  getExpandedRowModel,
   SortingState,
+  type Row,
   getSortedRowModel,
 } from "@tanstack/react-table"
 import {
@@ -32,170 +31,95 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { financialInstrumentSchema } from '@/app/api/imports/ibkr/extract-orders/schema'
 import { orderSchema, tradeSchema } from '@/app/api/imports/ibkr/fifo-computation/schema'
-import { financialInstrumentSchema, type FinancialInstrument } from '@/app/api/imports/ibkr/extract-orders/schema'
-import { experimental_useObject as useObject } from '@ai-sdk/react'
 import { z } from 'zod/v3';
-import { ChevronDown, ChevronRight } from "lucide-react"
 import { DataTableColumnHeader } from '../../tables/column-header'
 import { Trade as PrismaTrade } from '@/prisma/generated/prisma/browser'
-import { generateDeterministicTradeId } from '@/lib/trade-id-utils'
+import type { PdfUploadEntry } from './pdf-upload'
 import { createTradeWithDefaults } from '@/lib/trade-factory'
 
 type Order = z.infer<typeof orderSchema>
 type Trade = z.infer<typeof tradeSchema>
 
 interface PdfProcessingProps {
-  setError: React.Dispatch<React.SetStateAction<string | null>>
-  setStep: React.Dispatch<React.SetStateAction<any>>
+  onFailure: () => void
   processedTrades: Partial<PrismaTrade>[]
   setProcessedTrades: (trades: Partial<PrismaTrade>[]) => void;
-  extractedText: string
+  entries: PdfUploadEntry[]
   userId: string
 }
 
 export default function PdfProcessing({
-  setError,
-  setStep,
+  onFailure,
   processedTrades,
   setProcessedTrades,
-  extractedText,
+  entries,
   userId
 }: PdfProcessingProps) {
   const t = useI18n()
-  const tableContainerRef = useRef<HTMLDivElement>(null)
-  const [isProcessing, setIsProcessing] = useState(false)
+  const [isProcessing, setIsProcessing] = useState(true)
   const [orders, setOrders] = useState<Order[]>([])
-  const [instruments, setInstruments] = useState<FinancialInstrument[]>([])
+  const [instrumentCount, setInstrumentCount] = useState(0)
   const [sorting, setSorting] = useState<SortingState>([
     { id: "entryDate", desc: true }
   ])
   const [trades, setTrades] = useState<Trade[]>([])
-  const hasStartedProcessing = useRef(false)
+  const [failure, setFailure] = useState<'unsupported' | 'processing' | null>(null)
 
-  // Stream orders from text
-  const { object: orderObject, submit: submitOrders } = useObject({
-    api: '/api/imports/ibkr/extract-orders',
-    schema: z.object({
-      orders: z.array(orderSchema),
-      instruments: z.array(financialInstrumentSchema)
-    }),
-    onError(error) {
-      console.error('Error processing orders:', error);
-      setError(`Failed to process orders: ${error.message}`);
-    }
-  });
-
-  // Stream trades from orders
-  const { object: tradeObject, submit: submitTrades } = useObject({
-    api: '/api/imports/ibkr/fifo-computation',
-    schema: z.array(tradeSchema),
-    onError(error) {
-      console.error('Error processing trades:', error);
-      setError(`Failed to process trades: ${error.message}`);
-    }
-  });
-
-  // Handle new orders and instruments
   useEffect(() => {
-    if (orderObject && orderObject.orders && orderObject.instruments) {
-      // The orderObject.orders already comes in the correct schema format from the API
-      const validOrders = orderObject.orders.filter((order): order is Order => {
-        return !!(order && 
-          order.rawSymbol && 
-          order.side && 
-          order.quantity !== undefined && 
-          order.price !== undefined && 
-          order.timestamp);
-      });
-      
-      setOrders(prev => [...prev, ...validOrders]);
-      
-      // Filter and validate instruments
-      const validInstruments = orderObject.instruments.filter((instrument): instrument is FinancialInstrument => {
-        return !!(instrument && 
-          instrument.symbol && 
-          instrument.description && 
-          instrument.conid && 
-          instrument.underlying && 
-          instrument.listingExchange && 
-          instrument.multiplier !== undefined && 
-          instrument.expiry && 
-          instrument.deliveryMonth && 
-          instrument.instrumentType);
-      });
-      
-      setInstruments(validInstruments);
-    }
-  }, [orderObject]);
+    const controller = new AbortController()
+    const { signal } = controller
+    const post = (url: string, data: object) => fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+      signal,
+    })
 
-  // Handle new trades
-  useEffect(() => {
-    if (tradeObject && Array.isArray(tradeObject)) {
-      const newTrades = tradeObject.filter((trade): trade is Trade => trade !== undefined);
-      
-      // Replace all trades instead of appending to avoid duplicates during streaming
-      setTrades(newTrades);
-      
-      // Convert ApiTrade to Prisma Trade format for processedTrades
-      const convertedTrades: PrismaTrade[] = newTrades.map(trade => {
-        return createTradeWithDefaults({
-          accountNumber: '',
-          quantity: trade.quantity,
-          entryId: trade.entryId || '',
-          closeId: trade.closeId || '',
-          instrument: trade.instrument,
-          entryPrice: trade.entryPrice,
-          closePrice: trade.closePrice,
-          entryDate: trade.entryDate,
-          closeDate: trade.closeDate,
-          pnl: trade.pnl,
-          timeInPosition: trade.timeInPosition,
-          userId: userId,
-          side: trade.side || '',
-          commission: Math.abs(trade.commission || 0),
-        });
-      });
-      
-      setProcessedTrades(convertedTrades);
-
-      setTimeout(() => {
-        scrollToBottom();
-      }, 100);
-    }
-  }, [tradeObject, setProcessedTrades]);
-
-  // Auto-process text on mount when extractedText is available
-  useEffect(() => {
-    const processText = async () => {
-      if (!extractedText || hasStartedProcessing.current) {
-        return;
-      }
-
-      hasStartedProcessing.current = true;
-      setIsProcessing(true);
-      setOrders([]);
-
+    async function processStatements() {
       try {
-        // Start streaming orders
-        submitOrders({ text: extractedText });
-      } catch (error) {
-        console.error('Error processing orders:', error);
-        setError(error instanceof Error ? error.message : 'Failed to process orders');
+        const orderResponse = await post('/api/imports/ibkr/extract-orders', {
+          texts: entries.map(({ text }) => text),
+        })
+        if (orderResponse.status === 422) {
+          if (!signal.aborted) {
+            setFailure('unsupported')
+            onFailure()
+          }
+          return
+        }
+        if (!orderResponse.ok) throw new Error('Order extraction failed')
+        const extracted = z.object({
+          orders: orderSchema.array(),
+          instruments: financialInstrumentSchema.array(),
+        }).parse(await orderResponse.json())
+        const tradeResponse = await post('/api/imports/ibkr/fifo-computation', extracted)
+        if (!tradeResponse.ok) throw new Error('Trade matching failed')
+        const matchedTrades = tradeSchema.array().parse(await tradeResponse.json())
+        if (signal.aborted) return
+        setOrders(extracted.orders)
+        setInstrumentCount(extracted.instruments.length)
+        setTrades(matchedTrades)
+        setProcessedTrades(matchedTrades.map((trade) => createTradeWithDefaults({
+          ...trade,
+          accountNumber: '',
+          userId,
+          commission: Math.abs(trade.commission),
+        })))
+      } catch {
+        if (!signal.aborted) {
+          setFailure('processing')
+          onFailure()
+        }
       } finally {
-        setIsProcessing(false);
+        if (!signal.aborted) setIsProcessing(false)
       }
-    };
-
-    processText();
-  }, [extractedText, submitOrders, setError]);
-
-  // Automatically process trades when orders are available
-  useEffect(() => {
-    if (orders.length > 0 && instruments.length > 0 && !isProcessing) {
-      submitTrades({ orders, instruments });
     }
-  }, [orders, instruments, isProcessing]);
+
+    void processStatements()
+    return () => controller.abort()
+  }, [entries, onFailure, setProcessedTrades, userId])
 
   // Helper function to get orders for a trade using API trade data
   const getTradeOrders = (trade: Trade) => {
@@ -328,7 +252,7 @@ export default function PdfProcessing({
         const timeInPosition = row.original.timeInPosition || 0;
         return <div>{parsePositionTime(timeInPosition)}</div>;
       },
-      sortingFn: (rowA, rowB, columnId) => {
+      sortingFn: (rowA, rowB) => {
         const a = rowA.original.timeInPosition || 0;
         const b = rowB.original.timeInPosition || 0;
         return a - b;
@@ -353,7 +277,7 @@ export default function PdfProcessing({
     },
   });
 
-  const renderTradeRow = (row: any) => {
+  const renderTradeRow = (row: Row<Trade>) => {
     const trade = row.original;
     const tradeOrders = getTradeOrders(trade);
 
@@ -362,7 +286,7 @@ export default function PdfProcessing({
         <Tooltip>
           <TooltipTrigger asChild>
             <TableRow className="border-b transition-colors hover:bg-muted cursor-default">
-              {row.getVisibleCells().map((cell: any) => (
+              {row.getVisibleCells().map((cell) => (
                 <TableCell
                   key={cell.id}
                   className="whitespace-nowrap px-4 py-2.5 text-sm"
@@ -457,23 +381,11 @@ export default function PdfProcessing({
     );
   };
 
-  const scrollToBottom = () => {
-    if (tableContainerRef.current) {
-      const scrollContainer = tableContainerRef.current.querySelector('[data-radix-scroll-area-viewport]');
-      if (scrollContainer) {
-        scrollContainer.scrollTo({
-          top: scrollContainer.scrollHeight,
-          behavior: 'smooth'
-        });
-      }
-    }
-  };
-
   return (
     <div className="flex flex-col gap-4 h-full">
       <div className="flex items-center">
         <p className="text-sm text-muted-foreground">
-          {orders.length} orders extracted, {instruments.length} instruments found, {processedTrades.length} trades matched
+          {t('connectionFallback.ibkrProcessingSummary', { orders: orders.length, instruments: instrumentCount, trades: processedTrades.length })}
         </p>
       </div>
 
@@ -501,7 +413,7 @@ export default function PdfProcessing({
               ))}
             </TableHeader>
           </Table>
-          <ScrollArea className="flex-1" ref={tableContainerRef}>
+          <ScrollArea className="flex-1">
             <Table className="w-full">
               <TableBody>
                 {table.getRowModel().rows?.length ? (
@@ -522,7 +434,15 @@ export default function PdfProcessing({
                 ) : (
                   <TableRow>
                     <TableCell colSpan={columns.length} className="h-24 text-center">
-                      No trades processed yet.
+                      {failure ? (
+                        <Alert variant="destructive">
+                          <AlertDescription>
+                            {failure === 'unsupported'
+                              ? t('connectionFallback.ibkrUnsupported')
+                              : t('connectionFallback.ibkrReadFailed')}
+                          </AlertDescription>
+                        </Alert>
+                      ) : t('connectionFallback.ibkrNoClosedTrades')}
                     </TableCell>
                   </TableRow>
                 )}
@@ -533,4 +453,4 @@ export default function PdfProcessing({
       </div>
     </div>
   )
-} 
+}

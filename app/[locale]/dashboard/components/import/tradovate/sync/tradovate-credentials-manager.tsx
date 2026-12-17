@@ -1,6 +1,9 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { captureConnectionFailed } from "@/lib/connection-analytics";
+import { classifyConnectionError, type ConnectionErrorCode } from "@/lib/connection-errors";
+import { ConnectionCsvFallback } from "../../components/connection-csv-fallback";
+import { useState, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Loader2, Trash2, Plus, RefreshCw, MoreVertical } from "lucide-react";
 import {
@@ -61,7 +64,7 @@ export function TradovateCredentialsManager() {
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(
     null,
   );
-  const [syncingId, setSyncingId] = useState<string | null>(null);
+  const [syncingId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isReloading, setIsReloading] = useState(false);
   const [dailySyncTime, setDailySyncTime] = useState<string>("");
@@ -86,8 +89,10 @@ export function TradovateCredentialsManager() {
         console.error("Delete error:", error);
       }
     },
-    [t],
+    [deleteAccount, t],
   );
+
+  const [oauthFailure, setOAuthFailure] = useState<ConnectionErrorCode | null>(null);
 
   const handleStartOAuth = useCallback(
     async (
@@ -96,11 +101,14 @@ export function TradovateCredentialsManager() {
     ) => {
       try {
         setIsLoading(true);
+        setOAuthFailure(null);
         // Keep the store's environment in sync so the callback flow can reference it
         tradovateStore.setEnvironment(environment);
-        const result = await initiateTradovateOAuth(accountId, environment);
+        const result = await initiateTradovateOAuth(environment);
         if (result.error || !result.authUrl || !result.state) {
-          toast.error(t("tradovateSync.error.oauthInit"));
+          const { code } = classifyConnectionError(result.error);
+          captureConnectionFailed("tradovate", "oauth_start", code, { environment });
+          setOAuthFailure(code);
           return;
         }
 
@@ -121,12 +129,14 @@ export function TradovateCredentialsManager() {
         // Redirect to Tradovate OAuth
         window.location.href = result.authUrl;
       } catch (error) {
-        toast.error(t("tradovateSync.error.oauthInit"));
+        const { code } = classifyConnectionError(error);
+        captureConnectionFailed("tradovate", "oauth_start", code, { environment });
+        setOAuthFailure(code);
       } finally {
         setIsLoading(false);
       }
     },
-    [t, tradovateStore],
+    [tradovateStore],
   );
 
   function formatDate(dateString: string) {
@@ -250,19 +260,13 @@ export function TradovateCredentialsManager() {
     return `${localHours}:${localMinutes} ${tzName}`;
   }
 
+  const [feeDialogState, setFeeDialogState] = useState<Record<string, boolean>>({});
+
   const handleOpenFeeDialog = useCallback((accountId: string) => {
     setSelectedAccountId(accountId);
+    setFeeDialogState(getIncludedFeeTypesForAccount(accountId));
     setIsFeeDialogOpen(true);
-  }, []);
-
-  const [feeDialogState, setFeeDialogState] = useState<Record<string, boolean>>({});
-  const feeDialogInitialized = selectedAccountId && isFeeDialogOpen;
-
-  useEffect(() => {
-    if (feeDialogInitialized) {
-      setFeeDialogState(getIncludedFeeTypesForAccount(selectedAccountId!));
-    }
-  }, [feeDialogInitialized, selectedAccountId, getIncludedFeeTypesForAccount]);
+  }, [getIncludedFeeTypesForAccount]);
 
   const handleFeeDialogSave = useCallback(async () => {
     if (!selectedAccountId) return;
@@ -515,6 +519,8 @@ export function TradovateCredentialsManager() {
           </TableBody>
         </Table>
       </div>
+
+      {oauthFailure && <ConnectionCsvFallback platform="tradovate" code={oauthFailure} />}
 
       <Dialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
         <DialogContent>

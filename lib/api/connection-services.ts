@@ -361,7 +361,7 @@ export async function createServerSyncableConnection(
       return apiError(
         400,
         "connection_failed",
-        result.error || "Failed to connect IBKR Flex account",
+        result.error === "UNKNOWN" ? result.connectionCode ?? "UNKNOWN" : result.error ?? result.connectionCode ?? "UNKNOWN",
         result.errorParams,
       )
     }

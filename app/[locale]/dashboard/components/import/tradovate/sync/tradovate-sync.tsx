@@ -3,7 +3,9 @@
 import { useCallback, useState, type Dispatch, type SetStateAction } from 'react'
 import { Loader2 } from 'lucide-react'
 import { useI18n } from '@/locales/client'
-import { toast } from 'sonner'
+import { captureConnectionFailed } from '@/lib/connection-analytics'
+import { classifyConnectionError, type ConnectionErrorCode } from '@/lib/connection-errors'
+import { ConnectionCsvFallback } from '../../components/connection-csv-fallback'
 import { cn } from '@/lib/utils'
 import { TradovateCredentialsManager } from './tradovate-credentials-manager'
 import {
@@ -20,14 +22,18 @@ function TradovateConnectView() {
   const tradovateStore = useTradovateSyncStore()
   const [environment, setEnvironment] = useState<TradovateEnvironment>('demo')
   const [isLoading, setIsLoading] = useState(false)
+  const [failure, setFailure] = useState<ConnectionErrorCode | null>(null)
 
   const handleStartOAuth = useCallback(async () => {
     try {
       setIsLoading(true)
+      setFailure(null)
       tradovateStore.setEnvironment(environment)
-      const result = await initiateTradovateOAuth('default', environment)
+      const result = await initiateTradovateOAuth(environment)
       if (result.error || !result.authUrl || !result.state) {
-        toast.error(t('tradovateSync.error.oauthInit'))
+        const { code } = classifyConnectionError(result.error)
+        captureConnectionFailed('tradovate', 'oauth_start', code, { environment })
+        setFailure(code)
         return
       }
 
@@ -38,12 +44,14 @@ function TradovateConnectView() {
         JSON.stringify({ environment })
       )
       window.location.href = result.authUrl
-    } catch {
-      toast.error(t('tradovateSync.error.oauthInit'))
+    } catch (error) {
+      const { code } = classifyConnectionError(error)
+      captureConnectionFailed('tradovate', 'oauth_start', code, { environment })
+      setFailure(code)
     } finally {
       setIsLoading(false)
     }
-  }, [environment, t, tradovateStore])
+  }, [environment, tradovateStore])
 
   return (
     <div className="flex flex-col space-y-6">
@@ -108,6 +116,7 @@ function TradovateConnectView() {
           {t('tradovateSync.connectAccount')}
         </button>
       </div>
+      {failure && <ConnectionCsvFallback platform="tradovate" code={failure} />}
     </div>
   )
 }
@@ -121,7 +130,6 @@ interface TradovateSyncProps {
 
 export function TradovateSync({
   initialShowAccountsManager = true,
-  setIsOpen: _setIsOpen,
 }: TradovateSyncProps = {}) {
   const t = useI18n()
 

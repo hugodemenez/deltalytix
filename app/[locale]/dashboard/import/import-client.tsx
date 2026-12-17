@@ -17,11 +17,16 @@ export default function ImportCallbackPage() {
   useEffect(() => {
     const params = new URLSearchParams(searchParams.toString());
     // Drop stale result markers from older callback handlers
-    if (!params.has("code")) {
+    if (!params.has("code") && !params.has("error")) {
       router.replace("/dashboard/connections");
       return;
     }
-    router.replace(`/dashboard/connections?${params.toString()}`);
+    const callback = new URLSearchParams();
+    for (const key of ["code", "state", "error"]) {
+      const value = params.get(key);
+      if (value) callback.set(key, value);
+    }
+    router.replace(`/dashboard/connections?${callback.toString()}`);
   }, [router, searchParams]);
 
   return (

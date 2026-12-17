@@ -1,9 +1,9 @@
-import type { IgApiEnvironment } from "./types";
+import { classifyConnectionError, connectionHttpError } from "@/lib/connection-errors";
+import { IgApiError, type IgApiEnvironment } from "./types";
 
 /**
  * IG reports failures as dotted error codes (`error.security.invalid-details`).
- * Map the ones a trader can act on; anything unmapped still surfaces the raw
- * code so support has something to go on.
+ * Map actionable errors to localized keys without surfacing the response body.
  *
  * `error.security.api-key-invalid` is the same code for a mistyped key and for
  * a Live/Demo mismatch — do not lead with environment alone.
@@ -52,5 +52,10 @@ export function mapIgAuthError(
     return { error: "IG_PASSWORD_ENCRYPTION_REQUIRED" };
   }
 
-  return { error: "AUTH_FAILED", errorParams: { reason } };
+  const failure = classifyConnectionError(error);
+  if (failure.code !== "UNKNOWN") return { error: failure.code };
+  if (error instanceof IgApiError && error.status) {
+    return { error: connectionHttpError(error.status) ?? "BROKER_REJECTED" };
+  }
+  return { error: "UNKNOWN" };
 }

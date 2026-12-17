@@ -9,6 +9,7 @@ import { prisma, prismaBase } from '@/lib/prisma'
 import { unstable_cache } from 'next/cache'
 import { defaultLayouts } from '@/lib/default-layouts'
 import { formatTimestamp } from '@/lib/date-utils'
+import { asFileImportPlatform } from '@/lib/import/file-import-events'
 import { normalizeTradeDate } from '@/lib/trades/normalize-trade-date'
 import {
   saveTradesCore,
@@ -42,6 +43,7 @@ export async function saveTradesAction(
   data: Trade[],
   options?: TrustedActor & {
     connectionId?: string | null
+    fileImportPlatform?: string
     backfillCommissions?: boolean
     backfillCommissionKeys?: ReadonlySet<string>
     isBackfillStillValid?: () => Promise<boolean>
@@ -58,6 +60,7 @@ export async function saveTradesAction(
   return saveTradesCore(data, {
     userId,
     connectionId: options?.connectionId,
+    fileImportPlatform: asFileImportPlatform(options?.fileImportPlatform),
     backfillCommissions: allowBackfill ? options?.backfillCommissions : undefined,
     backfillCommissionKeys: allowBackfill ? options?.backfillCommissionKeys : undefined,
     isBackfillStillValid: allowBackfill ? options?.isBackfillStillValid : undefined,
@@ -70,7 +73,7 @@ function getCachedTrades(userId: string, isSubscribed: boolean, page: number, ch
     async () => {
       console.log(`[Cache MISS] Fetching trades for user ${userId}, subscribed: ${isSubscribed}`)
 
-      const query: any = {
+      const query: Prisma.TradeFindManyArgs & { where: Prisma.TradeWhereInput } = {
         where: { userId },
         orderBy: { entryDate: 'desc' },
         skip: (page - 1) * chunkSize,
@@ -107,7 +110,7 @@ export async function getTradesAction(forceRefresh: boolean = false): Promise<Tr
     console.log(`[getTrades] Force refresh - bypassing cache for user ${userId}`)
     updateTag(`trades-${userId}`)
 
-    const query: any = {
+    const query: Prisma.TradeFindManyArgs & { where: Prisma.TradeWhereInput } = {
       where: {
         userId,
       },
@@ -131,7 +134,7 @@ export async function getTradesAction(forceRefresh: boolean = false): Promise<Tr
 
   // Get cached trades
   // Per page
-  const query: any = {
+  const query: { where: Prisma.TradeWhereInput } = {
     where: {
       userId,
     }
@@ -184,7 +187,7 @@ export async function updateTradesAction(tradesIds: string[], update: Partial<Tr
       })
 
       for (const trade of trades) {
-        const updateData: any = {}
+        const updateData: Prisma.TradeUpdateInput = {}
 
         if (update.entryDateOffset !== undefined && update.entryDateOffset !== 0) {
           const entryDate = new Date(trade.entryDate)
@@ -254,7 +257,6 @@ export async function updateTradesAction(tradesIds: string[], update: Partial<Tr
       normalUpdate[field] = normalized
     }
 
-    let result = { count: 0 }
     if (Object.keys(normalUpdate).length > 0) {
       if ('comment' in normalUpdate) {
         const existing = await prismaBase.trade.findMany({
@@ -283,9 +285,8 @@ export async function updateTradesAction(tradesIds: string[], update: Partial<Tr
             'Refusing to overwrite trade.comment: stored value changed concurrently.',
           )
         }
-        result = { count: matched }
       } else {
-        result = await prisma.trade.updateMany({
+        await prisma.trade.updateMany({
           where: { id: { in: tradesIds }, userId },
           data: normalUpdate
         })
@@ -383,7 +384,7 @@ export async function loadDashboardLayoutAction(): Promise<Layouts | null> {
     }
 
     // Safely parse JSON with fallback to empty arrays
-    const parseJsonSafely = (jsonString: any): Widget[] => {
+    const parseJsonSafely = (jsonString: unknown): Widget[] => {
       try {
         return typeof jsonString === 'string' ? JSON.parse(jsonString) : []
       } catch (error) {

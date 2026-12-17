@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import { captureImportStarted, captureImportCompleted, captureImportFailed } from "@/lib/connection-analytics";
+import { asFileImportPlatform, type FileImportError, type FileImportStep } from "@/lib/import/file-import-events";
+import React, { useState, useRef, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { toast } from "sonner";
@@ -23,19 +25,11 @@ import { FormatPreview } from "./components/format-preview";
 import { cn } from "@/lib/utils";
 import { useUserStore } from "@/store/user-store";
 import { useTradesStore } from "@/store/trades-store";
-import { usePdfProcessingStore } from "@/store/pdf-processing-store";
-import PdfUpload from "./ibkr-pdf/pdf-upload";
+import PdfUpload, { type PdfUploadEntry } from "./ibkr-pdf/pdf-upload";
 import PdfProcessing from "./ibkr-pdf/pdf-processing";
 import AtasFileUpload from "./atas/atas-file-upload";
 import { isLocalDashboardAuthBypassEnabled } from "@/lib/local-dashboard-auth";
 import { createTradeWithDefaults } from "@/lib/trade-factory";
-
-type ColumnConfig = {
-  [key: string]: {
-    defaultMapping: string[];
-    required: boolean;
-  };
-};
 
 export type Step =
   | "select-import-type"
@@ -46,6 +40,15 @@ export type Step =
   | "preview-trades"
   | "complete"
   | "process-file";
+
+function getInitialImport(type?: string): { importType: ImportType; step: Step } {
+  if (!type) return { importType: "", step: "select-import-type" };
+  const lookup = (type === "csv-ai" ? "" : type);
+  const platform = platforms.find((entry) => entry.type === lookup)
+    ?? platforms.find((entry) => entry.platformName === type);
+  const step = platform?.steps.find(({ id }) => id !== "select-import-type")?.id;
+  return { importType: platform?.type ?? "", step: step ?? "upload-file" };
+}
 
 export default function ImportButton({
   compact = false,
@@ -76,9 +79,22 @@ export default function ImportButton({
     [isControlled, inline, isOpen, onOpenChange]
   );
 
-  const [step, setStep] = useState<Step>("select-import-type");
-  const [importType, setImportType] = useState<ImportType>("");
-  const [files, setFiles] = useState<File[]>([]);
+  const [step, setStep] = useState<Step>(() => getInitialImport(initialType).step);
+  const [importType, setImportType] = useState<ImportType>(() => getInitialImport(initialType).importType);
+  const [previousOpen, setPreviousOpen] = useState(isOpen);
+  const [previousInitialType, setPreviousInitialType] = useState(initialType);
+
+  if (previousOpen !== isOpen || previousInitialType !== initialType) {
+    setPreviousOpen(isOpen);
+    setPreviousInitialType(initialType);
+    if (isOpen && initialType !== undefined) {
+      const initial = getInitialImport(initialType);
+      setStep(initial.step);
+      setImportType(initial.importType);
+    }
+  }
+  const [pdfEntries, setPdfEntries] = useState<PdfUploadEntry[]>([]);
+  const pdfReady = pdfEntries.length > 0 && pdfEntries.every(({ text }) => Boolean(text));
   const [rawCsvData, setRawCsvData] = useState<string[][]>([]);
   const [csvData, setCsvData] = useState<string[][]>([]);
   const [headers, setHeaders] = useState<string[]>([]);
@@ -90,7 +106,6 @@ export default function ImportButton({
   const [processedTrades, setProcessedTrades] = useState<Partial<Trade>[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const uploadIconRef = useRef<UploadIconHandle>(null);
-  const [text, setText] = useState<string>("");
   const [selectedAccountNumbers, setSelectedAccountNumbers] = useState<string[]>([]);
   const user = useUserStore((state) => state.user);
   const supabaseUser = useUserStore((state) => state.supabaseUser);
@@ -98,49 +113,75 @@ export default function ImportButton({
   const setTradesStore = useTradesStore((state) => state.setTrades);
   const t = useI18n();
 
-  const resolvePlatform = useCallback((type: string) => {
-    if (type === "csv-ai" || type === "") {
-      return platforms.find((p) => p.platformName === "csv-ai");
+  const filePlatform = asFileImportPlatform(importType || "csv-ai");
+  const started = useRef(false);
+  const reportedMappingFailure = useRef(false);
+  const startFileImport = useCallback(() => {
+    if (!filePlatform || started.current) return;
+    started.current = true;
+    captureImportStarted(filePlatform);
+  }, [filePlatform]);
+
+  const reportFailure = useCallback((failureStep: FileImportStep, code: FileImportError) => {
+    if (filePlatform && started.current) captureImportFailed(filePlatform, failureStep, code);
+  }, [filePlatform]);
+
+  const reportPdfParseFailure = useCallback(() => {
+    reportFailure("parse", "PARSE_FAILED");
+  }, [reportFailure]);
+
+  const setFileError = useCallback((next: string | null | ((prev: string | null) => string | null)) => {
+    if (typeof next === "string") {
+      const parsing = step === "upload-file";
+      reportFailure(parsing ? "parse" : "mapping", parsing ? "PARSE_FAILED" : "MAPPING_FAILED");
     }
-    return (
-      platforms.find((p) => p.type === type) ||
-      platforms.find((p) => p.platformName === type)
-    );
-  }, []);
+    setError(next);
+  }, [step, reportFailure]);
 
-  const applyInitialType = useCallback(
-    (type: string | undefined) => {
-      if (!type) {
-        setImportType("");
-        setStep("select-import-type");
-        return;
-      }
-      const platform = resolvePlatform(type);
-      const resolvedType = (platform?.type ?? "") as ImportType;
-      setImportType(resolvedType);
-      const firstFlowStep = platform?.steps.find(
-        (s) => s.id !== "select-import-type"
-      );
-      setStep((firstFlowStep?.id as Step) || "upload-file");
-    },
-    [resolvePlatform]
-  );
-
-  useEffect(() => {
-    if (inline) {
-      applyInitialType(initialType);
+  const setFileProcessorTrades = useCallback((result: React.SetStateAction<Partial<Trade>[]>) => {
+    if (typeof result === "function") {
+      setProcessedTrades(result);
       return;
     }
-    if (!isOpen) return;
-    if (initialType !== undefined) {
-      applyInitialType(initialType);
+    if (csvData.length && result.length === 0 && !reportedMappingFailure.current) {
+      reportedMappingFailure.current = true;
+      reportFailure("mapping", "NO_TRADES");
+    } else if (result.length > 0) {
+      reportedMappingFailure.current = false;
     }
-  }, [inline, isOpen, initialType, applyInitialType]);
+    setProcessedTrades(result);
+  }, [csvData.length, reportFailure]);
+
+  const resetImportState = useCallback(() => {
+    started.current = false;
+    reportedMappingFailure.current = false;
+    setPdfEntries([]);
+    setSelectedAccountNumbers([]);
+    setImportType("");
+    setStep("select-import-type");
+    setRawCsvData([]);
+    setCsvData([]);
+    setHeaders([]);
+    setMappings({});
+    setAccountNumbers([]);
+    setNewAccountNumber("");
+    setProcessedTrades([]);
+    setError(null);
+  }, []);
+
+  const handleSelectType = useCallback((type: React.SetStateAction<ImportType>) => {
+    const next = typeof type === "function" ? type(importType) : type;
+    const normalized = next === "csv-ai" ? "" : next;
+    if (normalized !== importType) {
+      resetImportState();
+      setImportType(normalized);
+    }
+  }, [importType, resetImportState]);
 
   const handleSave = useCallback(async () => {
-    console.log("[ImportButton] First:", processedTrades);
     const bypassEnabled = isLocalDashboardAuthBypassEnabled();
     if (!bypassEnabled && (!user || !supabaseUser)) {
+      reportFailure("save", "USER_NOT_AUTHENTICATED");
       toast.error(t("import.error.auth"), {
         description: t("import.error.authDescription"),
       });
@@ -170,7 +211,6 @@ export default function ImportButton({
         });
       } else {
         for (const accountNumber of accountNumbers) {
-          console.log("[ImportButton] Account number:", accountNumber);
           newTrades = [
             ...newTrades,
             ...tradesToSave.map((trade) => {
@@ -183,10 +223,12 @@ export default function ImportButton({
         }
       }
 
-      console.log("[ImportButton] Saving trades:", newTrades);
-      const result = await saveTradesAction(newTrades);
+      const result = await saveTradesAction(newTrades, { fileImportPlatform: filePlatform });
 
       if (result.error) {
+        const code = result.error === "DATABASE_ERROR" ? "STORAGE_FAILED"
+          : result.error === "INVALID_DATA" ? "NO_TRADES" : result.error;
+        reportFailure("save", code);
         if (result.error === "DUPLICATE_TRADES") {
           toast.error(t("import.error.duplicateTrades"), {
             description: t("import.error.duplicateTradesDescription"),
@@ -211,6 +253,7 @@ export default function ImportButton({
         ...trades.filter((t) => !newIds.has(t.id)),
       ]);
 
+      if (filePlatform) captureImportCompleted(filePlatform, result.numberOfTradesAdded);
       toast.success(t("import.success"), {
         description: t("import.successDescription", {
           numberOfTradesAdded: result.numberOfTradesAdded,
@@ -219,30 +262,19 @@ export default function ImportButton({
       setIsOpen(false);
       resetImportState();
       if (inline) {
-        applyInitialType(initialType);
+        const initial = getInitialImport(initialType);
+        setStep(initial.step);
+        setImportType(initial.importType);
       }
-    } catch (error) {
-      console.error("Error saving trades:", error);
+    } catch {
+      reportFailure("save", "STORAGE_FAILED");
       toast.error(t("import.error.failed"), {
         description: t("import.error.failedDescription"),
       });
     } finally {
       setIsSaving(false);
     }
-  }, [processedTrades, accountNumbers, selectedAccountNumbers, importType, user, supabaseUser, t, setIsOpen, setTradesStore, trades, inline, initialType, applyInitialType]);
-
-  const resetImportState = () => {
-    setImportType("");
-    setStep("select-import-type");
-    setRawCsvData([]);
-    setCsvData([]);
-    setHeaders([]);
-    setMappings({});
-    setAccountNumbers([]);
-    setNewAccountNumber("");
-    setProcessedTrades([]);
-    setError(null);
-  };
+  }, [filePlatform, reportFailure, processedTrades, accountNumbers, selectedAccountNumbers, importType, user, supabaseUser, t, setIsOpen, setTradesStore, trades, inline, initialType, resetImportState]);
 
   const handleNextStep = useCallback(async () => {
     const platform =
@@ -254,11 +286,10 @@ export default function ImportButton({
     if (currentStepIndex === -1) return;
 
     // Handle PDF upload step
-    if (step === "upload-file" && importType === "pdf") {
-      if (files.length === 0) {
-        setError(t("import.errors.noFilesSelected"));
-        return;
-      }
+    if (step === "upload-file" && importType === "ibkr-pdf-import") {
+      if (!pdfReady) return;
+      setProcessedTrades([]);
+      setError(null);
       setStep("process-file");
       return;
     }
@@ -274,7 +305,7 @@ export default function ImportButton({
     }
 
     setStep(nextStep.id);
-  }, [step, importType, files, t, handleSave]);
+  }, [step, importType, pdfReady, handleSave]);
 
   const handleBackStep = () => {
     const platform =
@@ -309,14 +340,14 @@ export default function ImportButton({
         <div className="flex flex-col gap-4 h-full">
           <Component
             selectedType={importType}
-            setSelectedType={setImportType}
+            setSelectedType={handleSelectType}
             setIsOpen={setIsOpen}
           />
         </div>
       );
     }
     if (Component === PdfUpload) {
-      return <Component setText={setText} setFiles={setFiles} />;
+      return <Component entries={pdfEntries} setEntries={setPdfEntries} onStart={startFileImport} onParseFailure={reportPdfParseFailure} />;
     }
 
     if (Component === FileUpload) {
@@ -327,7 +358,8 @@ export default function ImportButton({
           setCsvData={setCsvData}
           setHeaders={setHeaders}
           setStep={setStep}
-          setError={setError}
+          setError={setFileError}
+          onStart={startFileImport}
         />
       );
     }
@@ -340,7 +372,8 @@ export default function ImportButton({
           setCsvData={setCsvData}
           setHeaders={setHeaders}
           setStep={setStep}
-          setError={setError}
+          setError={setFileError}
+          onStart={startFileImport}
         />
       );
     }
@@ -351,7 +384,7 @@ export default function ImportButton({
           rawCsvData={rawCsvData}
           setCsvData={setCsvData}
           setHeaders={setHeaders}
-          setError={setError}
+          setError={setFileError}
         />
       );
     }
@@ -388,12 +421,12 @@ export default function ImportButton({
       return (
         <Component
           trades={csvData}
-          processedTrades={processedTrades}
           setProcessedTrades={setProcessedTrades}
           setIsLoading={setIsLoading}
           isLoading={isLoading}
           headers={headers}
           mappings={mappings}
+          onFailure={reportFailure}
         />
       );
     }
@@ -401,11 +434,10 @@ export default function ImportButton({
     if (Component === PdfProcessing) {
       return (
         <Component
-          setError={setError}
-          setStep={setStep}
+          onFailure={reportPdfParseFailure}
           processedTrades={processedTrades}
           setProcessedTrades={setProcessedTrades}
-          extractedText={text}
+          entries={pdfEntries}
           userId={user?.id || ""}
         />
       );
@@ -421,7 +453,7 @@ export default function ImportButton({
           csvData={csvData}
           headers={headers}
           processedTrades={processedTrades}
-          setProcessedTrades={setProcessedTrades}
+          setProcessedTrades={setFileProcessorTrades}
           accountNumbers={accountNumbers}
           selectedAccountNumbers={selectedAccountNumbers}
           setSelectedAccountNumbers={setSelectedAccountNumbers}
@@ -453,7 +485,8 @@ export default function ImportButton({
       return true;
 
     // PDF upload step
-    if (currentStep.component === PdfUpload && text.length === 0) return true;
+    if (currentStep.component === PdfUpload && !pdfReady) return true;
+    if (currentStep.component === PdfProcessing && processedTrades.length === 0) return true;
 
     // Account selection for Tradovate
     if (

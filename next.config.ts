@@ -139,6 +139,13 @@ const nextConfig: NextConfig = {
     'docx',
     'sharp',
   ],
+  logging: {
+    // Server Function arguments can contain broker credentials and OAuth codes.
+    serverFunctions: false,
+    incomingRequests: {
+      ignore: [/\/dashboard\/(?:connections|import)\?.*(?:code|state|error|error_description|reason)=/],
+    },
+  },
   typescript: {
     // Keep full checking in `bun run typecheck`; do not duplicate it inside `next build`.
     ignoreBuildErrors: true,

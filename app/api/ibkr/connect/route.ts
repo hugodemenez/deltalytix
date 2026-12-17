@@ -1,37 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { connectIbkrFlexAccount } from '@/app/[locale]/dashboard/components/import/ibkr/sync/actions'
+import { jsonError } from '@/lib/api/json-error'
+import { classifyConnectionError } from '@/lib/connection-errors'
 import { IbkrErrorCode } from '@/lib/ibkr-flex-errors'
 
-/**
- * Connecting validates the credentials against the live Flex service, which
- * involves waiting for IBKR to generate the report, so this needs more than the
- * default execution budget.
- */
+/** Flex may take several polling requests to finish generating the report. */
 export const maxDuration = 60
 
 export async function POST(request: NextRequest) {
+  const body = await request.json().catch(() => null)
+  const input = typeof body?.input === 'string' ? body.input : ''
+
   try {
-    const body = await request.json()
-    const input = typeof body?.input === 'string' ? body.input : ''
-
-    if (!input.trim()) {
-      return NextResponse.json(
-        { success: false, message: IbkrErrorCode.CREDENTIALS_REQUIRED },
-        { status: 400 },
-      )
-    }
-
     const result = await connectIbkrFlexAccount(input)
 
     if (!result.success) {
-      return NextResponse.json(
-        { success: false, message: result.error, errorParams: result.errorParams },
-        { status: 400 },
-      )
+      return jsonError({
+        code: result.connectionCode === 'STORAGE_FAILED' ? 'internal_error' : 'bad_request',
+        message: result.error ?? IbkrErrorCode.UNKNOWN,
+        hint: 'Check the Flex Query settings or import a statement.',
+        details: [
+          { field: 'connection_code', message: result.connectionCode ?? 'UNKNOWN' },
+          ...Object.entries(result.errorParams ?? {}).map(([field, value]) => ({ field, message: String(value) })),
+        ],
+        request,
+      })
     }
 
-    // The connection can be stored successfully and still carry an error from
-    // the import that followed it, so `message` rides along with success.
     return NextResponse.json({
       success: true,
       accountId: result.accountId,
@@ -39,13 +34,17 @@ export async function POST(request: NextRequest) {
       savedCount: result.savedCount ?? 0,
       tradesCount: result.tradesCount ?? 0,
       message: result.error,
+      connectionCode: result.connectionCode,
       errorParams: result.errorParams,
     })
   } catch (error) {
-    console.error('Error connecting IBKR Flex account:', error)
-    return NextResponse.json(
-      { success: false, message: IbkrErrorCode.UNKNOWN },
-      { status: 500 },
-    )
+    const failure = classifyConnectionError(error)
+    console.error(`IBKR connection failed errorCode=${failure.code} upstreamCode=${failure.upstreamCode}`)
+    return jsonError({
+      code: 'internal_error',
+      message: IbkrErrorCode.UNKNOWN,
+      hint: 'Try connecting again or import a statement.',
+      request,
+    })
   }
 }

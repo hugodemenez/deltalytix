@@ -13,6 +13,7 @@ import { platforms } from './config/platforms'
 import { Step } from './import-button'
 
 interface FileUploadProps {
+  onStart: () => void
   importType: ImportType
   setRawCsvData: React.Dispatch<React.SetStateAction<string[][]>>
   setCsvData: React.Dispatch<React.SetStateAction<string[][]>>
@@ -22,6 +23,7 @@ interface FileUploadProps {
 }
 
 export default function FileUpload({
+  onStart,
   importType,
   setRawCsvData,
   setCsvData,
@@ -45,7 +47,13 @@ export default function FileUpload({
         Papa.parse(file, {
           delimiter,
           complete: (result) => {
-            if (result.data && Array.isArray(result.data) && result.data.length > 0) {
+            if (result.errors.some(({ code }) => code === 'MissingQuotes')) {
+              reject(new Error("The CSV file contains an unterminated quoted field."))
+              return
+            }
+            if (Array.isArray(result.data) && result.data.some((row) =>
+              Array.isArray(row) && row.some((value) => typeof value === 'string' && value.trim()),
+            )) {
               setParsedFiles(prevFiles => {
                 const newFiles = [...prevFiles]
                 newFiles[index] = result.data as string[][]
@@ -70,6 +78,7 @@ export default function FileUpload({
   }, [importType, setError])
 
   const onDrop = useCallback((acceptedFiles: File[]) => {
+    if (acceptedFiles.length > 0) onStart()
     setUploadedFiles(prevFiles => [...prevFiles, ...acceptedFiles])
     acceptedFiles.forEach((file, index) => {
       const totalIndex = uploadedFiles.length + index
@@ -83,7 +92,7 @@ export default function FileUpload({
           setUploadProgress(prev => ({ ...prev, [file.name]: 0 }))
         })
     })
-  }, [processFile, setError, uploadedFiles.length])
+  }, [onStart, processFile, setError, uploadedFiles.length])
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop })
 
@@ -124,7 +133,6 @@ export default function FileUpload({
         }
       })
 
-      console.log(headers, concatenatedData)
       setRawCsvData([headers, ...concatenatedData])
       setCsvData(concatenatedData)
       setHeaders(headers)

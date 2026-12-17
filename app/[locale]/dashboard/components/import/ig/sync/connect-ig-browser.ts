@@ -1,3 +1,4 @@
+import { classifyConnectionError, type ConnectionStep } from '@/lib/connection-errors';
 import { sanitizeIgApiKey } from "@/lib/ig-api/api-key";
 import {
   createIgSession,
@@ -33,6 +34,7 @@ export async function connectIgFromBrowser(params: {
     return { error: "IG_IDENTIFIER_INVALID" };
   }
 
+  let step: ConnectionStep = "credentials_submit";
   try {
     const session = await createIgSession({
       identifier: trimmedIdentifier,
@@ -41,6 +43,7 @@ export async function connectIgFromBrowser(params: {
       environment: params.environment,
     });
 
+    step = "account_fetch";
     let accounts: IgApiAccount[] = session.accounts;
     if (accounts.length === 0) {
       accounts = await listIgAccounts({
@@ -51,17 +54,20 @@ export async function connectIgFromBrowser(params: {
     }
 
     if (accounts.length === 0) {
-      return { error: "NO_ACCOUNTS" };
+      return { error: "NO_ACCOUNTS", step };
     }
 
-    return saveIgConnection({
+    step = "storage";
+    const result = await saveIgConnection({
       identifier: trimmedIdentifier,
       password: params.password,
       apiKey: trimmedApiKey,
       environment: params.environment,
       accounts,
     });
+    return result.success ? result : { ...result, step };
   } catch (error) {
-    return mapIgAuthError(error, params.environment);
+    if (step === "storage") return { error: classifyConnectionError(error).code, step };
+    return { ...mapIgAuthError(error, params.environment), step };
   }
 }

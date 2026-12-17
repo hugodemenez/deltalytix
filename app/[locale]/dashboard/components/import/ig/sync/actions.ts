@@ -1,5 +1,6 @@
 "use server";
 
+import { classifyConnectionError } from "@/lib/connection-errors";
 import { createClient, getUserId } from "@/server/auth";
 import { saveTradesAction } from "@/server/database";
 import { prisma } from "@/lib/prisma";
@@ -16,7 +17,6 @@ import { createTradeWithDefaults } from "@/lib/trade-factory";
 import { generateDeterministicTradeId } from "@/lib/trade-id-utils";
 import type { IgApiAccount, IgApiEnvironment, IgApiTransaction } from "@/lib/ig-api/client";
 import {
-  igApiKeyFingerprint,
   sanitizeIgApiKey,
 } from "@/lib/ig-api/api-key";
 import { mapIgAuthError } from "@/lib/ig-api/errors";
@@ -79,32 +79,37 @@ async function persistIgCredentials(
   userId: string,
   tokenJson: string,
   externalId: string,
+  accountIds: string[] = [],
 ) {
   const encryptedToken = encryptConnectionToken(tokenJson);
 
-  const connection = await prisma.connection.upsert({
-    where: {
-      userId_service_externalId: {
+  const connection = await prisma.$transaction(async (tx) => {
+    const row = await tx.connection.upsert({
+      where: {
+        userId_service_externalId: {
+          userId,
+          service: SERVICE,
+          externalId,
+        },
+      },
+      update: {
+        token: encryptedToken,
+        lastSyncedAt: new Date(),
+        environment: (JSON.parse(tokenJson) as IgStoredCredentials).environment,
+        includedFeeTypes: undefined,
+      },
+      create: {
         userId,
         service: SERVICE,
         externalId,
+        token: encryptedToken,
+        lastSyncedAt: new Date(),
+        environment: (JSON.parse(tokenJson) as IgStoredCredentials).environment,
+        dailySyncTime: defaultDailySyncTime(),
       },
-    },
-    update: {
-      token: encryptedToken,
-      lastSyncedAt: new Date(),
-      environment: (JSON.parse(tokenJson) as IgStoredCredentials).environment,
-      includedFeeTypes: undefined,
-    },
-    create: {
-      userId,
-      service: SERVICE,
-      externalId,
-      token: encryptedToken,
-      lastSyncedAt: new Date(),
-      environment: (JSON.parse(tokenJson) as IgStoredCredentials).environment,
-      dailySyncTime: defaultDailySyncTime(),
-    },
+    });
+    await upsertAccountsForNumbers(userId, accountIds, row.id, tx);
+    return row;
   });
 
   await invalidateConnectionsPageCache(userId);
@@ -124,7 +129,7 @@ export async function saveIgConnection(params: {
   environment: IgApiEnvironment;
   accounts: IgApiAccount[];
 }): Promise<IgActionResult> {
-  const environment = params.environment;
+  const environment = params.environment === "demo" ? "demo" : "live";
   try {
     const userId = await getUserId();
     if (!userId) {
@@ -163,7 +168,7 @@ export async function saveIgConnection(params: {
     );
 
     logger.info(
-      `Saving IG connection ${trimmedIdentifier} on ${environment} (apiKey ${igApiKeyFingerprint(trimmedApiKey)}, accounts=${accountIds.length})`,
+      `Saving IG connection on ${environment} (accounts=${accountIds.length})`,
     );
 
     const stored: IgStoredCredentials = {
@@ -175,14 +180,12 @@ export async function saveIgConnection(params: {
       accountNames,
     };
 
-    const connection = await persistIgCredentials(
+    await persistIgCredentials(
       userId,
       JSON.stringify(stored),
       trimmedIdentifier,
+      accountIds,
     );
-
-    await upsertAccountsForNumbers(userId, accountIds, connection.id);
-    await invalidateConnectionsPageCache(userId);
 
     return {
       success: true,
@@ -190,8 +193,9 @@ export async function saveIgConnection(params: {
       message: "Connected",
     };
   } catch (error) {
-    logger.error("saveIgConnection failed", error);
-    return mapIgAuthError(error, environment);
+    const failure = classifyConnectionError(error, "storage");
+    logger.warn(`saveIgConnection failed errorCode=${failure.code} upstreamCode=${failure.upstreamCode} environment=${environment}`);
+    return { error: failure.code, step: "storage" };
   }
 }
 
@@ -218,11 +222,7 @@ export async function authenticateIg(
     "authenticateIg called without browser-fetched accounts — refusing server-side IG login",
   );
   return {
-    error: "AUTH_FAILED",
-    errorParams: {
-      reason:
-        "IG login must run in the browser (same path as API Companion). Refresh and try again.",
-    },
+    error: "IG_BROWSER_LOGIN_REQUIRED",
   };
 }
 
@@ -619,7 +619,7 @@ export async function getIgTrades(
     // Stored credentials go stale (password changed, key revoked). Say which,
     // rather than "try again in a few minutes" on something retrying cannot fix.
     const mapped = mapIgAuthError(error, environment);
-    if (mapped.error !== "AUTH_FAILED") {
+    if (mapped.error !== "UNKNOWN") {
       return { error: mapped.error, errorParams: mapped.errorParams, syncStats };
     }
     return {

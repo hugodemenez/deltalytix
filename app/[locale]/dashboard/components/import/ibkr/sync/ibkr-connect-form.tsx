@@ -6,9 +6,12 @@ import { useI18n } from '@/locales/client'
 import { useData } from '@/context/data-provider'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { showToastWithCopy } from '@/lib/toast-copy'
 import { getIbkrErrorToastContent } from '@/lib/ibkr-client-messages'
-import { captureConnectionCreated } from '@/lib/connection-analytics'
+import { captureConnectionFailed } from '@/lib/connection-analytics'
+import { asConnectionErrorCode, classifyConnectionError, type ConnectionErrorCode } from '@/lib/connection-errors'
+import type { ApiErrorBody } from '@/lib/api/json-error'
+import { IbkrErrorCode } from '@/lib/ibkr-flex-errors'
+import { ConnectionCsvFallback } from '../../components/connection-csv-fallback'
 import { parseIbkrCredentialsInput } from '@/lib/ibkr-flex-credentials'
 import { useIbkrSyncContext } from '@/context/ibkr-sync-context'
 import { IbkrSetupGuide } from './ibkr-setup-guide'
@@ -62,6 +65,7 @@ export function IbkrConnectForm({
 
   const [pastedCredentials, setPastedCredentials] = useState('')
   const [isConnecting, setIsConnecting] = useState(false)
+  const [failure, setFailure] = useState<{ code: ConnectionErrorCode; message?: string } | null>(null)
   const [preview, setPreview] = useState<{
     accountId: string
     stats: IbkrSyncStats
@@ -79,6 +83,7 @@ export function IbkrConnectForm({
   const handleConnect = useCallback(async () => {
     setIsConnecting(true)
     setPreview(null)
+    setFailure(null)
 
     try {
       const response = await fetch('/api/ibkr/connect', {
@@ -89,24 +94,16 @@ export function IbkrConnectForm({
       const payload = await response.json()
 
       if (!response.ok || !payload?.success) {
-        const { title, description } = getIbkrErrorToastContent(
-          t,
-          payload?.message,
-          payload?.errorParams,
-        )
-        showToastWithCopy('error', title, { description, copyLabel: t('common.copy') })
+        const error = (payload as ApiErrorBody | null)?.error
+        const code = asConnectionErrorCode(error?.details?.find(({ field }) => field === 'connection_code')?.message) ?? 'UNKNOWN'
+        const params = Object.fromEntries((error?.details ?? []).map(({ field, message }) => [field, message]))
+        const { title } = getIbkrErrorToastContent(t, error?.message, params)
+        setFailure({ code, message: error?.message && error.message !== IbkrErrorCode.UNKNOWN ? title : undefined })
         return
       }
 
-      // Connecting already imported the statement, so surface a save failure
-      // here rather than pretending the import succeeded.
       if (payload.message) {
-        const { title, description } = getIbkrErrorToastContent(
-          t,
-          payload.message,
-          payload.errorParams,
-        )
-        showToastWithCopy('error', title, { description, copyLabel: t('common.copy') })
+        setFailure({ code: asConnectionErrorCode(payload.connectionCode) ?? 'STORAGE_FAILED' })
       }
 
       // Stay on the form and show what IBKR returned: the counts are the proof
@@ -116,13 +113,11 @@ export function IbkrConnectForm({
         stats: payload.stats as IbkrSyncStats,
         savedCount: payload.savedCount ?? 0,
       })
-      captureConnectionCreated('ibkr')
-      await loadAccounts()
-      await refreshTradesOnly({ force: false })
+      await Promise.allSettled([loadAccounts(), refreshTradesOnly({ force: false })])
     } catch (error) {
-      console.error('IBKR connect error:', error)
-      const { title, description } = getIbkrErrorToastContent(t, 'UNKNOWN')
-      showToastWithCopy('error', title, { description, copyLabel: t('common.copy') })
+      const { code } = classifyConnectionError(error)
+      captureConnectionFailed('ibkr', 'credentials_submit', code)
+      setFailure({ code })
     } finally {
       setIsConnecting(false)
     }
@@ -133,6 +128,7 @@ export function IbkrConnectForm({
     const { accountId } = preview
     setPastedCredentials('')
     setPreview(null)
+    setFailure(null)
     onConnected?.(accountId)
   }, [preview, onConnected])
 
@@ -145,14 +141,16 @@ export function IbkrConnectForm({
             <Check className="h-4 w-4 text-green-600 dark:text-green-500" aria-hidden="true" />
             {t('ibkrSync.connect.verifiedTitle')}
           </p>
-          <p className="text-sm leading-relaxed text-black/55 dark:text-white/55">
-            {savedCount > 0
+          {!failure && (
+            <p className="text-sm leading-relaxed text-black/55 dark:text-white/55">
+              {savedCount > 0
               ? t('ibkrSync.connect.importedTrades', {
                   savedCount,
                   tradesCount: stats.matchedTrades,
                 })
-              : t('ibkrSync.connect.nothingNew', { tradesCount: stats.matchedTrades })}
-          </p>
+                : t('ibkrSync.connect.nothingNew', { tradesCount: stats.matchedTrades })}
+            </p>
+          )}
           {stats.accountIds.length > 0 && (
             <p className="font-mono text-xs text-black/55 dark:text-white/55">
               {stats.accountIds.join(', ')}
@@ -173,6 +171,7 @@ export function IbkrConnectForm({
             </p>
           )}
         </div>
+        {failure && <ConnectionCsvFallback platform="ibkr" {...failure} />}
         <button type="button" className={primaryButtonClassName} onClick={handleDone}>
           {t('ibkrSync.connect.done')}
         </button>
@@ -240,6 +239,7 @@ export function IbkrConnectForm({
           t('ibkrSync.connect.verifyAndConnect')
         )}
       </button>
+      {failure && <ConnectionCsvFallback platform="ibkr" {...failure} />}
     </form>
   )
 }

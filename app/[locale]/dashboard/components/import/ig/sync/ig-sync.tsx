@@ -13,7 +13,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ThemeAwareLogo } from "@/components/monochrome-logo";
-import { captureConnectionCreated } from "@/lib/connection-analytics";
+import { captureConnectionCreated, captureConnectionFailed } from "@/lib/connection-analytics";
+import { classifyConnectionError, type ConnectionErrorCode } from "@/lib/connection-errors";
+import { ConnectionCsvFallback } from "../../components/connection-csv-fallback";
 import { useIgSyncContext } from "@/context/ig-sync-context";
 import { toast } from "sonner";
 import { connectIgFromBrowser } from "./connect-ig-browser";
@@ -41,6 +43,7 @@ function IgConnectView({
   initialUsername?: string;
 }) {
   const t = useI18n();
+  const [failure, setFailure] = useState<{ code: ConnectionErrorCode; message?: string } | null>(null);
   const { loadAccounts, performSyncForAccount } = useIgSyncContext();
   const [identifier, setIdentifier] = useState(initialUsername ?? "");
   const [password, setPassword] = useState("");
@@ -55,6 +58,7 @@ function IgConnectView({
     }
 
     const connectedIdentifier = identifier.trim();
+    setFailure(null);
     try {
       setIsLoading(true);
       const result = await connectIgFromBrowser({
@@ -69,25 +73,24 @@ function IgConnectView({
           key: string,
           params?: Record<string, string | number>,
         ) => string;
-        toast.error(
-          translate(`igSync.errors.${result.error}`, {
-            ...(result.errorParams ?? {}),
-          }),
-        );
+        const { code } = classifyConnectionError(result.error);
+        captureConnectionFailed("ig", result.step ?? "credentials_submit", code, { environment });
+        setFailure({ code, message: translate(`igSync.errors.${result.error}`, result.errorParams) });
         return;
       }
 
       toast.success(t("igSync.connected"));
-      captureConnectionCreated("ig");
+      captureConnectionCreated("ig", "storage", { environment });
       setIdentifier("");
       setPassword("");
       setApiKey("");
-      await loadAccounts();
+      await Promise.allSettled([loadAccounts()]);
       onConnected?.();
       void performSyncForAccount(connectedIdentifier);
     } catch (error) {
-      console.error("IG connect error:", error);
-      toast.error(t("igSync.error.authFailed"));
+      const { code } = classifyConnectionError(error);
+      captureConnectionFailed("ig", "credentials_submit", code, { environment });
+      setFailure({ code });
     } finally {
       setIsLoading(false);
     }
@@ -222,6 +225,7 @@ function IgConnectView({
       </button>
 
       <IgFaq />
+      {failure && <ConnectionCsvFallback platform="ig" {...failure} />}
     </form>
   );
 }
@@ -237,7 +241,6 @@ export function IgSync({
   initialShowAccountsManager = true,
   initialUsername,
   onConnected,
-  setIsOpen: _setIsOpen,
 }: IgSyncProps = {}) {
   const t = useI18n();
 

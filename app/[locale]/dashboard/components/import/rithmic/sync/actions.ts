@@ -1,4 +1,6 @@
 'use server'
+import { classifyConnectionError, ConnectionError } from '@/lib/connection-errors'
+import { captureServerConnection } from '@/lib/connection-analytics-server'
 import { prisma } from "@/lib/prisma"
 import { getUserId } from "@/server/auth"
 import { Connection } from "@/prisma/generated/prisma/client"
@@ -44,74 +46,87 @@ export async function setRithmicSynchronization(
     accountNumbers?: string[]
   }
 ) {
-  console.log('SETTING RITHMIC SYNCHRONIZATION')
   const userId = await getUserId()
   const service = synchronization.service || 'rithmic'
   const externalId = synchronization.externalId || synchronization.accountId || ''
-  const encryptedToken =
-    synchronization.token !== undefined
-      ? encryptConnectionToken(synchronization.token)
-      : undefined
-  const existingConnection = await prisma.connection.findUnique({
-    where: {
-      userId_service_externalId: { userId, service, externalId },
-    },
-    select: { id: true },
-  })
-  const connection = await prisma.connection.upsert({
-    where: { 
-      userId_service_externalId: {
-        userId: userId,
-        service,
-        externalId,
+  try {
+    const encryptedToken =
+      synchronization.token !== undefined
+        ? encryptConnectionToken(synchronization.token)
+        : undefined
+    const { connection, isNew } = await prisma.$transaction(async (tx) => {
+      const existingConnection = await tx.connection.findUnique({
+        where: {
+          userId_service_externalId: { userId, service, externalId },
+        },
+        select: { id: true },
+      })
+      const connection = await tx.connection.upsert({
+        where: {
+          userId_service_externalId: {
+            userId: userId,
+            service,
+            externalId,
+          }
+        },
+        update: {
+          service,
+          externalId,
+          lastSyncedAt: synchronization.lastSyncedAt || new Date(),
+          ...(encryptedToken !== undefined ? { token: encryptedToken } : {}),
+          tokenExpiresAt: synchronization.tokenExpiresAt,
+          dailySyncTime: synchronization.dailySyncTime,
+          environment: synchronization.environment,
+          userId: userId,
+          includedFeeTypes: undefined, // Rithmic has no fee differentiator
+        },
+        create: {
+          service,
+          externalId,
+          lastSyncedAt: synchronization.lastSyncedAt || new Date(),
+          token: encryptedToken ?? null,
+          tokenExpiresAt: synchronization.tokenExpiresAt,
+          dailySyncTime: synchronization.dailySyncTime,
+          environment: synchronization.environment || 'demo',
+          userId: userId,
+          includedFeeTypes: undefined, // Rithmic has no fee differentiator
+        },
+        // This action is called from the client; never send the row back wholesale
+        // or the encrypted token crosses the boundary with it.
+        select: { id: true },
+      })
+
+      const accountNumbers = sanitizeAccountNumbers(synchronization.accountNumbers)
+      if (accountNumbers.length > 0) {
+        await upsertAccountsForNumbers(userId, accountNumbers, connection.id, tx)
       }
-    },
-    update: {
-      service,
-      externalId,
-      lastSyncedAt: synchronization.lastSyncedAt || new Date(),
-      ...(encryptedToken !== undefined ? { token: encryptedToken } : {}),
-      tokenExpiresAt: synchronization.tokenExpiresAt,
-      dailySyncTime: synchronization.dailySyncTime,
-      environment: synchronization.environment,
-      userId: userId,
-      includedFeeTypes: undefined, // Rithmic has no fee differentiator
-    },
-    create: {
-      service,
-      externalId,
-      lastSyncedAt: synchronization.lastSyncedAt || new Date(),
-      token: encryptedToken ?? null,
-      tokenExpiresAt: synchronization.tokenExpiresAt,
-      dailySyncTime: synchronization.dailySyncTime,
-      environment: synchronization.environment || 'demo',
-      userId: userId,
-      includedFeeTypes: undefined, // Rithmic has no fee differentiator
-    },
-    // This action is called from the client; never send the row back wholesale
-    // or the encrypted token crosses the boundary with it.
-    select: { id: true },
-  })
 
-  const accountNumbers = sanitizeAccountNumbers(synchronization.accountNumbers)
-  if (accountNumbers.length > 0) {
-    await upsertAccountsForNumbers(userId, accountNumbers, connection.id)
-  }
-
-  await invalidateConnectionsPageCache(userId)
-
-  if (!existingConnection) {
-    await capturePostHogEvent({
-      distinctId: userId,
-      event: 'integration_connected',
-      properties: {
-        integration: service,
-        is_first_connection: true,
-      },
+      return { connection, isNew: !existingConnection }
     })
-  }
 
-  return connection
+    await invalidateConnectionsPageCache(userId)
+
+    if (isNew) {
+      await capturePostHogEvent({
+        distinctId: userId,
+        event: 'integration_connected',
+        properties: {
+          integration: service,
+          is_first_connection: true,
+        },
+      })
+    }
+
+    if (service === 'rithmic') await captureServerConnection(userId, 'rithmic', 'storage')
+    return connection
+  } catch (error) {
+    const failure = classifyConnectionError(error, 'storage')
+    console.warn(`[RITHMIC] Storage failed errorCode=${failure.code} upstreamCode=${failure.upstreamCode}`)
+    if (service === 'rithmic') {
+      await captureServerConnection(userId, 'rithmic', 'storage', undefined, failure.code)
+    }
+    throw new ConnectionError(failure.code, failure.upstreamCode, 'storage')
+  }
 }
 
 export async function removeRithmicSynchronization(accountId: string) {
