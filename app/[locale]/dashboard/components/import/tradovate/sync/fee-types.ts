@@ -197,3 +197,165 @@ export function tradovateConnectionRowControls(service: string): {
   }
   return { showFeeSettings: true, feeSettingsOpens: 'fee-config' }
 }
+
+/** Stored per-trade sums of each Tradovate fee line (both fill-pair legs). */
+export type TradovateFeeBreakdown = Partial<Record<TradovateFeeTypeKey, number>>
+
+export function pickPresentFeeAmounts(
+  fee: TradovateFillFeeAmounts | null | undefined,
+): TradovateFeeBreakdown {
+  const out: TradovateFeeBreakdown = {}
+  if (!fee) return out
+  for (const key of TRADOVATE_FEE_TYPE_KEYS) {
+    const value = fee[key]
+    if (value != null && Number.isFinite(Number(value))) {
+      out[key] = Number(value)
+    }
+  }
+  return out
+}
+
+export function scaleFeeAmounts(
+  amounts: TradovateFeeBreakdown,
+  fillQty: number,
+  pairQty: number,
+): TradovateFeeBreakdown {
+  const qty = fillQty > 0 ? fillQty : 1
+  const out: TradovateFeeBreakdown = {}
+  for (const key of TRADOVATE_FEE_TYPE_KEYS) {
+    const value = amounts[key]
+    if (value == null) continue
+    out[key] = (value / qty) * pairQty
+  }
+  return out
+}
+
+export function sumTradovateFeeBreakdown(
+  buy: TradovateFeeBreakdown,
+  sell: TradovateFeeBreakdown,
+): TradovateFeeBreakdown {
+  const out: TradovateFeeBreakdown = {}
+  for (const key of TRADOVATE_FEE_TYPE_KEYS) {
+    const buyValue = buy[key]
+    const sellValue = sell[key]
+    if (buyValue == null || sellValue == null) continue
+    if (!Number.isFinite(buyValue) || !Number.isFinite(sellValue)) continue
+    // Keep full precision so the selected total can be rounded once,
+    // matching sync (which rounds only the final commission).
+    out[key] = buyValue + sellValue
+  }
+  return out
+}
+
+export function buildTradovateFeeBreakdown(params: {
+  buy: TradovateFillFeeAmounts | null | undefined
+  buyFillQty: number
+  sell: TradovateFillFeeAmounts | null | undefined
+  sellFillQty: number
+  pairQty: number
+}): TradovateFeeBreakdown | null {
+  const summed = sumTradovateFeeBreakdown(
+    scaleFeeAmounts(
+      pickPresentFeeAmounts(params.buy),
+      params.buyFillQty,
+      params.pairQty,
+    ),
+    scaleFeeAmounts(
+      pickPresentFeeAmounts(params.sell),
+      params.sellFillQty,
+      params.pairQty,
+    ),
+  )
+  return Object.keys(summed).length > 0 ? summed : null
+}
+
+export function parseTradovateFeeBreakdown(
+  value: unknown,
+): TradovateFeeBreakdown | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const out: TradovateFeeBreakdown = {}
+  const record = value as Record<string, unknown>
+  for (const key of TRADOVATE_FEE_TYPE_KEYS) {
+    const raw = record[key]
+    if (raw == null || raw === '') continue
+    const amount = typeof raw === 'number' ? raw : Number(raw)
+    if (Number.isFinite(amount)) out[key] = amount
+  }
+  return Object.keys(out).length > 0 ? out : null
+}
+
+/**
+ * Merge a newly fetched breakdown into a stored one. Incoming keys overwrite,
+ * but a partial fetch must never drop keys that were already stored.
+ */
+export function mergeTradovateFeeBreakdowns(
+  existing: TradovateFeeBreakdown | null | undefined,
+  incoming: TradovateFeeBreakdown | null | undefined,
+): TradovateFeeBreakdown | null {
+  const hasIncoming = incoming != null && Object.keys(incoming).length > 0
+  const hasExisting = existing != null && Object.keys(existing).length > 0
+  if (!hasIncoming) return hasExisting ? { ...existing } : null
+  if (!hasExisting) return { ...incoming }
+  return { ...existing, ...incoming }
+}
+
+export function tradovateFeeBreakdownsEqual(
+  a: TradovateFeeBreakdown | null | undefined,
+  b: TradovateFeeBreakdown | null | undefined,
+): boolean {
+  const left = a ?? {}
+  const right = b ?? {}
+  return TRADOVATE_FEE_TYPE_KEYS.every((key) => {
+    const leftValue = left[key]
+    const rightValue = right[key]
+    if (leftValue == null && rightValue == null) return true
+    if (leftValue == null || rightValue == null) return false
+    return leftValue === rightValue
+  })
+}
+
+export function tradovateFeeSelectionIsEmpty(
+  includedFeeTypes: TradovateIncludedFeeTypes | boolean,
+): boolean {
+  const resolved = resolveTradovateIncludedFeeTypes(includedFeeTypes)
+  const types =
+    resolved === true
+      ? ALL_INCLUDED_FEE_TYPES
+      : resolved === false
+        ? DEFAULT_INCLUDED_FEE_TYPES
+        : resolved
+  return !TRADOVATE_FEE_TYPE_KEYS.some((key) => types[key])
+}
+
+/**
+ * Sum of the currently selected fee lines. Returns null when the stored
+ * breakdown is missing any enabled line, so callers keep the current commission.
+ * An empty selection totals 0 only when every known fee line is stored, so
+ * a later settings change can restore the total. A missing or partial
+ * breakdown stays null so historical commissions are not erased.
+ */
+export function commissionFromFeeBreakdown(
+  breakdown: TradovateFeeBreakdown | null | undefined,
+  includedFeeTypes: TradovateIncludedFeeTypes | boolean,
+): number | null {
+  if (tradovateFeeSelectionIsEmpty(includedFeeTypes)) {
+    return breakdown &&
+      fillFeeCoversIncludedTypes(breakdown, ALL_INCLUDED_FEE_TYPES)
+      ? 0
+      : null
+  }
+  if (!breakdown) return null
+  if (!fillFeeCoversIncludedTypes(breakdown, includedFeeTypes)) return null
+  return Number(getTotalFeeFromFillFee(breakdown, includedFeeTypes).toFixed(2))
+}
+
+export function serializeTradovateFeeBreakdown(
+  breakdown: TradovateFeeBreakdown,
+): string {
+  const out: Record<string, number> = {}
+  for (const key of TRADOVATE_FEE_TYPE_KEYS) {
+    const value = breakdown[key]
+    if (value != null) out[key] = value
+  }
+  return JSON.stringify(out)
+}

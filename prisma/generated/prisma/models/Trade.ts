@@ -107,6 +107,7 @@ export type TradeCountAggregateOutputType = {
   userId: number
   side: number
   commission: number
+  feeBreakdown: number
   createdAt: number
   comment: number
   tags: number
@@ -200,6 +201,7 @@ export type TradeCountAggregateInputType = {
   userId?: true
   side?: true
   commission?: true
+  feeBreakdown?: true
   createdAt?: true
   comment?: true
   tags?: true
@@ -314,6 +316,7 @@ export type TradeGroupByOutputType = {
   userId: string
   side: string | null
   commission: number
+  feeBreakdown: runtime.JsonValue | null
   createdAt: Date
   comment: string | null
   tags: string[]
@@ -364,6 +367,7 @@ export type TradeWhereInput = {
   userId?: Prisma.StringFilter<"Trade"> | string
   side?: Prisma.StringNullableFilter<"Trade"> | string | null
   commission?: Prisma.FloatFilter<"Trade"> | number
+  feeBreakdown?: Prisma.JsonNullableFilter<"Trade">
   createdAt?: Prisma.DateTimeFilter<"Trade"> | Date | string
   comment?: Prisma.StringNullableFilter<"Trade"> | string | null
   tags?: Prisma.StringNullableListFilter<"Trade">
@@ -392,6 +396,7 @@ export type TradeOrderByWithRelationInput = {
   userId?: Prisma.SortOrder
   side?: Prisma.SortOrderInput | Prisma.SortOrder
   commission?: Prisma.SortOrder
+  feeBreakdown?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   comment?: Prisma.SortOrderInput | Prisma.SortOrder
   tags?: Prisma.SortOrder
@@ -423,6 +428,7 @@ export type TradeWhereUniqueInput = Prisma.AtLeast<{
   userId?: Prisma.StringFilter<"Trade"> | string
   side?: Prisma.StringNullableFilter<"Trade"> | string | null
   commission?: Prisma.FloatFilter<"Trade"> | number
+  feeBreakdown?: Prisma.JsonNullableFilter<"Trade">
   createdAt?: Prisma.DateTimeFilter<"Trade"> | Date | string
   comment?: Prisma.StringNullableFilter<"Trade"> | string | null
   tags?: Prisma.StringNullableListFilter<"Trade">
@@ -451,6 +457,7 @@ export type TradeOrderByWithAggregationInput = {
   userId?: Prisma.SortOrder
   side?: Prisma.SortOrderInput | Prisma.SortOrder
   commission?: Prisma.SortOrder
+  feeBreakdown?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   comment?: Prisma.SortOrderInput | Prisma.SortOrder
   tags?: Prisma.SortOrder
@@ -486,6 +493,7 @@ export type TradeScalarWhereWithAggregatesInput = {
   userId?: Prisma.StringWithAggregatesFilter<"Trade"> | string
   side?: Prisma.StringNullableWithAggregatesFilter<"Trade"> | string | null
   commission?: Prisma.FloatWithAggregatesFilter<"Trade"> | number
+  feeBreakdown?: Prisma.JsonNullableWithAggregatesFilter<"Trade">
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"Trade"> | Date | string
   comment?: Prisma.StringNullableWithAggregatesFilter<"Trade"> | string | null
   tags?: Prisma.StringNullableListFilter<"Trade">
@@ -512,6 +520,7 @@ export type TradeCreateInput = {
   userId: string
   side?: string | null
   commission?: number
+  feeBreakdown?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   createdAt?: Date | string
   comment?: string | null
   tags?: Prisma.TradeCreatetagsInput | string[]
@@ -540,6 +549,7 @@ export type TradeUncheckedCreateInput = {
   userId: string
   side?: string | null
   commission?: number
+  feeBreakdown?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   createdAt?: Date | string
   comment?: string | null
   tags?: Prisma.TradeCreatetagsInput | string[]
@@ -566,6 +576,7 @@ export type TradeUpdateInput = {
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   side?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   commission?: Prisma.FloatFieldUpdateOperationsInput | number
+  feeBreakdown?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   comment?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tags?: Prisma.TradeUpdatetagsInput | string[]
@@ -594,6 +605,7 @@ export type TradeUncheckedUpdateInput = {
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   side?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   commission?: Prisma.FloatFieldUpdateOperationsInput | number
+  feeBreakdown?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   comment?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tags?: Prisma.TradeUpdatetagsInput | string[]
@@ -621,6 +633,7 @@ export type TradeCreateManyInput = {
   userId: string
   side?: string | null
   commission?: number
+  feeBreakdown?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   createdAt?: Date | string
   comment?: string | null
   tags?: Prisma.TradeCreatetagsInput | string[]
@@ -647,6 +660,7 @@ export type TradeUpdateManyMutationInput = {
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   side?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   commission?: Prisma.FloatFieldUpdateOperationsInput | number
+  feeBreakdown?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   comment?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tags?: Prisma.TradeUpdatetagsInput | string[]
@@ -674,6 +688,7 @@ export type TradeUncheckedUpdateManyInput = {
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   side?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   commission?: Prisma.FloatFieldUpdateOperationsInput | number
+  feeBreakdown?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   comment?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tags?: Prisma.TradeUpdatetagsInput | string[]
@@ -709,6 +724,7 @@ export type TradeCountOrderByAggregateInput = {
   userId?: Prisma.SortOrder
   side?: Prisma.SortOrder
   commission?: Prisma.SortOrder
+  feeBreakdown?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   comment?: Prisma.SortOrder
   tags?: Prisma.SortOrder
@@ -889,6 +905,7 @@ export type TradeCreateWithoutAccountInput = {
   userId: string
   side?: string | null
   commission?: number
+  feeBreakdown?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   createdAt?: Date | string
   comment?: string | null
   tags?: Prisma.TradeCreatetagsInput | string[]
@@ -915,6 +932,7 @@ export type TradeUncheckedCreateWithoutAccountInput = {
   userId: string
   side?: string | null
   commission?: number
+  feeBreakdown?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   createdAt?: Date | string
   comment?: string | null
   tags?: Prisma.TradeCreatetagsInput | string[]
@@ -971,6 +989,7 @@ export type TradeScalarWhereInput = {
   userId?: Prisma.StringFilter<"Trade"> | string
   side?: Prisma.StringNullableFilter<"Trade"> | string | null
   commission?: Prisma.FloatFilter<"Trade"> | number
+  feeBreakdown?: Prisma.JsonNullableFilter<"Trade">
   createdAt?: Prisma.DateTimeFilter<"Trade"> | Date | string
   comment?: Prisma.StringNullableFilter<"Trade"> | string | null
   tags?: Prisma.StringNullableListFilter<"Trade">
@@ -997,6 +1016,7 @@ export type TradeCreateManyAccountInput = {
   userId: string
   side?: string | null
   commission?: number
+  feeBreakdown?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   createdAt?: Date | string
   comment?: string | null
   tags?: Prisma.TradeCreatetagsInput | string[]
@@ -1023,6 +1043,7 @@ export type TradeUpdateWithoutAccountInput = {
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   side?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   commission?: Prisma.FloatFieldUpdateOperationsInput | number
+  feeBreakdown?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   comment?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tags?: Prisma.TradeUpdatetagsInput | string[]
@@ -1049,6 +1070,7 @@ export type TradeUncheckedUpdateWithoutAccountInput = {
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   side?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   commission?: Prisma.FloatFieldUpdateOperationsInput | number
+  feeBreakdown?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   comment?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tags?: Prisma.TradeUpdatetagsInput | string[]
@@ -1075,6 +1097,7 @@ export type TradeUncheckedUpdateManyWithoutAccountInput = {
   userId?: Prisma.StringFieldUpdateOperationsInput | string
   side?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   commission?: Prisma.FloatFieldUpdateOperationsInput | number
+  feeBreakdown?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   comment?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tags?: Prisma.TradeUpdatetagsInput | string[]
@@ -1104,6 +1127,7 @@ export type TradeSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs = 
   userId?: boolean
   side?: boolean
   commission?: boolean
+  feeBreakdown?: boolean
   createdAt?: boolean
   comment?: boolean
   tags?: boolean
@@ -1132,6 +1156,7 @@ export type TradeSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Extensi
   userId?: boolean
   side?: boolean
   commission?: boolean
+  feeBreakdown?: boolean
   createdAt?: boolean
   comment?: boolean
   tags?: boolean
@@ -1160,6 +1185,7 @@ export type TradeSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extensi
   userId?: boolean
   side?: boolean
   commission?: boolean
+  feeBreakdown?: boolean
   createdAt?: boolean
   comment?: boolean
   tags?: boolean
@@ -1188,6 +1214,7 @@ export type TradeSelectScalar = {
   userId?: boolean
   side?: boolean
   commission?: boolean
+  feeBreakdown?: boolean
   createdAt?: boolean
   comment?: boolean
   tags?: boolean
@@ -1198,7 +1225,7 @@ export type TradeSelectScalar = {
   images?: boolean
 }
 
-export type TradeOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "accountNumber" | "accountId" | "quantity" | "entryId" | "closeId" | "instrument" | "entryPrice" | "closePrice" | "entryDate" | "closeDate" | "pnl" | "timeInPosition" | "userId" | "side" | "commission" | "createdAt" | "comment" | "tags" | "imageBase64" | "videoUrl" | "imageBase64Second" | "groupId" | "images", ExtArgs["result"]["trade"]>
+export type TradeOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "accountNumber" | "accountId" | "quantity" | "entryId" | "closeId" | "instrument" | "entryPrice" | "closePrice" | "entryDate" | "closeDate" | "pnl" | "timeInPosition" | "userId" | "side" | "commission" | "feeBreakdown" | "createdAt" | "comment" | "tags" | "imageBase64" | "videoUrl" | "imageBase64Second" | "groupId" | "images", ExtArgs["result"]["trade"]>
 export type TradeInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   account?: boolean | Prisma.Trade$accountArgs<ExtArgs>
 }
@@ -1231,7 +1258,16 @@ export type $TradePayload<ExtArgs extends runtime.Types.Extensions.InternalArgs 
     userId: string
     side: string | null
     commission: number
+    /**
+     * Per-fill-pair Tradovate fee lines (commission, exchange, clearing, NFA,
+     * brokerage, order routing). Null on pre-breakdown rows and non-Tradovate
+     * trades. `commission` remains the sum of the connection's includedFeeTypes.
+     */
+    feeBreakdown: runtime.JsonValue | null
     createdAt: Date
+    /**
+     * User-authored trade note. Encrypted at rest (`jrn:v1:` AES-256-GCM).
+     */
     comment: string | null
     tags: string[]
     imageBase64: string | null
@@ -1679,6 +1715,7 @@ export interface TradeFieldRefs {
   readonly userId: Prisma.FieldRef<"Trade", 'String'>
   readonly side: Prisma.FieldRef<"Trade", 'String'>
   readonly commission: Prisma.FieldRef<"Trade", 'Float'>
+  readonly feeBreakdown: Prisma.FieldRef<"Trade", 'Json'>
   readonly createdAt: Prisma.FieldRef<"Trade", 'DateTime'>
   readonly comment: Prisma.FieldRef<"Trade", 'String'>
   readonly tags: Prisma.FieldRef<"Trade", 'String[]'>

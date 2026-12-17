@@ -221,7 +221,7 @@ function preserveAccountConnection(
 // Combined Context Type
 interface DataContextType {
   refreshTrades: () => Promise<void>;
-  refreshTradesOnly: (options?: { force?: boolean }) => Promise<void>;
+  refreshTradesOnly: (options?: { force?: boolean; withLoading?: boolean }) => Promise<boolean>;
   refreshUserDataOnly: (options?: { force?: boolean; includeStripe?: boolean }) => Promise<void>;
   refreshAllData: (options?: { force?: boolean }) => Promise<void>;
   isLoading: boolean;
@@ -703,14 +703,14 @@ export const DataProvider: React.FC<{
 
   const refreshTradesOnly = useCallback(
     async (options?: { force?: boolean; withLoading?: boolean }) => {
-      if (!supabaseUser?.id) return;
+      if (!supabaseUser?.id) return false;
       const { force = false, withLoading = true } = options || {};
 
       if (withLoading) setIsLoading(true);
 
       try {
         const userId = await getUserId();
-        if (!userId) return;
+        if (!userId) return false;
 
         // Dev-only: serve trades from IndexedDB to avoid DB hits when possible.
         // Only on the initial load: the cache is written on a debounce, so after
@@ -722,7 +722,7 @@ export const DataProvider: React.FC<{
           if (cachedTrades && Array.isArray(cachedTrades) && cachedTrades.length > 0) {
             setTrades(cachedTrades);
             if (withLoading) setIsLoading(false);
-            return;
+            return true;
           }
         }
 
@@ -736,8 +736,10 @@ export const DataProvider: React.FC<{
             console.error("[refreshTradesOnly] Failed to cache trades in IndexedDB", err),
           );
         }
+        return true;
       } catch (error) {
         console.error("Error refreshing trades:", error);
+        return false;
       } finally {
         if (withLoading) setIsLoading(false);
       }

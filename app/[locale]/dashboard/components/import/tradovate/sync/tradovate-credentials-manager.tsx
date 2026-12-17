@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/select";
 import { useI18n } from "@/locales/client";
 import { toast } from "sonner";
+import { notifyTradovateFeeConfigResult } from "@/app/[locale]/dashboard/components/import/tradovate/sync/notify-fee-update";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   initiateTradovateOAuth,
@@ -271,7 +272,7 @@ export function TradovateCredentialsManager() {
       feeDialogState
     );
     if (result.success) {
-      toast.success(t("tradovateSync.multiAccount.feeConfigUpdated"));
+      notifyTradovateFeeConfigResult(t, result);
       setIsFeeDialogOpen(false);
     } else {
       toast.error(result.error || t("tradovateSync.multiAccount.feeConfigUpdateError"));

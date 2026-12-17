@@ -2475,6 +2475,12 @@ export default {
       feeConfigTitle: "Fee config for {accountId}",
       feeConfigUpdated: "Fee config updated successfully",
       feeConfigUpdateError: "Failed to update fee config",
+      olderTradeKeepsCurrentFees:
+        "1 older trade keeps its current fees",
+      olderTradesKeepCurrentFees:
+        "{count} older trades keep their current fees",
+      feeRecomputeError:
+        "Fee settings were saved, but historical commissions could not be recomputed",
       feeTypes: {
         commission: "Commission",
         exchangeFee: "Exchange",

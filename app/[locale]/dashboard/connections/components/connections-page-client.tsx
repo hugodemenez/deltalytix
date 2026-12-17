@@ -42,6 +42,7 @@ import {
   type TradovateEnvironment,
 } from '@/app/[locale]/dashboard/components/import/tradovate/sync/actions'
 import { useTradovateSyncStore } from '@/store/tradovate-sync-store'
+import { useData } from '@/context/data-provider'
 import { useTradovateSyncContext } from '@/context/tradovate-sync-context'
 import { useDxFeedSyncContext } from '@/context/dxfeed-sync-context'
 import { useIbkrSyncContext } from '@/context/ibkr-sync-context'
@@ -69,6 +70,10 @@ import {
   shouldShowTradovateFeeSettings,
   type TradovateFeeExampleChoice,
 } from '@/app/[locale]/dashboard/components/import/tradovate/sync/fee-types'
+import {
+  notifyTradovateFeeConfigResult,
+  type TradovateFeeUpdateResult,
+} from '@/app/[locale]/dashboard/components/import/tradovate/sync/notify-fee-update'
 
 // One shape for every status, so a row does not reflow when a connection breaks.
 const statusActionClassName =
@@ -482,10 +487,10 @@ function ConnectionRow({
         toast.error(
           result.error || t('tradovateSync.multiAccount.feeConfigUpdateError')
         )
-        return false
+        return null
       }
       onChanged()
-      return true
+      return result
     },
     [connection.accountId, onChanged, t, updateIncludedFeeTypesForAccount]
   )
@@ -573,7 +578,7 @@ function ConnectionRow({
       )
       setFeeExampleOpen(false)
       if (persisted) {
-        toast.success(t('tradovateSync.multiAccount.feeConfigUpdated'))
+        notifyTradovateFeeConfigResult(t, persisted)
         // Always resync after a fee choice, including the "Set fees" link
         // that previously opened the picker with shouldSync=false.
         await handleSync()
@@ -593,8 +598,11 @@ function ConnectionRow({
     // Fallback: keep commission-only and do not ask again, then resync
     // so existing fill-pair commissions match the persisted selection.
     const persisted = await persistTradovateFees({ ...DEFAULT_INCLUDED_FEE_TYPES })
-    if (persisted) await handleSync()
-  }, [handleSync, persistTradovateFees])
+    if (persisted) {
+      notifyTradovateFeeConfigResult(t, persisted)
+      await handleSync()
+    }
+  }, [handleSync, persistTradovateFees, t])
 
   const handleFeeConfigSave = useCallback(
     async (includedFeeTypes: Record<string, boolean>) => {
@@ -602,7 +610,7 @@ function ConnectionRow({
       try {
         const persisted = await persistTradovateFees(includedFeeTypes)
         if (persisted) {
-          toast.success(t('tradovateSync.multiAccount.feeConfigUpdated'))
+          notifyTradovateFeeConfigResult(t, persisted)
           setFeeConfigOpen(false)
           // Re-sync so existing fill-pair commissions pick up the new selection.
           await handleSync()
@@ -1123,6 +1131,10 @@ export function ConnectionsPageClient({
   const t = useI18n()
   const locale = useCurrentLocale()
   const searchParams = useSearchParams()
+  const { refreshTradesOnly } = useData()
+  const refreshTradesOnlyRef = useRef(refreshTradesOnly)
+  refreshTradesOnlyRef.current = refreshTradesOnly
+  const pendingTradeRefresh = useRef(false)
   const tradovateStore = useTradovateSyncStore()
   const { register, setSyncAll } = useConnectionsRefresh()
   // Seeded from cached RSC (`CachedConnectionsPage`) — warm cache skips the
@@ -1222,6 +1234,17 @@ export function ConnectionsPageClient({
     })
   }, [load, register])
 
+  useEffect(() => {
+    if (!pendingTradeRefresh.current) return
+    let cancelled = false
+    void refreshTradesOnly({ force: true }).then((ok) => {
+      if (!cancelled && ok) pendingTradeRefresh.current = false
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [refreshTradesOnly])
+
   // Process Tradovate OAuth callback in-place (no /import bounce).
   useEffect(() => {
     const code = searchParams.get('code')
@@ -1308,12 +1331,24 @@ export function ConnectionsPageClient({
 
         toast.success(t('connections.oauth.tradovate.success'))
         captureConnectionCreated('tradovate')
-        const next = await fetchConnectionsPageData()
-        // Single paint: drop skeleton and show the real row in the same slot.
-        setData(next)
-        writeConnectionsPageCache(next)
-        setOauthPending(null)
-        await Promise.allSettled([loadTradovate(), loadDxFeed()])
+        pendingTradeRefresh.current = true
+        const pageData = fetchConnectionsPageData().then((next) => {
+          // Single paint: drop skeleton and show the real row in the same slot.
+          setData(next)
+          writeConnectionsPageCache(next)
+          setOauthPending(null)
+        })
+        const results = await Promise.allSettled([
+          pageData,
+          loadTradovate(),
+          loadDxFeed(),
+          refreshTradesOnlyRef.current({ force: true }).then((ok) => {
+            if (ok) pendingTradeRefresh.current = false
+          }),
+        ])
+        if (results[0].status === 'rejected') {
+          console.error(results[0].reason)
+        }
       } catch (error) {
         console.error(error)
         toast.error(
@@ -1331,6 +1366,7 @@ export function ConnectionsPageClient({
   }, [
     loadDxFeed,
     loadTradovate,
+    refreshTradesOnly,
     searchParams,
     t,
     tradovateStore,
@@ -1351,6 +1387,10 @@ export function ConnectionsPageClient({
     if (result === 'success') {
       toast.success(t('connections.oauth.tradovate.success'))
       captureConnectionCreated('tradovate', { legacy_oauth_bridge: true })
+      pendingTradeRefresh.current = true
+      void refreshTradesOnlyRef.current({ force: true }).then((ok) => {
+        if (ok) pendingTradeRefresh.current = false
+      })
     } else if (result === 'error') {
       toast.error(
         registered
@@ -1362,7 +1402,7 @@ export function ConnectionsPageClient({
     }
 
     window.history.replaceState(null, '', window.location.pathname)
-  }, [searchParams, t])
+  }, [refreshTradesOnly, searchParams, t])
 
   const byService = useMemo(() => {
     const map = new Map<string, ConnectionsPageConnection[]>()
@@ -1410,6 +1450,8 @@ export function ConnectionsPageClient({
     async (includedFeeTypes: Record<string, boolean>) => {
       let failed = 0
       let succeeded = 0
+      let keptCurrentFees = 0
+      let recomputeError: string | undefined
       for (const connection of unsetTradovateConnections) {
         try {
           const result = await updateTradovateFees(
@@ -1417,7 +1459,11 @@ export function ConnectionsPageClient({
             includedFeeTypes
           )
           if (!result.success) failed += 1
-          else succeeded += 1
+          else {
+            succeeded += 1
+            keptCurrentFees += result.keptCurrentFees ?? 0
+            if (result.recomputeError) recomputeError = result.recomputeError
+          }
         } catch {
           failed += 1
         }
@@ -1427,9 +1473,14 @@ export function ConnectionsPageClient({
       if (succeeded > 0) await load({ quiet: true })
       if (failed > 0) {
         toast.error(t('tradovateSync.multiAccount.feeConfigUpdateError'))
-        return false
+        return null
       }
-      return true
+      const summary: TradovateFeeUpdateResult = {
+        success: true,
+        keptCurrentFees,
+        recomputeError,
+      }
+      return summary
     },
     [load, t, unsetTradovateConnections, updateTradovateFees]
   )
@@ -1532,7 +1583,7 @@ export function ConnectionsPageClient({
       )
       setSyncAllFeeExampleOpen(false)
       if (!persisted) return
-      toast.success(t('tradovateSync.multiAccount.feeConfigUpdated'))
+      notifyTradovateFeeConfigResult(t, persisted)
       await load({ quiet: true })
       await runSyncAll()
     },
@@ -1549,9 +1600,10 @@ export function ConnectionsPageClient({
       ...DEFAULT_INCLUDED_FEE_TYPES,
     })
     if (!persisted) return
+    notifyTradovateFeeConfigResult(t, persisted)
     await load({ quiet: true })
     await runSyncAll()
-  }, [load, persistFeesForUnsetTradovate, runSyncAll])
+  }, [load, persistFeesForUnsetTradovate, runSyncAll, t])
 
   // Publish the action so the page chrome can render "Sync all" alongside the
   // other header actions (this list streams in behind its own Suspense boundary).

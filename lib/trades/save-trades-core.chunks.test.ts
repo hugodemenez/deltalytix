@@ -12,6 +12,14 @@ vi.mock("@/lib/prisma", () => ({
       findFirst: (...args: unknown[]) => findFirst(...args),
       findMany: (...args: unknown[]) => findMany(...args),
     },
+    $queryRaw: async () => [],
+    $transaction: async (fn: (tx: unknown) => unknown) =>
+      fn({
+        $queryRaw: async () => [],
+        trade: {
+          createMany: (...args: unknown[]) => createMany(...args),
+        },
+      }),
   },
 }))
 vi.mock("next/cache", () => ({
@@ -45,6 +53,7 @@ function trade(index: number): Trade {
     userId: "",
     side: "long",
     commission: 0,
+    feeBreakdown: null,
     createdAt: new Date(),
     comment: null,
     tags: [],

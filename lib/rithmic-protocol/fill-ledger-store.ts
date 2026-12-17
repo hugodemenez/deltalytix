@@ -3,6 +3,7 @@ import { prisma, prismaBase } from '@/lib/prisma'
 import { RITHMIC_PROTOCOL_TRADE_TAG } from '@/lib/trade-id-utils'
 import type { RithmicProtocolFill } from './types'
 import { canonicalRithmicFillId, fillIdentityKey } from './dedupe-fills'
+import { compareAccountNumbersForLock } from '@/lib/account-lock-order'
 import {
   type AnnotatedProtocolTrade,
   type DistinctPlantIdByManualFillId,
@@ -165,8 +166,13 @@ export async function upsertRithmicProtocolFills(params: {
       connectionId: params.connectionId,
     })
 
-  for (let offset = 0; offset < inserts.length; offset += UPSERT_CHUNK) {
-    const chunk = inserts.slice(offset, offset + UPSERT_CHUNK).map(toRow)
+  const byAccountNumber = (left: RithmicProtocolFill, right: RithmicProtocolFill) =>
+    compareAccountNumbersForLock(left.accountId, right.accountId)
+  const orderedInserts = [...inserts].sort(byAccountNumber)
+  const orderedUpdates = [...updates].sort(byAccountNumber)
+
+  for (let offset = 0; offset < orderedInserts.length; offset += UPSERT_CHUNK) {
+    const chunk = orderedInserts.slice(offset, offset + UPSERT_CHUNK).map(toRow)
     await db.rithmicProtocolFill.createMany({
       data: chunk,
       skipDuplicates: true,
@@ -204,8 +210,8 @@ export async function upsertRithmicProtocolFills(params: {
     }
   }
 
-  for (let offset = 0; offset < updates.length; offset += UPSERT_CHUNK) {
-    const chunk = updates.slice(offset, offset + UPSERT_CHUNK)
+  for (let offset = 0; offset < orderedUpdates.length; offset += UPSERT_CHUNK) {
+    const chunk = orderedUpdates.slice(offset, offset + UPSERT_CHUNK)
     if (params.db) {
       await applyUpdates(db, chunk)
     } else {

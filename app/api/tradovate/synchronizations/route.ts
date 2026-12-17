@@ -52,6 +52,10 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({
       success: true,
       message: "Fee config updated",
+      updatedCommissions: result.updatedCommissions ?? 0,
+      alreadyCorrect: result.alreadyCorrect ?? 0,
+      keptCurrentFees: result.keptCurrentFees ?? 0,
+      recomputeError: result.recomputeError,
     });
   } catch (error) {
     console.error("Error updating Tradovate fee config:", error);

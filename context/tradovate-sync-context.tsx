@@ -22,7 +22,7 @@ interface TradovateSyncContextType {
   
   // Per-account fee config (stored in DB)
   getIncludedFeeTypesForAccount: (accountId: string) => Record<string, boolean>
-  updateIncludedFeeTypesForAccount: (accountId: string, includedFeeTypes: Record<string, boolean>) => Promise<{ success: boolean; error?: string }>
+  updateIncludedFeeTypesForAccount: (accountId: string, includedFeeTypes: Record<string, boolean>) => Promise<import('@/app/[locale]/dashboard/components/import/tradovate/sync/notify-fee-update').TradovateFeeUpdateResult>
   
   // Auto-sync functionality
   syncInterval: number
@@ -100,9 +100,21 @@ export function TradovateSyncContextProvider({ children }: { children: ReactNode
         return { success: false, error: data.message || 'Failed to update' }
       }
       await loadAccounts()
-      return { success: true }
+      const updatedCommissions = Number(data.updatedCommissions ?? 0)
+      try {
+        await refreshTradesOnly()
+      } catch (error) {
+        console.warn('Failed to refresh trades after fee recompute:', error)
+      }
+      return {
+        success: true,
+        updatedCommissions,
+        alreadyCorrect: Number(data.alreadyCorrect ?? 0),
+        keptCurrentFees: Number(data.keptCurrentFees ?? 0),
+        recomputeError: data.recomputeError,
+      }
     },
-    [loadAccounts]
+    [loadAccounts, refreshTradesOnly]
   )
 
   const deleteAccount = useCallback(async (accountId: string) => {
@@ -131,9 +143,12 @@ export function TradovateSyncContextProvider({ children }: { children: ReactNode
 
         const payload = await response.json()
 
-        // Handle duplicate trades (already imported)
+        // Handle duplicate trades (already imported). A first-attach
+        // recompute may still have changed historical commissions.
         if (payload?.message === "DUPLICATE_TRADES") {
           const message = t('tradovateSync.multiAccount.alreadyImportedTrades')
+          await loadAccounts()
+          await refreshTradesOnly({ force: false })
           return message
         }
         

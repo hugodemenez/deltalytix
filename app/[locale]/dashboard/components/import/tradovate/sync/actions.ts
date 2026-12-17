@@ -14,7 +14,10 @@ import {
 import { getTickDetails } from '@/server/tick-details'
 import { prisma } from '@/lib/prisma'
 import { defaultDailySyncTime } from '@/lib/daily-sync-schedule'
-import { upsertAccountsForNumbers } from '@/server/connections'
+import {
+  deleteConnectionDetachingAccounts,
+  upsertAccountsForNumbers,
+} from '@/server/connections'
 import { invalidateConnectionsPageCache } from '@/app/[locale]/dashboard/connections/data'
 
 import { formatTimestamp, formatDateToTimestamp } from '@/lib/date-utils'
@@ -212,16 +215,28 @@ interface Fill {
   commission: number
   /** True when a broker fee record was found for this fill (amount may still be 0). */
   hasFeeRecord: boolean
+  /** Authoritative fee lines present on the broker record; omitted keys are absent. */
+  feeAmounts: TradovateFillFeeAmounts | null
 }
 
 import {
   DEFAULT_INCLUDED_FEE_TYPES,
+  buildTradovateFeeBreakdown,
+  commissionFromFeeBreakdown,
   fillFeeCoversIncludedTypes,
   getTotalFeeFromFillFee,
+  parseTradovateFeeBreakdown,
+  pickPresentFeeAmounts,
   resolveTradovateIncludedFeeTypes,
   tradovateFeePreferencesEqual,
+  tradovateFeeSelectionIsEmpty,
+  type TradovateFillFeeAmounts,
   type TradovateIncludedFeeTypes,
 } from './fee-types'
+import {
+  attachAndRecomputeMovedTradovateCommissions,
+  recomputeTradovateCommissionsFromBreakdown,
+} from '@/lib/tradovate/recompute-commissions'
 
 
 interface TradovateTradesResult {
@@ -1275,6 +1290,7 @@ async function getTradovateAccountsFromBothEnvironments(
  * Attach Tradovate trading accounts to the Connection so they leave the
  * "standalone / imported without broker sync" bucket even when no trades save.
  */
+
 async function linkTradovateAccountsToConnection(params: {
   userId: string
   accessToken: string
@@ -1282,8 +1298,9 @@ async function linkTradovateAccountsToConnection(params: {
   connectionId?: string | null
   connectionExternalId?: string | null
   apiHosts?: TradovateApiHosts | null
+  reassignConnection?: boolean
 }): Promise<void> {
-  const { userId, accessToken, environment, connectionId, connectionExternalId, apiHosts } = params
+  const { userId, accessToken, environment, connectionId, connectionExternalId, apiHosts, reassignConnection } = params
   const { accounts, resolvedEnvironment, demoCount, liveCount } =
     await getTradovateAccountsFromBothEnvironments(accessToken, environment, apiHosts)
   if (!accounts.length) {
@@ -1320,7 +1337,18 @@ async function linkTradovateAccountsToConnection(params: {
     })
   }
 
-  await upsertAccountsForNumbers(userId, accountNumbers, connection.id)
+  await attachAndRecomputeMovedTradovateCommissions({
+    userId,
+    accountNumbers,
+    connectionId: connection.id,
+    attach: async (attachedNumbers, client) => {
+      await upsertAccountsForNumbers(userId, accountNumbers, connection.id, {
+        reassignConnection,
+        attachedNumbers,
+        client,
+      })
+    },
+  })
 }
 
 // Process fill pairs into trades with proper P&L calculation
@@ -1485,6 +1513,14 @@ async function buildTradesFromFillPairs(
         userId: userId
       }
 
+      const feeBreakdown = buildTradovateFeeBreakdown({
+        buy: buyFillData.feeAmounts,
+        buyFillQty,
+        sell: sellFillData.feeAmounts,
+        sellFillQty,
+        pairQty: fillPair.qty,
+      })
+
       const trade = createTradeWithDefaults({
         id: generateDeterministicTradeId(tradeData),
         accountNumber: accountLabel,
@@ -1501,6 +1537,7 @@ async function buildTradesFromFillPairs(
         userId: userId,
         side: side,
         commission: totalCommission,
+        feeBreakdown,
         tags: [TRADOVATE_TRADE_TAG],
       })
 
@@ -1678,7 +1715,14 @@ export async function getTradovateToken(accountId: string = 'default') {
 export async function updateTradovateIncludedFeeTypes(
   accountId: string,
   includedFeeTypes: Record<string, boolean>
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{
+  success: boolean
+  error?: string
+  updatedCommissions?: number
+  alreadyCorrect?: number
+  keptCurrentFees?: number
+  recomputeError?: string
+}> {
   try {
     const supabase = await createClient()
     const { data: { user }, error: authError } = await supabase.auth.getUser()
@@ -1687,7 +1731,7 @@ export async function updateTradovateIncludedFeeTypes(
       return { success: false, error: 'User not authenticated' }
     }
 
-    await prisma.connection.update({
+    const connection = await prisma.connection.update({
       where: {
         userId_service_externalId: {
           userId: user.id,
@@ -1695,11 +1739,32 @@ export async function updateTradovateIncludedFeeTypes(
           externalId: accountId
         }
       },
-      data: { includedFeeTypes: resolveTradovateIncludedFeeTypes(includedFeeTypes) }
+      data: { includedFeeTypes: resolveTradovateIncludedFeeTypes(includedFeeTypes) },
+      select: { id: true },
     })
     await invalidateConnectionsPageCache(user.id)
 
-    return { success: true }
+    try {
+      const recompute = await recomputeTradovateCommissionsFromBreakdown({
+        userId: user.id,
+        connectionId: connection.id,
+      })
+      return {
+        success: true,
+        updatedCommissions: recompute.updated,
+        alreadyCorrect: recompute.alreadyCorrect,
+        keptCurrentFees: recompute.keptCurrentFees,
+      }
+    } catch (error) {
+      console.error('Failed to recompute Tradovate commissions from breakdown:', error)
+      return {
+        success: true,
+        recomputeError: 'Fee settings were saved, but historical commissions could not be recomputed',
+        updatedCommissions: 0,
+        alreadyCorrect: 0,
+        keptCurrentFees: 0,
+      }
+    }
   } catch (error) {
     console.error('Failed to update Tradovate fee config:', error)
     return { success: false, error: 'Failed to update fee config' }
@@ -1726,9 +1791,16 @@ export async function removeTradovateToken(accountId?: string) {
       whereClause.externalId = accountId
     }
 
-    await prisma.connection.deleteMany({
-      where: whereClause
+    const toDelete = await prisma.connection.findMany({
+      where: whereClause,
+      select: { id: true },
     })
+    for (const row of toDelete) {
+      await deleteConnectionDetachingAccounts({
+        userId: user.id,
+        connectionId: row.id,
+      })
+    }
 
     return { success: true }
   } catch (error) {
@@ -1882,8 +1954,9 @@ export async function testCustomTradovateToken(
 async function readFeePreferenceForConnectionId(
   userId: string,
   connectionId: string,
+  client: { connection: { findFirst: typeof prisma.connection.findFirst } } = prisma,
 ): Promise<TradovateIncludedFeeTypes | boolean | null> {
-  const stored = await prisma.connection.findFirst({
+  const stored = await client.connection.findFirst({
     where: { id: connectionId, userId, service: 'tradovate' },
     select: { includedFeeTypes: true },
   })
@@ -1905,6 +1978,7 @@ async function updateLastSyncedAtById(userId: string, connectionId: string) {
       },
     })
 }
+
 
   
 export async function getTradovateTrades(
@@ -1959,6 +2033,16 @@ export async function getTradovateTrades(
         select: { id: true, apiHosts: true },
       })
       originConnectionId = stored?.id ?? null
+      if (!originConnectionId) {
+        logger.error(
+          "Tradovate connection was missing at the start of sync; skipping trade writes",
+        )
+        return {
+          error: "Tradovate connection is no longer available",
+          processedTrades: [],
+          ordersCount: 0,
+        }
+      }
       if (!apiHosts) apiHosts = parseTradovateApiHosts(stored?.apiHosts)
     } else if (connectionExternalId) {
       const stored = await prisma.connection.findUnique({
@@ -1984,16 +2068,21 @@ export async function getTradovateTrades(
     // Means there are no trades to import — still attach trading accounts to the Connection
     if (fillPairs.length === 0) {
       logger.info('No fill pairs returned from Tradovate')
-      if (originConnectionId) {
-        await updateLastSyncedAtById(resolvedUserId, originConnectionId)
-      }
       await linkTradovateAccountsToConnection({
         userId: resolvedUserId,
         accessToken,
         environment,
         connectionId: originConnectionId,
         apiHosts,
+        reassignConnection: false,
       })
+      // Stamp lastSyncedAt only after a successful link/recompute so a
+      // failed no-fill sync remains due for the scheduled retry. Do not
+      // restore an older stamp on failure: a concurrent success may have
+      // already advanced it.
+      if (originConnectionId) {
+        await updateLastSyncedAtById(resolvedUserId, originConnectionId)
+      }
       return { processedTrades: [], savedCount: 0, ordersCount: 0 }
     }
 
@@ -2018,12 +2107,31 @@ export async function getTradovateTrades(
           select: { id: true },
         })
       : null
-    if (connectionForAccounts && accounts.length > 0) {
-      await upsertAccountsForNumbers(
-        resolvedUserId,
-        accounts.map(tradovateAccountLabel),
-        connectionForAccounts.id,
+    if (originConnectionId && !connectionForAccounts) {
+      logger.error(
+        "Tradovate connection disappeared before save; skipping trade writes to avoid attaching them to another connection",
       )
+      return {
+        error: "Tradovate connection is no longer available",
+        processedTrades: [],
+        ordersCount: fillPairs.length * 2,
+      }
+    }
+    if (connectionForAccounts && accounts.length > 0) {
+      const accountNumbers = accounts.map(tradovateAccountLabel)
+      await attachAndRecomputeMovedTradovateCommissions({
+        userId: resolvedUserId,
+        accountNumbers,
+        connectionId: connectionForAccounts.id,
+        attach: async (attachedNumbers, client) => {
+          await upsertAccountsForNumbers(
+            resolvedUserId,
+            accountNumbers,
+            connectionForAccounts.id,
+            { reassignConnection: false, attachedNumbers, client },
+          )
+        },
+      })
     }
 
     // Step 1: Collect all unique fill IDs from fill pairs
@@ -2052,7 +2160,7 @@ export async function getTradovateTrades(
     // Map fills by ID. Fee amounts are applied later, immediately before
     // trades are built, after the remaining broker fetches.
     allFills.forEach(fill => {
-      fillsById.set(fill.id, { details: fill, commission: 0, hasFeeRecord: false })
+      fillsById.set(fill.id, { details: fill, commission: 0, hasFeeRecord: false, feeAmounts: null })
       uniqueContractIds.add(fill.contractId)
       uniqueOrderIds.add(fill.orderId)
     })
@@ -2117,6 +2225,7 @@ export async function getTradovateTrades(
       if (fill) {
         fill.commission = getTotalFeeFromFillFee(fee, includedFeeTypes)
         fill.hasFeeRecord = fillFeeCoversIncludedTypes(fee, includedFeeTypes)
+        fill.feeAmounts = pickPresentFeeAmounts(fee)
       }
     }
 
@@ -2144,13 +2253,67 @@ export async function getTradovateTrades(
 
     // Save trades to database
     logger.info(`Attempting to save ${processedTrades.length} fill pair trades to database`)
-    const appliedFeeTypes = includedFeeTypes
+    let appliedFeeTypes = includedFeeTypes
+    const plannedFeeTypes = appliedFeeTypes
     const saveResult = await saveTradesAction(processedTrades, {
       ...serverActor(resolvedUserId),
       connectionId: connection?.id,
+      reassignAccountConnection: false,
       backfillCommissions: true,
       backfillCommissionKeys: authoritativeCommissionKeys,
-      isBackfillStillValid: async () => {
+      applyLatestFeePreference: async (trades, client) => {
+        if (!originConnectionId) return trades
+        const previous = plannedFeeTypes
+        const latest = await readFeePreferenceForConnectionId(
+          resolvedUserId,
+          originConnectionId,
+          client ?? prisma,
+        )
+        if (latest == null) return trades
+        includedFeeTypes = latest
+        appliedFeeTypes = latest
+        return trades.map((trade) => {
+          const nextCommission = commissionFromFeeBreakdown(
+            parseTradovateFeeBreakdown(trade.feeBreakdown),
+            latest,
+          )
+          if (nextCommission != null) {
+            return { ...trade, commission: nextCommission }
+          }
+          const key = tradovateFillPairKey(trade)
+          if (key) authoritativeCommissionKeys.delete(key)
+          // A new row must not keep a total planned under a previous
+          // selection (including all-disabled → 0, or a switch to types
+          // the current fetch does not cover). Existing rows are left
+          // alone later: backfill will not overwrite an unresolved total.
+          if (
+            tradovateFeeSelectionIsEmpty(latest) ||
+            !tradovateFeePreferencesEqual(latest, previous)
+          ) {
+            return { ...trade, commission: 0 }
+          }
+          return trade
+        })
+      },
+      resolveCommissionFromBreakdown: (breakdown) =>
+        commissionFromFeeBreakdown(
+          parseTradovateFeeBreakdown(breakdown),
+          appliedFeeTypes,
+        ),
+      readLatestIncludedFeeTypes: async (client) => {
+        if (!originConnectionId) return null
+        const latest = await readFeePreferenceForConnectionId(
+          resolvedUserId,
+          originConnectionId,
+          client ?? prisma,
+        )
+        if (latest != null) {
+          includedFeeTypes = latest
+          appliedFeeTypes = latest
+        }
+        return latest
+      },
+      isBackfillStillValid: async (client) => {
         // If this sync was tied to a connection, only rewrite history while
         // that same row still exists. A missing origin id means the row was
         // already gone at start — do not backfill.
@@ -2160,6 +2323,7 @@ export async function getTradovateTrades(
         const latest = await readFeePreferenceForConnectionId(
           resolvedUserId,
           originConnectionId,
+          client ?? prisma,
         )
         return latest != null && tradovateFeePreferencesEqual(latest, appliedFeeTypes)
       },
