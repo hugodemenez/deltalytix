@@ -101,7 +101,7 @@ export function calculateStatistics(
   const statistics = effectiveTrades.reduce((acc: StatisticsProps, trade: Trade) => {
     const pnl = trade.pnl;
     const commission = trade.commission || 0;
-    const netPnl = pnl - commission;
+    const netPnl = Math.round((pnl - commission) * 1e6) / 1e6;
     
     acc.nbTrades++;
     acc.cumulativePnl += pnl;

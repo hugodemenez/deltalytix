@@ -49,7 +49,7 @@ const chartConfig = {
 } satisfies ChartConfig
 
 export default function TimeRangePerformanceChart({ size = 'medium' }: TimeRangePerformanceChartProps) {
-  const { formattedTrades: trades, timeRange, setTimeRange, isLoading } = useData()
+  const { statisticsTrades: trades, timeRange, setTimeRange, isLoading } = useData()
   const t = useI18n()
   const [activeRange, setActiveRange] = React.useState<string | null>(null)
 

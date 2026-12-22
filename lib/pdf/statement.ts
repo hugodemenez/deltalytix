@@ -81,7 +81,7 @@ export interface StatementChartData {
   distribution: { win: number; breakeven: number; loss: number }
 }
 
-const netPnl = (trade: PdfTrade) => Number(trade.pnl || 0) - Number(trade.commission || 0)
+const netPnl = (trade: PdfTrade) => Math.round((Number(trade.pnl || 0) - Number(trade.commission || 0)) * 1e6) / 1e6
 
 function computeTradeDistribution(
   trades: PdfTrade[],

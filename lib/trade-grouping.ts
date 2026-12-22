@@ -1,4 +1,3 @@
-import { canonicalRithmicFillId } from "@/lib/rithmic-protocol/dedupe-fills"
 import {
   DEFAULT_TRADE_GROUPING_CONFIG,
   normalizeTradeGroupingConfig,
@@ -29,8 +28,9 @@ interface IndexedTrade<T extends GroupableTrade> {
   index: number
   entryMs: number | null
   closeMs: number | null
-  pairKey: string | null
 }
+
+const roundMoney = (value: number): number => Math.round(value * 1e6) / 1e6
 
 function parseTimestampMs(value: string | null | undefined): number | null {
   if (!value) return null
@@ -55,20 +55,15 @@ function partitionKey(trade: GroupableTrade): string {
   return `${account}|${instrument}|${side}`
 }
 
-function canonicalPairKey(trade: GroupableTrade): string | null {
-  const entryId = canonicalRithmicFillId(trade.entryId)
-  const closeId = canonicalRithmicFillId(trade.closeId)
-  if (!entryId || !closeId) return null
-  return `${entryId}|${closeId}`
-}
-
 function weightedAveragePrice(
   items: GroupableTrade[],
   field: "entryPrice" | "closePrice",
   fallback: string | null | undefined,
 ): string | null | undefined {
   const values = items.map((t) => t[field])
-  const nonEmpty = values.filter((v): v is string => typeof v === "string" && v.trim() !== "")
+  const nonEmpty = values.filter(
+    (v): v is string => typeof v === "string" && v.trim() !== "",
+  )
   if (nonEmpty.length === 0) return fallback
   if (nonEmpty.every((v) => v === nonEmpty[0])) return nonEmpty[0]
 
@@ -169,8 +164,8 @@ function mergeCluster<T extends GroupableTrade>(cluster: IndexedTrade<T>[]): {
 
   const merged: T = {
     ...first,
-    pnl,
-    commission,
+    pnl: roundMoney(pnl),
+    commission: roundMoney(commission),
     quantity,
     entryDate,
     closeDate,
@@ -202,151 +197,80 @@ function mergeCluster<T extends GroupableTrade>(cluster: IndexedTrade<T>[]): {
 
 interface SameOrderCluster<T extends GroupableTrade> {
   items: IndexedTrade<T>[]
-  minEntryMs: number | null
-  maxEntryMs: number | null
-  minCloseMs: number | null
-  maxCloseMs: number | null
-  pairKeys: Set<string>
-}
-
-function addItemToSameOrderCluster<T extends GroupableTrade>(
-  cluster: SameOrderCluster<T>,
-  item: IndexedTrade<T>,
-): void {
-  cluster.items.push(item)
-  if (item.entryMs !== null) {
-    cluster.minEntryMs =
-      cluster.minEntryMs === null
-        ? item.entryMs
-        : Math.min(cluster.minEntryMs, item.entryMs)
-    cluster.maxEntryMs =
-      cluster.maxEntryMs === null
-        ? item.entryMs
-        : Math.max(cluster.maxEntryMs, item.entryMs)
-  }
-  if (item.closeMs !== null) {
-    cluster.minCloseMs =
-      cluster.minCloseMs === null
-        ? item.closeMs
-        : Math.min(cluster.minCloseMs, item.closeMs)
-    cluster.maxCloseMs =
-      cluster.maxCloseMs === null
-        ? item.closeMs
-        : Math.max(cluster.maxCloseMs, item.closeMs)
-  }
-  if (item.pairKey) {
-    cluster.pairKeys.add(item.pairKey)
-  }
-}
-
-function mergeSameOrderClusters<T extends GroupableTrade>(
-  target: SameOrderCluster<T>,
-  source: SameOrderCluster<T>,
-): void {
-  for (const item of source.items) {
-    addItemToSameOrderCluster(target, item)
-  }
+  maxEntryMs: number
 }
 
 function groupPartitionSameOrder<T extends GroupableTrade>(
   items: IndexedTrade<T>[],
   windowMs: number,
 ): IndexedTrade<T>[][] {
-  const sorted = [...items].sort((a, b) => {
-    const aEntry = a.entryMs ?? Number.POSITIVE_INFINITY
-    const bEntry = b.entryMs ?? Number.POSITIVE_INFINITY
-    if (aEntry !== bEntry) return aEntry - bEntry
-    const aClose = a.closeMs ?? Number.POSITIVE_INFINITY
-    const bClose = b.closeMs ?? Number.POSITIVE_INFINITY
-    if (aClose !== bClose) return aClose - bClose
+  const valid: IndexedTrade<T>[] = []
+  const invalid: IndexedTrade<T>[] = []
+
+  for (const item of items) {
+    if (item.entryMs !== null && item.closeMs !== null) {
+      valid.push(item)
+    } else {
+      invalid.push(item)
+    }
+  }
+
+  valid.sort((a, b) => {
+    if (a.entryMs! !== b.entryMs!) return a.entryMs! - b.entryMs!
+    if (a.closeMs! !== b.closeMs!) return a.closeMs! - b.closeMs!
     return a.index - b.index
   })
 
   const clusters: SameOrderCluster<T>[] = []
-  const activeWindowClusters: SameOrderCluster<T>[] = []
-  const pairKeyToCluster = new Map<string, SameOrderCluster<T>>()
+  const active: SameOrderCluster<T>[] = []
 
-  for (const item of sorted) {
+  for (const item of valid) {
+    const entryMs = item.entryMs!
+    const closeMs = item.closeMs!
+
     // Expire clusters whose latest entry is beyond the sliding window
-    if (item.entryMs !== null) {
-      let write = 0
-      for (let i = 0; i < activeWindowClusters.length; i++) {
-        const c = activeWindowClusters[i]
-        if (c.maxEntryMs !== null && item.entryMs - c.maxEntryMs <= windowMs) {
-          activeWindowClusters[write++] = c
-        }
-      }
-      activeWindowClusters.length = write
-    }
-
-    const matches = new Set<SameOrderCluster<T>>()
-
-    if (item.pairKey) {
-      const byPair = pairKeyToCluster.get(item.pairKey)
-      if (byPair) matches.add(byPair)
-    }
-
-    if (item.entryMs !== null && item.closeMs !== null) {
-      for (const c of activeWindowClusters) {
-        if (
-          c.maxEntryMs !== null &&
-          c.minCloseMs !== null &&
-          c.maxCloseMs !== null &&
-          item.entryMs - c.maxEntryMs <= windowMs &&
-          item.closeMs >= c.minCloseMs - windowMs &&
-          item.closeMs <= c.maxCloseMs + windowMs
-        ) {
-          matches.add(c)
-        }
+    let write = 0
+    for (let i = 0; i < active.length; i++) {
+      const c = active[i]
+      if (entryMs - c.maxEntryMs <= windowMs) {
+        active[write++] = c
       }
     }
+    active.length = write
 
-    if (matches.size === 0) {
-      const created: SameOrderCluster<T> = {
-        items: [],
-        minEntryMs: null,
-        maxEntryMs: null,
-        minCloseMs: null,
-        maxCloseMs: null,
-        pairKeys: new Set(),
-      }
-      addItemToSameOrderCluster(created, item)
+    // Require at least one member in the cluster to satisfy BOTH entry & close bounds
+    const matches = active.filter((c) =>
+      c.items.some(
+        (m) =>
+          Math.abs(entryMs - m.entryMs!) <= windowMs &&
+          Math.abs(closeMs - m.closeMs!) <= windowMs,
+      ),
+    )
+
+    if (matches.length === 0) {
+      const created: SameOrderCluster<T> = { items: [item], maxEntryMs: entryMs }
       clusters.push(created)
-      if (item.entryMs !== null && item.closeMs !== null) {
-        activeWindowClusters.push(created)
-      }
-      if (item.pairKey) {
-        pairKeyToCluster.set(item.pairKey, created)
-      }
+      active.push(created)
     } else {
-      const matchedList = [...matches]
-      const primary = matchedList[0]
-      addItemToSameOrderCluster(primary, item)
-      if (item.pairKey) {
-        pairKeyToCluster.set(item.pairKey, primary)
-      }
-      for (let i = 1; i < matchedList.length; i++) {
-        const secondary = matchedList[i]
-        mergeSameOrderClusters(primary, secondary)
-        for (const key of secondary.pairKeys) {
-          pairKeyToCluster.set(key, primary)
+      const primary = matches[0]
+      primary.items.push(item)
+      if (entryMs > primary.maxEntryMs) primary.maxEntryMs = entryMs
+
+      for (let i = 1; i < matches.length; i++) {
+        const secondary = matches[i]
+        primary.items.push(...secondary.items)
+        if (secondary.maxEntryMs > primary.maxEntryMs) {
+          primary.maxEntryMs = secondary.maxEntryMs
         }
         const idx = clusters.indexOf(secondary)
         if (idx !== -1) clusters.splice(idx, 1)
-        const activeIdx = activeWindowClusters.indexOf(secondary)
-        if (activeIdx !== -1) activeWindowClusters.splice(activeIdx, 1)
-      }
-      if (
-        item.entryMs !== null &&
-        item.closeMs !== null &&
-        !activeWindowClusters.includes(primary)
-      ) {
-        activeWindowClusters.push(primary)
+        const activeIdx = active.indexOf(secondary)
+        if (activeIdx !== -1) active.splice(activeIdx, 1)
       }
     }
   }
 
-  return clusters.map((c) => c.items)
+  return [...clusters.map((c) => c.items), ...invalid.map((item) => [item])]
 }
 
 function groupPartitionPosition<T extends GroupableTrade>(
@@ -430,7 +354,6 @@ export function groupTradesForStats<T extends GroupableTrade>(
       index,
       entryMs: parseTimestampMs(trade.entryDate),
       closeMs: parseTimestampMs(trade.closeDate),
-      pairKey: canonicalPairKey(trade),
     }
 
     const manualGroupId =

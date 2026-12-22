@@ -10,6 +10,8 @@ import {
 import { CalendarEntry } from "@/app/[locale]/dashboard/types/calendar"
 import { useI18n } from '@/locales/client'
 import { DailyMood } from './daily-mood'
+import { useTradeGroupingStore } from '@/store/widgets/trade-grouping-store'
+import { groupTradesForStats } from '@/lib/trade-grouping'
 
 interface DailyStatsProps {
   dayData: CalendarEntry | undefined;
@@ -33,6 +35,12 @@ const formatDuration = (seconds: number) => {
 
 export function DailyStats({ dayData, isWeekly = false }: DailyStatsProps) {
   const t = useI18n()
+  const tradeGroupingConfig = useTradeGroupingStore((state) => state.config)
+
+  const groupedTrades = React.useMemo(
+    () => (dayData?.trades?.length ? groupTradesForStats(dayData.trades, tradeGroupingConfig) : []),
+    [dayData?.trades, tradeGroupingConfig],
+  )
 
   // Calculate stats
   const { totalPnL, avgTimeInPosition, accountCount, maxDrawdown, maxProfit } = React.useMemo(() => {
@@ -46,7 +54,7 @@ export function DailyStats({ dayData, isWeekly = false }: DailyStatsProps) {
       }
     }
 
-    // Calculate P&L for each account
+    // Calculate P&L for each account from raw rows so multi-account groups preserve every account
     const accountPnL = dayData.trades.reduce((acc, trade) => {
       const accountNumber = trade.accountNumber || 'Unknown'
       const totalPnL = trade.pnl - (trade.commission || 0)
@@ -55,11 +63,13 @@ export function DailyStats({ dayData, isWeekly = false }: DailyStatsProps) {
     }, {} as Record<string, number>)
 
     const totalPnL = Object.values(accountPnL).reduce((sum, pnl) => sum + pnl, 0)
-    const avgTimeInPosition = dayData.trades.reduce((sum, trade) => sum + trade.timeInPosition, 0) / dayData.trades.length
+    const avgTimeInPosition = groupedTrades.length > 0
+      ? groupedTrades.reduce((sum, trade) => sum + trade.timeInPosition, 0) / groupedTrades.length
+      : 0
     const accountCount = Object.keys(accountPnL).length
 
     // Add sorting and equity curve
-    const sortedTrades = dayData.trades.sort((a, b) => new Date(a.entryDate).getTime() - new Date(b.entryDate).getTime());
+    const sortedTrades = [...groupedTrades].sort((a, b) => new Date(a.entryDate).getTime() - new Date(b.entryDate).getTime());
     const equity = [0];
     let cumulative = 0;
     sortedTrades.forEach(trade => {
@@ -92,7 +102,7 @@ export function DailyStats({ dayData, isWeekly = false }: DailyStatsProps) {
       maxDrawdown: maxDD,
       maxProfit: maxRU
     }
-  }, [dayData?.trades])
+  }, [dayData?.trades, groupedTrades])
 
   if (!dayData?.trades?.length) {
     return null
@@ -130,7 +140,7 @@ export function DailyStats({ dayData, isWeekly = false }: DailyStatsProps) {
               {formatDuration(avgTimeInPosition)}
             </p>
             <p className="text-xs md:text-sm text-muted-foreground mt-1">
-              {t('calendar.charts.over')} {dayData.trades.length} {dayData.trades.length > 1 
+              {t('calendar.charts.over')} {groupedTrades.length} {groupedTrades.length > 1 
                 ? t('calendar.charts.trades') 
                 : t('calendar.charts.trade')}
             </p>

@@ -420,4 +420,145 @@ describe("groupTradesForStats", () => {
     expect(summary.winRate).toBeCloseTo(50)
     expect(charts.distribution).toEqual({ win: 1, breakeven: 0, loss: 1 })
   })
+
+  it("does not merge trades days apart that share recycled fill IDs or generic importer labels", () => {
+    const day1 = makeTrade({
+      id: "d1",
+      entryId: "1245660",
+      closeId: "1246380",
+      entryDate: "2026-09-29T13:57:21.000Z",
+      closeDate: "2026-09-29T13:59:42.000Z",
+      pnl: 50,
+    })
+    const day2 = makeTrade({
+      id: "d2",
+      entryId: "1245660",
+      closeId: "1246380",
+      entryDate: "2026-09-30T13:57:21.000Z",
+      closeDate: "2026-09-30T13:59:42.000Z",
+      pnl: -25,
+    })
+    const nt1 = makeTrade({
+      id: "nt1",
+      entryId: "Entry1",
+      closeId: "Profit target",
+      entryDate: "2026-09-30T10:00:00.000Z",
+      closeDate: "2026-09-30T10:05:00.000Z",
+      pnl: 40,
+    })
+    const nt2 = makeTrade({
+      id: "nt2",
+      entryId: "Entry1",
+      closeId: "Profit target",
+      entryDate: "2026-09-30T11:00:00.000Z",
+      closeDate: "2026-09-30T11:05:00.000Z",
+      pnl: 40,
+    })
+
+    const grouped = groupTradesForStats([day1, day2, nt1, nt2], {
+      mode: "same-order",
+      windowSeconds: 2,
+    })
+    expect(grouped).toHaveLength(4)
+  })
+
+  it("preserves payout eligibility for all accounts in a multi-account manual group", () => {
+    const t1 = makeTrade({
+      id: "ma-1",
+      accountNumber: "ACC-A",
+      groupId: "multi-acc-grp",
+      pnl: 100,
+      commission: 2,
+    })
+    const t2 = makeTrade({
+      id: "ma-2",
+      accountNumber: "ACC-B",
+      groupId: "multi-acc-grp",
+      pnl: 100,
+      commission: 2,
+    })
+    const accounts = [
+      {
+        number: "ACC-A",
+        resetDate: null,
+        payouts: [{ amount: 500, date: "2026-09-30T15:00:00.000Z" }],
+      },
+      {
+        number: "ACC-B",
+        resetDate: null,
+        payouts: [{ amount: 750, date: "2026-09-30T15:00:00.000Z" }],
+      },
+    ] as unknown as Parameters<typeof calculateStatistics>[1]
+
+    const stats = calculateStatistics([t1, t2], accounts, undefined, {
+      mode: "same-order",
+      windowSeconds: 2,
+      respectManualGroups: true,
+    })
+    expect(stats.nbTrades).toBe(1)
+    expect(stats.nbPayouts).toBe(2)
+    expect(stats.totalPayouts).toBe(1250)
+  })
+
+  it("requires at least one cluster member to match both entry and close window bounds", () => {
+    const baseMs = Date.parse("2026-09-30T14:00:00.000Z")
+    const iso = (offsetSec: number) => new Date(baseMs + offsetSec * 1000).toISOString()
+
+    // (0, 60) and (2, 62) are within 2s on both entry & close -> merge
+    // (4, 58) is 4s from (0, 60) on entry and 4s from (2, 62) on close -> must NOT merge
+    const t1 = makeTrade({ id: "w1", entryDate: iso(0), closeDate: iso(60), quantity: 1 })
+    const t2 = makeTrade({ id: "w2", entryDate: iso(2), closeDate: iso(62), quantity: 1 })
+    const t3 = makeTrade({ id: "w3", entryDate: iso(4), closeDate: iso(58), quantity: 1 })
+
+    const grouped = groupTradesForStats([t1, t2, t3], {
+      mode: "same-order",
+      windowSeconds: 2,
+    })
+    expect(grouped).toHaveLength(2)
+    expect(grouped[0].quantity).toBe(2)
+    expect(grouped[1].quantity).toBe(1)
+  })
+
+  it("normalizes floating-point residue on grouped monetary totals for exact breakeven classification", () => {
+    const f1 = makeTrade({
+      id: "fp-1",
+      entryDate: "2026-09-30T14:00:00.000Z",
+      closeDate: "2026-09-30T14:01:00.000Z",
+      pnl: 0.1,
+      commission: 0.15,
+    })
+    const f2 = makeTrade({
+      id: "fp-2",
+      entryDate: "2026-09-30T14:00:01.000Z",
+      closeDate: "2026-09-30T14:01:00.500Z",
+      pnl: 0.2,
+      commission: 0.15,
+    })
+
+    const grouping = { mode: "same-order" as const, windowSeconds: 2, respectManualGroups: true }
+    const stats = calculateStatistics([f1, f2], [], { min: 0, max: 0 }, grouping)
+    expect(stats.nbTrades).toBe(1)
+    expect(stats.nbBe).toBe(1)
+    expect(stats.nbWin).toBe(0)
+    expect(stats.nbLoss).toBe(0)
+    expect(stats.winRate).toBe(0)
+
+    const pdfSummary = computeSummary(
+      [f1, f2].map((t) => ({
+        entryDate: t.entryDate,
+        closeDate: t.closeDate,
+        pnl: t.pnl,
+        commission: t.commission,
+        accountNumber: t.accountNumber,
+        side: t.side,
+        quantity: t.quantity,
+        instrument: t.instrument,
+        timeInPosition: t.timeInPosition,
+      })),
+      { min: 0, max: 0 },
+      grouping,
+    )
+    expect(pdfSummary.totalTrades).toBe(1)
+    expect(pdfSummary.winRate).toBe(0)
+  })
 })

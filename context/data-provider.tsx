@@ -1033,7 +1033,7 @@ export const DataProvider: React.FC<{
   );
 
   const statistics = useMemo(() => {
-    const stats = calculateStatistics(statisticsTrades, accounts, breakevenRange);
+    const stats = calculateStatistics(formattedTrades, accounts, breakevenRange, tradeGroupingConfig);
 
     // Calculate gross profits and gross losses including commissions
     const grossProfits = statisticsTrades.reduce((sum, trade) => {
@@ -1060,7 +1060,7 @@ export const DataProvider: React.FC<{
       ...stats,
       profitFactor,
     };
-  }, [statisticsTrades, accounts, breakevenRange]);
+  }, [formattedTrades, statisticsTrades, accounts, breakevenRange, tradeGroupingConfig]);
 
   const calendarData = useMemo(
     () => formatCalendarData(formattedTrades, accounts, timezone),

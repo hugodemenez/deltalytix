@@ -89,7 +89,7 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 export default function PnLBySideChart({
   size = "medium",
 }: PnLBySideChartProps) {
-  const { formattedTrades: trades, isLoading } = useData();
+  const { statisticsTrades: trades, isLoading } = useData();
   const [showAverage, setShowAverage] = React.useState(true);
   const t = useI18n();
 
