@@ -70,6 +70,8 @@ import { useEquityChartStore } from "@/store/widgets/equity-chart-store";
 import { useEquityChartDataStore } from "@/store/widgets/equity-chart-data-store";
 import { useStripeSubscriptionStore } from "@/store/stripe-subscription-store";
 import { useBreakevenStore } from "@/store/widgets/breakeven-store";
+import { useTradeGroupingStore } from "@/store/widgets/trade-grouping-store";
+import { groupTradesForStats } from "@/lib/trade-grouping";
 import { getSubscriptionData } from "@/server/billing";
 import {
   computeEquityChartData,
@@ -236,6 +238,7 @@ interface DataContextType {
 
   // Formatted trades and filters
   formattedTrades: PrismaTrade[];
+  statisticsTrades: PrismaTrade[];
   instruments: string[];
   setInstruments: React.Dispatch<React.SetStateAction<string[]>>;
   accountNumbers: string[];
@@ -337,6 +340,7 @@ export const DataProvider: React.FC<{
   const [hasFinishedInitialTradeLoad, setHasFinishedInitialTradeLoad] = useState(false);
 
   const breakevenRange = useBreakevenStore((state) => state.range);
+  const tradeGroupingConfig = useTradeGroupingStore((state) => state.config);
 
   const equityChartConfig = useEquityChartStore((state) => state.config);
   const setEquityChartData = useEquityChartDataStore((state) => state.setData);
@@ -1023,17 +1027,22 @@ export const DataProvider: React.FC<{
     isLoading,
   ]);
 
+  const statisticsTrades = useMemo(
+    () => groupTradesForStats(formattedTrades, tradeGroupingConfig),
+    [formattedTrades, tradeGroupingConfig]
+  );
+
   const statistics = useMemo(() => {
-    const stats = calculateStatistics(formattedTrades, accounts, breakevenRange);
+    const stats = calculateStatistics(statisticsTrades, accounts, breakevenRange);
 
     // Calculate gross profits and gross losses including commissions
-    const grossProfits = formattedTrades.reduce((sum, trade) => {
+    const grossProfits = statisticsTrades.reduce((sum, trade) => {
       const totalPnL = trade.pnl - trade.commission;
       return totalPnL > 0 ? sum + totalPnL : sum;
     }, 0);
 
     const grossLosses = Math.abs(
-      formattedTrades.reduce((sum, trade) => {
+      statisticsTrades.reduce((sum, trade) => {
         const totalPnL = trade.pnl - trade.commission;
         return totalPnL < 0 ? sum + totalPnL : sum;
       }, 0)
@@ -1051,7 +1060,7 @@ export const DataProvider: React.FC<{
       ...stats,
       profitFactor,
     };
-  }, [formattedTrades, accounts, breakevenRange]);
+  }, [statisticsTrades, accounts, breakevenRange]);
 
   const calendarData = useMemo(
     () => formatCalendarData(formattedTrades, accounts, timezone),
@@ -1671,6 +1680,7 @@ export const DataProvider: React.FC<{
 
     // Formatted trades and filters
     formattedTrades,
+    statisticsTrades,
     instruments,
     setInstruments,
     accountNumbers,

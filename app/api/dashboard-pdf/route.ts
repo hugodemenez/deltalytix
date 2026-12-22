@@ -6,6 +6,7 @@ import { StatementDocument, type StatementStrings } from "@/lib/pdf/statement-do
 import { makePdfTranslator } from "@/lib/pdf/locale"
 import { sanitizeTrades, type ExportPdfPayload } from "@/lib/pdf/statement"
 import { DEFAULT_BREAKEVEN_RANGE, type BreakevenRange } from "@/types/breakeven"
+import { normalizeTradeGroupingConfig } from "@/types/trade-grouping"
 
 // Generate the dashboard PDF on the server. Moving rendering off the client
 // avoids the mobile tab-reload/out-of-memory failures that html2canvas caused:
@@ -76,6 +77,9 @@ export async function POST(request: NextRequest) {
       dateRange: body.dateRange ?? null,
       accountNumbers: Array.isArray(body.accountNumbers) ? body.accountNumbers.map(String) : [],
       breakevenRange: sanitizeBreakevenRange(body.breakevenRange),
+      tradeGrouping: body.tradeGrouping
+        ? normalizeTradeGroupingConfig(body.tradeGrouping)
+        : undefined,
       trades,
     }
 

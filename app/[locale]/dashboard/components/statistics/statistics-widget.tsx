@@ -7,6 +7,8 @@ import { InfoBubble } from "@/components/ui/info-bubble"
 import { cn, calculateStatistics } from "@/lib/utils"
 import { useI18n, useCurrentLocale } from "@/locales/client"
 import { useBreakevenStore } from "@/store/widgets/breakeven-store"
+import { useTradeGroupingStore } from "@/store/widgets/trade-grouping-store"
+import { groupTradesForStats } from "@/lib/trade-grouping"
 import { CalendarEntry } from "@/app/[locale]/dashboard/types/calendar"
 import { Trade } from "@/prisma/generated/prisma/browser"
 
@@ -18,6 +20,7 @@ interface StatisticsWidgetProps {
 export default function StatisticsWidget({ size = 'medium', dayData }: StatisticsWidgetProps) {
   const dataContext = useData()
   const breakevenRange = useBreakevenStore((state) => state.range)
+  const tradeGroupingConfig = useTradeGroupingStore((state) => state.config)
   const t = useI18n()
   const locale = useCurrentLocale()
 
@@ -42,12 +45,17 @@ export default function StatisticsWidget({ size = 'medium', dayData }: Statistic
   }
 
   // Calculate statistics - either for a specific day or for all data
+  const groupedDayTrades = React.useMemo(() => {
+    if (!dayData?.trades) return null
+    return groupTradesForStats(dayData.trades as Trade[], tradeGroupingConfig)
+  }, [dayData?.trades, tradeGroupingConfig])
+
   const statistics = React.useMemo(() => {
-    if (dayData?.trades) {
-      return calculateStatistics(dayData.trades as Trade[], [], breakevenRange)
+    if (groupedDayTrades) {
+      return calculateStatistics(groupedDayTrades, [], breakevenRange)
     }
     return dataContext.statistics
-  }, [dayData, dataContext.statistics, breakevenRange])
+  }, [groupedDayTrades, dataContext.statistics, breakevenRange])
 
   const calendarData = React.useMemo(() => {
     if (dayData) {
@@ -89,11 +97,22 @@ export default function StatisticsWidget({ size = 'medium', dayData }: Statistic
     longNumber: values.longNumber,
   }))
 
-  const longNumber = chartData.reduce((acc, curr) => acc + curr.longNumber, 0)
-  const shortNumber = chartData.reduce((acc, curr) => acc + curr.shortNumber, 0)
+  const sideTrades = groupedDayTrades ?? dataContext.statisticsTrades
+  const { longNumber, shortNumber } = React.useMemo(() => {
+    let long = 0
+    let short = 0
+    for (const trade of sideTrades) {
+      const isLong = trade.side
+        ? (trade.side.toLowerCase() === 'long' || trade.side.toLowerCase() === 'buy' || trade.side.toLowerCase() === 'b')
+        : (new Date(trade.entryDate).getTime() < new Date(trade.closeDate).getTime())
+      if (isLong) long += 1
+      else short += 1
+    }
+    return { longNumber: long, shortNumber: short }
+  }, [sideTrades])
   const totalTrades = longNumber + shortNumber
-  const longRate = Number((longNumber / totalTrades * 100).toFixed(2))
-  const shortRate = Number((shortNumber / totalTrades * 100).toFixed(2))
+  const longRate = totalTrades > 0 ? Number((longNumber / totalTrades * 100).toFixed(2)) : 0
+  const shortRate = totalTrades > 0 ? Number((shortNumber / totalTrades * 100).toFixed(2)) : 0
 
   // Calculate average win/loss based on daily P&L
   // For single day mode, use the day's P&L directly; for multi-day, calculate average

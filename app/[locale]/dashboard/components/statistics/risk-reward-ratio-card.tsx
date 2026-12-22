@@ -12,13 +12,13 @@ interface RiskRewardRatioCardProps {
 
 export default function RiskRewardRatioCard(_props: RiskRewardRatioCardProps) {
   void _props
-  const { formattedTrades } = useData()
+  const { statisticsTrades } = useData()
   const t = useI18n()
   
   const riskRewardRatio = useMemo(() => {
     // Filter winning and losing trades
-    const winningTrades = formattedTrades.filter(trade => trade.pnl > 0)
-    const losingTrades = formattedTrades.filter(trade => trade.pnl < 0)
+    const winningTrades = statisticsTrades.filter(trade => trade.pnl > 0)
+    const losingTrades = statisticsTrades.filter(trade => trade.pnl < 0)
 
     // Calculate averages
     const avgWin = winningTrades.length > 0
@@ -35,7 +35,7 @@ export default function RiskRewardRatioCard(_props: RiskRewardRatioCardProps) {
       : 0
     
     return riskRewardRatio
-  }, [formattedTrades])
+  }, [statisticsTrades])
 
   return (
     <KpiCard
