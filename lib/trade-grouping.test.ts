@@ -561,4 +561,24 @@ describe("groupTradesForStats", () => {
     expect(pdfSummary.totalTrades).toBe(1)
     expect(pdfSummary.winRate).toBe(0)
   })
+
+  it("keeps disjoint back-to-back scalps separate while merging overlapping split fills", () => {
+    const baseMs = Date.parse("2026-09-30T14:00:00.000Z")
+    const iso = (offsetSec: number) => new Date(baseMs + offsetSec * 1000).toISOString()
+
+    // Disjoint back-to-back scalps: 0–1s and 2–3s (within 2s window, but no overlapping exposure)
+    const scalp1 = makeTrade({ id: "s1", entryDate: iso(0), closeDate: iso(1), pnl: 10 })
+    const scalp2 = makeTrade({ id: "s2", entryDate: iso(2), closeDate: iso(3), pnl: -10 })
+    expect(
+      groupTradesForStats([scalp1, scalp2], { mode: "same-order", windowSeconds: 2 }),
+    ).toHaveLength(2)
+
+    // Overlapping split fills: 0–60s and 1–61s
+    const fill1 = makeTrade({ id: "o1", entryDate: iso(0), closeDate: iso(60), quantity: 1, pnl: 20 })
+    const fill2 = makeTrade({ id: "o2", entryDate: iso(1), closeDate: iso(61), quantity: 2, pnl: 40 })
+    const merged = groupTradesForStats([fill1, fill2], { mode: "same-order", windowSeconds: 2 })
+    expect(merged).toHaveLength(1)
+    expect(merged[0].quantity).toBe(3)
+    expect(merged[0].pnl).toBe(60)
+  })
 })

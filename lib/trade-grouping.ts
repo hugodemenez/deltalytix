@@ -238,10 +238,12 @@ function groupPartitionSameOrder<T extends GroupableTrade>(
     }
     active.length = write
 
-    // Require at least one member in the cluster to satisfy BOTH entry & close bounds
+    // Require at least one member in the cluster to overlap in time AND satisfy both entry & close bounds
     const matches = active.filter((c) =>
       c.items.some(
         (m) =>
+          entryMs <= m.closeMs! &&
+          m.entryMs! <= closeMs &&
           Math.abs(entryMs - m.entryMs!) <= windowMs &&
           Math.abs(closeMs - m.closeMs!) <= windowMs,
       ),

@@ -68,8 +68,8 @@ export function DailyStats({ dayData, isWeekly = false }: DailyStatsProps) {
       : 0
     const accountCount = Object.keys(accountPnL).length
 
-    // Add sorting and equity curve
-    const sortedTrades = [...groupedTrades].sort((a, b) => new Date(a.entryDate).getTime() - new Date(b.entryDate).getTime());
+    // Add sorting and equity curve from raw rows so drawdown/runup reflects realized equity movements
+    const sortedTrades = [...dayData.trades].sort((a, b) => new Date(a.entryDate).getTime() - new Date(b.entryDate).getTime());
     const equity = [0];
     let cumulative = 0;
     sortedTrades.forEach(trade => {

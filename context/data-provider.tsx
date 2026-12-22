@@ -72,6 +72,7 @@ import { useStripeSubscriptionStore } from "@/store/stripe-subscription-store";
 import { useBreakevenStore } from "@/store/widgets/breakeven-store";
 import { useTradeGroupingStore } from "@/store/widgets/trade-grouping-store";
 import { groupTradesForStats } from "@/lib/trade-grouping";
+import { UNGROUPED_TRADE_GROUPING_CONFIG } from "@/types/trade-grouping";
 import { getSubscriptionData } from "@/server/billing";
 import {
   computeEquityChartData,
@@ -340,7 +341,10 @@ export const DataProvider: React.FC<{
   const [hasFinishedInitialTradeLoad, setHasFinishedInitialTradeLoad] = useState(false);
 
   const breakevenRange = useBreakevenStore((state) => state.range);
-  const tradeGroupingConfig = useTradeGroupingStore((state) => state.config);
+  const storedTradeGroupingConfig = useTradeGroupingStore((state) => state.config);
+  const tradeGroupingConfig = isSharedView
+    ? UNGROUPED_TRADE_GROUPING_CONFIG
+    : storedTradeGroupingConfig;
 
   const equityChartConfig = useEquityChartStore((state) => state.config);
   const setEquityChartData = useEquityChartDataStore((state) => state.setData);
