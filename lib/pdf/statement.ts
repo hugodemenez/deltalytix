@@ -4,6 +4,8 @@ import {
   DEFAULT_BREAKEVEN_RANGE,
   classifyTradeOutcome,
 } from "@/types/breakeven"
+import { groupTradesForStats } from "@/lib/trade-grouping"
+import type { TradeGroupingConfig } from "@/types/trade-grouping"
 
 // Slim trade shape the client sends to the PDF route. It mirrors the fields the
 // dashboard's summary and charts actually read, so the server can reproduce the
@@ -19,6 +21,9 @@ export interface PdfTrade {
   quantity: number
   instrument: string
   timeInPosition: number
+  entryId?: string | null
+  closeId?: string | null
+  groupId?: string | null
 }
 
 export type PdfLocale = "en" | "fr"
@@ -30,6 +35,7 @@ export interface ExportPdfPayload {
   dateRange: { from: string | null; to: string | null } | null
   accountNumbers: string[]
   breakevenRange?: BreakevenRange
+  tradeGrouping?: TradeGroupingConfig
   trades: PdfTrade[]
 }
 
@@ -49,6 +55,9 @@ export function sanitizeTrades(input: unknown): PdfTrade[] {
       quantity: Number(trade.quantity ?? 0),
       instrument: String(trade.instrument ?? ""),
       timeInPosition: Number(trade.timeInPosition ?? 0),
+      entryId: trade.entryId != null ? String(trade.entryId) : null,
+      closeId: trade.closeId != null ? String(trade.closeId) : null,
+      groupId: trade.groupId != null ? String(trade.groupId) : null,
     }
   })
 }
@@ -72,7 +81,7 @@ export interface StatementChartData {
   distribution: { win: number; breakeven: number; loss: number }
 }
 
-const netPnl = (trade: PdfTrade) => Number(trade.pnl || 0) - Number(trade.commission || 0)
+const netPnl = (trade: PdfTrade) => Math.round((Number(trade.pnl || 0) - Number(trade.commission || 0)) * 1e6) / 1e6
 
 function computeTradeDistribution(
   trades: PdfTrade[],
@@ -99,13 +108,17 @@ function computeTradeDistribution(
 export function computeSummary(
   trades: PdfTrade[],
   breakevenRange: BreakevenRange = DEFAULT_BREAKEVEN_RANGE,
+  tradeGrouping?: Partial<TradeGroupingConfig>,
 ): SummaryMetrics {
-  const totalGrossPnl = trades.reduce((sum, t) => sum + Number(t.pnl || 0), 0)
-  const totalNetPnl = trades.reduce((sum, t) => sum + netPnl(t), 0)
-  const { win } = computeTradeDistribution(trades, breakevenRange)
-  const winRate = trades.length > 0 ? (win / trades.length) * 100 : 0
+  const effectiveTrades = tradeGrouping
+    ? groupTradesForStats(trades, tradeGrouping)
+    : trades
+  const totalGrossPnl = effectiveTrades.reduce((sum, t) => sum + Number(t.pnl || 0), 0)
+  const totalNetPnl = effectiveTrades.reduce((sum, t) => sum + netPnl(t), 0)
+  const { win } = computeTradeDistribution(effectiveTrades, breakevenRange)
+  const winRate = effectiveTrades.length > 0 ? (win / effectiveTrades.length) * 100 : 0
   return {
-    totalTrades: trades.length,
+    totalTrades: effectiveTrades.length,
     winRate,
     totalGrossPnl,
     totalNetPnl,
@@ -154,6 +167,7 @@ export function computeChartData(
   trades: PdfTrade[],
   timezone: string,
   breakevenRange: BreakevenRange = DEFAULT_BREAKEVEN_RANGE,
+  tradeGrouping?: Partial<TradeGroupingConfig>,
 ): StatementChartData {
   // Equity: cumulative net pnl per day, in chronological order.
   const equityBuckets = bucketByDay(trades, "entryDate", timezone)
@@ -188,7 +202,10 @@ export function computeChartData(
     return { label: weekdayLabels[i], value: count > 0 ? total / count : 0 }
   })
 
-  const distribution = computeTradeDistribution(trades, breakevenRange)
+  const distributionTrades = tradeGrouping
+    ? groupTradesForStats(trades, tradeGrouping)
+    : trades
+  const distribution = computeTradeDistribution(distributionTrades, breakevenRange)
 
   return { equity, dailyPnl, weekdayPnl, distribution }
 }

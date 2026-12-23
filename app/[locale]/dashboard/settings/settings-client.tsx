@@ -8,6 +8,18 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { useTradeGroupingStore } from '@/store/widgets/trade-grouping-store'
+import {
+  TRADE_GROUPING_WINDOW_OPTIONS,
+  type TradeGroupingMode,
+} from '@/types/trade-grouping'
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -131,6 +143,14 @@ export default function SettingsPage({
   const consentCopy = getConsentRecordCopy(t)
   const isMobile = useIsMobile()
   const user = useUserStore((state) => state.supabaseUser)
+  const tradeGroupingConfig = useTradeGroupingStore((state) => state.config)
+  const setTradeGroupingMode = useTradeGroupingStore((state) => state.setMode)
+  const setTradeGroupingWindow = useTradeGroupingStore(
+    (state) => state.setWindowSeconds
+  )
+  const setRespectManualGroups = useTradeGroupingStore(
+    (state) => state.setRespectManualGroups
+  )
 
   const [identities, setIdentities] = useState<UserIdentity[]>([])
   const [linking, setLinking] = useState(false)
@@ -430,6 +450,88 @@ export default function SettingsPage({
           initialPersonalTokens={initialPersonalTokens}
           ownedAppCount={ownedAppCount}
         />
+
+        <SettingsSection label={t('dashboard.settings.tradingPreferences')}>
+          <div className="divide-y divide-[#E5E5E5] dark:divide-border">
+            <PrefRow className="flex-wrap sm:flex-nowrap">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[#171717] dark:text-foreground">
+                  {t('dashboard.settings.tradeGrouping.title')}
+                </p>
+                <p className="mt-0.5 text-xs text-[#686D67] dark:text-muted-foreground">
+                  {t('dashboard.settings.tradeGrouping.description')}
+                </p>
+              </div>
+              <Select
+                value={tradeGroupingConfig.mode}
+                onValueChange={(value) =>
+                  setTradeGroupingMode(value as TradeGroupingMode)
+                }
+              >
+                <SelectTrigger
+                  aria-label={t('dashboard.settings.tradeGrouping.title')}
+                  className="h-9 w-full shrink-0 rounded-[4px] border-[#E5E5E5] bg-white text-sm shadow-none sm:w-[220px] dark:border-border dark:bg-background"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">
+                    {t('dashboard.settings.tradeGrouping.mode.none')}
+                  </SelectItem>
+                  <SelectItem value="same-order">
+                    {t('dashboard.settings.tradeGrouping.mode.sameOrder')}
+                  </SelectItem>
+                  <SelectItem value="position">
+                    {t('dashboard.settings.tradeGrouping.mode.position')}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </PrefRow>
+            {tradeGroupingConfig.mode === 'same-order' && (
+              <PrefRow>
+                <p className="text-sm font-medium text-[#171717] dark:text-foreground">
+                  {t('dashboard.settings.tradeGrouping.window')}
+                </p>
+                <Select
+                  value={String(tradeGroupingConfig.windowSeconds)}
+                  onValueChange={(value) =>
+                    setTradeGroupingWindow(Number(value))
+                  }
+                >
+                  <SelectTrigger
+                    aria-label={t('dashboard.settings.tradeGrouping.window')}
+                    className="h-9 w-[100px] shrink-0 rounded-[4px] border-[#E5E5E5] bg-white text-sm shadow-none dark:border-border dark:bg-background"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {TRADE_GROUPING_WINDOW_OPTIONS.map((seconds) => (
+                      <SelectItem key={seconds} value={String(seconds)}>
+                        {seconds}s
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </PrefRow>
+            )}
+            <PrefRow>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[#171717] dark:text-foreground">
+                  {t('dashboard.settings.tradeGrouping.manualGroups')}
+                </p>
+                <p className="mt-0.5 text-xs text-[#686D67] dark:text-muted-foreground">
+                  {t('dashboard.settings.tradeGrouping.manualGroups.description')}
+                </p>
+              </div>
+              <Switch
+                checked={tradeGroupingConfig.respectManualGroups}
+                onCheckedChange={(checked) => setRespectManualGroups(checked)}
+                aria-label={t('dashboard.settings.tradeGrouping.manualGroups')}
+                className="shrink-0 border border-[#E5E5E5] [&>span]:!bg-[#171717] data-[state=checked]:border-[#171717] data-[state=checked]:bg-[#171717] data-[state=checked]:[&>span]:!bg-white data-[state=unchecked]:bg-white dark:border-border dark:data-[state=checked]:bg-foreground"
+              />
+            </PrefRow>
+          </div>
+        </SettingsSection>
 
         <SettingsSection label={t('dashboard.settings.weeklyRecap')}>
           <div className="divide-y divide-[#E5E5E5] dark:divide-border">

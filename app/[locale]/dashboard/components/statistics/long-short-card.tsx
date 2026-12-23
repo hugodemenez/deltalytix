@@ -11,22 +11,21 @@ interface LongShortPerformanceCardProps {
 
 export default function LongShortPerformanceCard(_props: LongShortPerformanceCardProps) {
   void _props
-  const { calendarData } = useData()
-  const  t  = useI18n()
+  const { statisticsTrades } = useData()
+  const t = useI18n()
 
-  // Calculate long/short data
-  const chartData = Object.entries(calendarData).map(([date, values]) => ({
-    date,
-    pnl: values.pnl,
-    shortNumber: values.shortNumber,
-    longNumber: values.longNumber,
-  }))
-
-  const longNumber = chartData.reduce((acc, curr) => acc + curr.longNumber, 0)
-  const shortNumber = chartData.reduce((acc, curr) => acc + curr.shortNumber, 0)
+  let longNumber = 0
+  let shortNumber = 0
+  for (const trade of statisticsTrades) {
+    const isLong = trade.side
+      ? (trade.side.toLowerCase() === 'long' || trade.side.toLowerCase() === 'buy' || trade.side.toLowerCase() === 'b')
+      : (new Date(trade.entryDate).getTime() < new Date(trade.closeDate).getTime())
+    if (isLong) longNumber += 1
+    else shortNumber += 1
+  }
   const totalTrades = longNumber + shortNumber
-  const longRate = Number((longNumber / totalTrades * 100).toFixed(2))
-  const shortRate = Number((shortNumber / totalTrades * 100).toFixed(2))
+  const longRate = totalTrades > 0 ? Number((longNumber / totalTrades * 100).toFixed(2)) : 0
+  const shortRate = totalTrades > 0 ? Number((shortNumber / totalTrades * 100).toFixed(2)) : 0
 
   return (
     <KpiCard
