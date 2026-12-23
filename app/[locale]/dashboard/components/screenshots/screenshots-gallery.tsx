@@ -119,7 +119,7 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
   const [filter, setFilter] = useState<ScreenshotOutcomeFilter>('all')
   const [page, setPage] = useState(0)
   const [isTitleHidden, setIsTitleHidden] = useState(false)
-  const [selection, setSelection] = useState<{ tile: ScreenshotTile; thumbnailSrc?: string } | null>(null)
+  const [selection, setSelection] = useState<{ tile: ScreenshotTile; thumbnails: Map<string, string> } | null>(null)
   const openerRef = useRef<ScreenshotTile | null>(null)
   const tileButtons = useRef(new Map<string, { tile: ScreenshotTile; button: HTMLButtonElement }>())
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -446,11 +446,18 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
                           else tileButtons.current.delete(tile.key)
                         }}
                         type="button"
-                        onClick={(event) => {
+                        onClick={() => {
                           openerRef.current = tile
-                          const image = event.currentTarget.querySelector('img')
-                          const thumbnailSrc = image?.complete && image.naturalWidth ? image.currentSrc : undefined
-                          setSelection({ tile, thumbnailSrc })
+                          // Reuse loaded thumbnails (including blob URLs) without
+                          // starting any new requests for offscreen tiles.
+                          const thumbnails = new Map<string, string>()
+                          for (const { tile: mounted, button } of tileButtons.current.values()) {
+                            const image = button.querySelector('img')
+                            if (image?.complete && image.naturalWidth && image.currentSrc) {
+                              thumbnails.set(mounted.src, image.currentSrc)
+                            }
+                          }
+                          setSelection({ tile, thumbnails })
                         }}
                         aria-label={t('dashboard.screenshots.tile.open', {
                           instrument: entry.instrument,
@@ -535,10 +542,10 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
         index={openIndex === -1 ? null : openIndex}
         locale={locale}
         describe={describe}
-        thumbnailSrc={selection && selection.tile.src === tiles[openIndex]?.src ? selection.thumbnailSrc : undefined}
+        thumbnails={selection?.thumbnails}
         onIndexChange={(index) => {
           const tile = index === null ? undefined : tiles[index]
-          setSelection(tile ? { tile } : null)
+          setSelection(previous => tile && previous ? { ...previous, tile } : null)
         }}
         onCloseFocus={restoreFocus}
       />
