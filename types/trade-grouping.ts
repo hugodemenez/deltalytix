@@ -17,7 +17,7 @@ export type TradeGroupingConfig = {
 export const TRADE_GROUPING_WINDOW_OPTIONS = [2, 5, 10, 30] as const
 
 export const DEFAULT_TRADE_GROUPING_CONFIG: TradeGroupingConfig = {
-  mode: "same-order",
+  mode: "position",
   windowSeconds: 2,
   respectManualGroups: true,
 }
