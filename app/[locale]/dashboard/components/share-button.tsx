@@ -47,6 +47,7 @@ import { useTradesStore } from "../../../../store/trades-store"
 import { useUserStore } from "../../../../store/user-store"
 import { useData } from "@/context/data-provider"
 import { useBreakevenStore } from "@/store/widgets/breakeven-store"
+import { useTradeGroupingStore } from "@/store/widgets/trade-grouping-store"
 
 interface ShareButtonProps {
   variant?: "ghost" | "outline" | "secondary"
@@ -150,6 +151,7 @@ export const ShareButton = forwardRef<HTMLButtonElement, ShareButtonProps>(
     // source for the summary so the numbers always match the charts.
     const { formattedTrades, dateRange: globalDateRange, accountNumbers: globalAccountNumbers } = useData()
     const breakevenRange = useBreakevenStore((state) => state.range)
+  const tradeGrouping = useTradeGroupingStore((state) => state.config)
     const [selectedAccounts, setSelectedAccounts] = useState<string[]>([])
     const [open, setOpen] = useState(false)
     const [comboboxOpen, setComboboxOpen] = useState(false)
@@ -473,6 +475,7 @@ export const ShareButton = forwardRef<HTMLButtonElement, ShareButtonProps>(
             : null,
           accountNumbers: globalAccountNumbers,
           breakevenRange,
+          tradeGrouping,
           trades: filteredTrades.map((trade) => ({
             entryDate: trade.entryDate,
             closeDate: trade.closeDate ?? null,
@@ -483,6 +486,9 @@ export const ShareButton = forwardRef<HTMLButtonElement, ShareButtonProps>(
             quantity: Number(trade.quantity || 0),
             instrument: trade.instrument,
             timeInPosition: Number(trade.timeInPosition || 0),
+            entryId: trade.entryId ?? null,
+            closeId: trade.closeId ?? null,
+            groupId: trade.groupId ?? null,
           })),
         }
 

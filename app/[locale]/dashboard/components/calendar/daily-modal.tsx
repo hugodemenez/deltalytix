@@ -24,6 +24,8 @@ import { CalendarEntry } from "@/app/[locale]/dashboard/types/calendar";
 import { Charts } from "./charts";
 import { useI18n, useCurrentLocale } from "@/locales/client";
 import { DailyStats } from "./daily-stats";
+import { useTradeGroupingStore } from "@/store/widgets/trade-grouping-store";
+import { groupTradesForStats } from "@/lib/trade-grouping";
 import { DailyComment } from "./daily-comment";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useUserStore } from "../../../../../store/user-store";
@@ -136,6 +138,11 @@ export function CalendarModal({
   const timezone = useUserStore((state) => state.timezone);
   const dateLocale = locale === "fr" ? fr : enUS;
   const isDesktop = useMediaQuery("(min-width: 640px)");
+  const tradeGroupingConfig = useTradeGroupingStore((state) => state.config);
+  const groupedTradeCount = React.useMemo(
+    () => (dayData?.trades?.length ? groupTradesForStats(dayData.trades, tradeGroupingConfig).length : (dayData?.tradeNumber ?? 0)),
+    [dayData?.trades, dayData?.tradeNumber, tradeGroupingConfig],
+  );
   const [formattedDate, setFormattedDate] = useState<string>("");
 
   React.useEffect(() => {
@@ -151,7 +158,7 @@ export function CalendarModal({
   if (!selectedDate) return null;
 
   if (!isDesktop) {
-    const tradeCount = dayData?.tradeNumber ?? 0;
+    const tradeCount = groupedTradeCount;
 
     return (
       <Drawer open={isOpen} onOpenChange={onOpenChange}>

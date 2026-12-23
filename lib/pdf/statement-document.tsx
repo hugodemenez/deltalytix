@@ -391,8 +391,8 @@ export function StatementDocument({
   generatedAt: string
 }) {
   const breakevenRange = payload.breakevenRange ?? DEFAULT_BREAKEVEN_RANGE
-  const summary = computeSummary(payload.trades, breakevenRange)
-  const charts = computeChartData(payload.trades, payload.timezone, breakevenRange)
+  const summary = computeSummary(payload.trades, breakevenRange, payload.tradeGrouping)
+  const charts = computeChartData(payload.trades, payload.timezone, breakevenRange, payload.tradeGrouping)
   const { dateRangeLabel, accountLabel } = resolveHeaderLabels(
     payload,
     strings.allTime,

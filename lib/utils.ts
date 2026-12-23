@@ -6,6 +6,8 @@ import { formatInTimeZone } from 'date-fns-tz'
 import { StatisticsProps } from "@/app/[locale]/dashboard/types/statistics"
 import { Account } from "@/context/data-provider"
 import { BreakevenRange } from "@/types/breakeven"
+import { groupTradesForStats } from "@/lib/trade-grouping"
+import type { TradeGroupingConfig } from "@/types/trade-grouping"
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -29,7 +31,12 @@ export function parsePositionTime(timeInSeconds: number): string {
   return formattedTime;
 }
 
-export function calculateStatistics(trades: Trade[], accounts: Account[] = [], breakevenRange?: BreakevenRange): StatisticsProps {
+export function calculateStatistics(
+  trades: Trade[],
+  accounts: Account[] = [],
+  breakevenRange?: BreakevenRange,
+  groupingConfig?: Partial<TradeGroupingConfig>,
+): StatisticsProps {
   if (!trades.length) {
     return {
       cumulativeFees: 0,
@@ -84,13 +91,17 @@ export function calculateStatistics(trades: Trade[], accounts: Account[] = [], b
     nbPayouts: 0,
   };
 
+  const effectiveTrades = groupingConfig
+    ? groupTradesForStats(trades, groupingConfig)
+    : trades;
+
   const beMin = breakevenRange?.min ?? 0;
   const beMax = breakevenRange?.max ?? 0;
 
-  const statistics = trades.reduce((acc: StatisticsProps, trade: Trade) => {
+  const statistics = effectiveTrades.reduce((acc: StatisticsProps, trade: Trade) => {
     const pnl = trade.pnl;
     const commission = trade.commission || 0;
-    const netPnl = pnl - commission;
+    const netPnl = Math.round((pnl - commission) * 1e6) / 1e6;
     
     acc.nbTrades++;
     acc.cumulativePnl += pnl;
@@ -132,7 +143,9 @@ export function calculateStatistics(trades: Trade[], accounts: Account[] = [], b
     }
   });
 
-  const averageTimeInSeconds = Math.round(statistics.totalPositionTime / trades.length);
+  const averageTimeInSeconds = effectiveTrades.length > 0
+    ? Math.round(statistics.totalPositionTime / effectiveTrades.length)
+    : 0;
   statistics.averagePositionTime = parsePositionTime(averageTimeInSeconds);
 
   return statistics;

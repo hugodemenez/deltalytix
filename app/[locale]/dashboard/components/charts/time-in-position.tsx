@@ -48,7 +48,7 @@ const formatTime = (minutes: number) => {
 export default function TimeInPositionChart({
   size = "medium",
 }: TimeInPositionChartProps) {
-  const { formattedTrades: trades, isLoading } = useData();
+  const { statisticsTrades: trades, isLoading } = useData();
   const t = useI18n();
 
   const chartData = React.useMemo(() => {
