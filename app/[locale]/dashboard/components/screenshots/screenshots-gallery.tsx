@@ -181,8 +181,9 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
   )
   const counts = useMemo(() => countScreenshotsByOutcome(entries), [entries])
   const tiles = useMemo(() => isTiny ? [] : buildScreenshotTiles(entries, filter), [entries, filter, isTiny])
+  const cards = useMemo(() => tiles.filter((tile) => tile.imageIndex === 0), [tiles])
   const openIndex = selection ? findScreenshotTileIndex(tiles, selection.tile) : -1
-  const pageCount = Math.ceil(tiles.length / PAGE_SIZE)
+  const pageCount = Math.ceil(cards.length / PAGE_SIZE)
   const currentPage = Math.min(page, Math.max(0, pageCount - 1))
 
   // Drop a removed selection so it cannot reopen when its tile comes back later.
@@ -239,9 +240,11 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
 
   function restoreFocus() {
     const mounted = [...tileButtons.current.values()]
-    const opener = openerRef.current
-    const openerIndex = opener ? findScreenshotTileIndex(mounted.map(({ tile }) => tile), opener) : -1
-    for (const target of [mounted[openerIndex]?.button, filterRefs.current[FILTERS.indexOf(filter)], scrollRef.current]) {
+    const opener = openerRef.current?.entry
+    const openerButton = mounted.find(({ tile }) =>
+      tile.entry.key === opener?.key || tile.entry.tradeIds.some((id) => opener?.tradeIds.includes(id))
+    )?.button
+    for (const target of [openerButton, filterRefs.current[FILTERS.indexOf(filter)], scrollRef.current]) {
       if (!target?.isConnected) continue
       target.focus()
       if (document.activeElement === target) return true
@@ -423,14 +426,14 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
           </EmptyState>
         ) : (
           <>
-            {tiles.length === 0 ? (
+            {cards.length === 0 ? (
               <EmptyState
                 title={t('dashboard.screenshots.emptyFiltered.title')}
                 description={t('dashboard.screenshots.emptyFiltered.description')}
               />
             ) : (
               <ul className={GRID_CLASS}>
-                {tiles.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map((tile, index) => {
+                {cards.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map((tile, index) => {
                   const { entry } = tile
                   const pnl = formatNetPnl(entry.netPnl, locale)
                   const outcome = t(outcomeLabelKey(entry.outcome))
@@ -439,7 +442,13 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
                   const accountId = `${metadataId}-account`
 
                   return (
-                    <li key={tile.key} className="min-w-0">
+                    <li key={entry.key} className="relative min-w-0">
+                      {entry.images.length > 2 && (
+                        <span aria-hidden className="absolute inset-x-3 -top-2 h-4 rounded-t-lg bg-border" />
+                      )}
+                      {entry.images.length > 1 && (
+                        <span aria-hidden className="absolute inset-x-1.5 -top-1 h-4 rounded-t-lg border bg-muted" />
+                      )}
                       <button
                         ref={(button) => {
                           if (button) tileButtons.current.set(tile.key, { tile, button })
@@ -465,7 +474,7 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
                           pnl,
                         })}
                         aria-describedby={`${metadataId} ${accountId}`}
-                        className="group flex w-full flex-col overflow-hidden rounded-lg border bg-background text-left transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-ring"
+                        className="group relative flex w-full flex-col overflow-hidden rounded-lg border bg-background text-left transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-ring"
                       >
                         <div className="relative aspect-video w-full overflow-hidden bg-muted">
                           <TileImage key={tile.src} src={tile.src} enqueueThumbnail={enqueueThumbnail} />

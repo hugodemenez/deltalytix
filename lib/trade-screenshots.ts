@@ -195,6 +195,7 @@ export type ScreenshotEntry = {
   groupId: string | null
   tradeIds: string[]
   instrument: string
+  side: string | null
   entryDate: string
   timeInPosition: number
   netPnl: number
@@ -244,6 +245,7 @@ export function buildScreenshotEntries(
         groupId: trade.groupId,
         tradeIds: [trade.id],
         instrument: trade.instrument,
+        side: trade.side,
         entryDate: trade.entryDate,
         timeInPosition: trade.timeInPosition,
         netPnl: tradeNetPnl(trade),

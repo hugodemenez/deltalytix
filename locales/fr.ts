@@ -579,6 +579,7 @@ export default {
   "imageViewer.thumbnail": "Afficher l’image {current}",
   "imageViewer.upload": "Ajouter une image",
   "dashboard.screenshots.details.instrument": "Instrument",
+  "dashboard.screenshots.details.direction": "Direction",
   "dashboard.screenshots.details.date": "Date et heure d'entrée",
   "dashboard.screenshots.details.duration": "Durée",
   "dashboard.screenshots.details.netPnl": "P&L net",

@@ -147,7 +147,7 @@ describe('Screenshots gallery widget', () => {
     expect(widget.queryByRole('img')).toBeNull()
 
     rerender(<ScreenshotsGallery size="small" />)
-    expect(screen.getAllByRole('listitem')).toHaveLength(4)
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
     expect(getTradeScreenshotsAction).toHaveBeenCalledTimes(1)
   })
 
@@ -176,7 +176,7 @@ describe('Screenshots gallery widget', () => {
 
     fireEvent.click(wins)
     expect(within(filters).getByRole('radio', { checked: true })).toBe(wins)
-    expect(within(region).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(region).getAllByRole('listitem')).toHaveLength(1)
   })
 
   it('hides the header filter on a load error until a retry succeeds', async () => {
@@ -265,17 +265,18 @@ describe('Screenshots gallery widget', () => {
     expect(hashedInputs()).not.toContain(edited)
   })
 
-  it('mounts a page of tiles and waits for intersection before attaching thumbnail sources', async () => {
+  it('mounts a page of trade cards and waits for intersection before attaching thumbnail sources', async () => {
     const reveal = mockIntersections()
     const fetchThumbnail = vi.fn<typeof fetch>().mockResolvedValue(new Response('thumbnail'))
     vi.stubGlobal('fetch', fetchThumbnail)
-    trades = Array.from({ length: 205 }, (_, i) => trade(`trade-${i}`, [`image-${i}`]))
+    trades = Array.from({ length: 205 }, (_, i) => trade(`trade-${i}`, [`image-${i}`, `second-${i}`]))
 
     render(<ScreenshotsGallery />)
     const region = screen.getByRole('region', { name: 'Screenshots' })
     const gallery = within(region)
     await gallery.findByText('Page 1 of 9')
     expect(gallery.getAllByRole('listitem')).toHaveLength(24)
+    expect(reveal).toHaveLength(24)
     expect(gallery.getAllByText('Dec 8, 2026, 9:30 AM')).toHaveLength(24)
     expect(gallery.getAllByText('2m 5s')).toHaveLength(24)
     expect(gallery.getAllByRole('button', { name: /Open screenshot of MNQ/, description: /ACC-1/ })).toHaveLength(24)
@@ -311,11 +312,29 @@ describe('Screenshots gallery widget', () => {
     expect(document.activeElement).toBe(screen.getByRole('tabpanel'))
   })
 
+  it.each(['long', 'short'])('shows one card for three images and the %s direction in the viewer', async (side) => {
+    trades = [{ ...trade('trade-1', ['first', 'second', 'third']), side }]
+    render(<ScreenshotsGallery />)
+    const card = await screen.findByRole('button', { name: /Open screenshot of MNQ/ })
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    expect(within(card).getByText('1/3')).toBeTruthy()
+    fireEvent.click(card)
+
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByText('Direction').nextElementSibling?.textContent).toBe(side.toUpperCase())
+    for (const [index, src] of trades[0].images.entries()) {
+      if (index > 0) fireEvent.click(dialog.getByRole('button', { name: 'Next screenshot' }))
+      expect(dialog.getByRole('img', { name: 'Trade screenshot, MNQ' }).getAttribute('src')).toBe(src)
+    }
+    fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(document.activeElement).toBe(card))
+  })
+
   it('keeps a surviving grouped image open and focuses the scroller when the gallery empties', async () => {
     trades = [trade('trade-1', ['first', 'selected'], 'group-1')]
     const { rerender } = render(<ScreenshotsGallery />)
-    const tiles = await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
-    fireEvent.click(tiles[1])
+    fireEvent.click(await screen.findByRole('button', { name: /Open screenshot of MNQ/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next screenshot' }))
 
     const dialog = screen.getByRole('dialog')
     const imageSrc = () => within(dialog).getByRole('img', { name: 'Trade screenshot, MNQ' }).getAttribute('src')
@@ -339,8 +358,9 @@ describe('Screenshots gallery widget', () => {
   it('restores focus to a remounted opener after a sibling screenshot edit', async () => {
     trades = [trade('trade-1', ['first', 'selected'], 'group-1')]
     const { rerender } = render(<ScreenshotsGallery />)
-    const [, opener] = await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
+    const opener = await screen.findByRole('button', { name: /Open screenshot of MNQ/ })
     fireEvent.click(opener)
+    fireEvent.click(screen.getByRole('button', { name: 'Next screenshot' }))
 
     trades = [trade('trade-1', ['selected', 'replacement'], 'group-1')]
     rerender(<ScreenshotsGallery />)
@@ -403,7 +423,7 @@ describe('Screenshots gallery widget', () => {
   it('keeps the lightbox footer height and detail slots stable across single and multi-screenshot trades', async () => {
     trades = [
       { ...trade('trade-1', ['single']), entryDate: '2026-12-10T14:30:00.000Z', timeInPosition: 125 },
-      { ...trade('trade-2', ['first', 'second']), entryDate: '2026-12-09T14:30:00.000Z', timeInPosition: -1 },
+      { ...trade('trade-2', ['first', 'second']), entryDate: '2026-12-09T14:30:00.000Z', timeInPosition: -1, side: null },
     ]
     render(<ScreenshotsGallery />)
     const tiles = await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
@@ -418,16 +438,17 @@ describe('Screenshots gallery widget', () => {
     // Single-screenshot trade reserves the multi-image line without announcing it.
     expect(imagePosition.textContent).toBe('')
     expect(imagePosition.getAttribute('aria-hidden')).toBe('true')
-    expect(details.children).toHaveLength(5)
+    expect(details.children).toHaveLength(6)
 
-    // Browsing to a multi-screenshot trade without duration keeps footer sizing and grid slots intact.
+    // Missing direction and duration keep their slots when browsing to the next trade.
     fireEvent.click(dialog.getByRole('button', { name: 'Next screenshot' }))
     expect(footer.className).toBe(initialFooterClass)
     expect(imagePosition.textContent).toBe('Image 1 of 2 for this trade')
     expect(imagePosition.getAttribute('aria-hidden')).toBeNull()
-    expect(details.children).toHaveLength(5)
-    expect(details.children[2].getAttribute('aria-hidden')).toBe('true')
-    expect(details.children[3].textContent).toContain('Net P&L')
+    expect(details.children).toHaveLength(6)
+    expect(details.children[1].getAttribute('aria-hidden')).toBe('true')
+    expect(details.children[3].getAttribute('aria-hidden')).toBe('true')
+    expect(details.children[4].textContent).toContain('Net P&L')
   })
 
   it('omits the multi-screenshot footer line when no trade has multiple screenshots', async () => {
@@ -477,13 +498,13 @@ describe('Screenshots gallery widget', () => {
     const fetchThumbnail = vi.fn<typeof fetch>()
     for (const { promise } of requests) fetchThumbnail.mockReturnValueOnce(promise)
     vi.stubGlobal('fetch', fetchThumbnail)
-    trades = [trade('trade-1', ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'])]
+    trades = Array.from({ length: 6 }, (_, i) => trade(`trade-${i}`, [`image-${i}`]))
 
     const { unmount } = render(<ScreenshotsGallery />)
     await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
     act(() => reveal.forEach((intersect) => intersect(true)))
     const requested = () => fetchThumbnail.mock.calls.map(([url]) => url)
-    const expected = trades[0].images.map((url) => `${url}&w=320`)
+    const expected = trades.map((trade) => `${trade.images[0]}&w=320`)
     expect(requested()).toEqual(expected.slice(0, 4))
 
     await act(async () => requests[1].resolve(new Response('thumbnail')))
@@ -543,7 +564,7 @@ describe('Screenshots gallery widget', () => {
       }))
     }
     vi.stubGlobal('fetch', fetchThumbnail)
-    trades = [trade('trade-1', ['first', 'second', 'third', 'fourth', 'fifth'])]
+    trades = Array.from({ length: 5 }, (_, i) => trade(`trade-${i}`, [`image-${i}`]))
     render(<ScreenshotsGallery />)
     const tiles = await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
 
@@ -556,7 +577,7 @@ describe('Screenshots gallery widget', () => {
     await act(() => vi.advanceTimersByTimeAsync(1))
     expect(fetchThumbnail.mock.calls[0][1]?.signal?.aborted).toBe(true)
     expect(fetchThumbnail).toHaveBeenCalledTimes(5)
-    expect(fetchThumbnail.mock.calls[4][0]).toBe(`${trades[0].images[4]}&w=320`)
+    expect(fetchThumbnail.mock.calls[4][0]).toBe(`${trades[4].images[0]}&w=320`)
 
     await act(() => vi.advanceTimersByTimeAsync(999))
     expect(fetchThumbnail).toHaveBeenCalledTimes(5)
