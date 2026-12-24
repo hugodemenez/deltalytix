@@ -3,6 +3,7 @@ import { Inter } from "next/font/google";
 import "./globals.css";
 import Script from "next/script";
 import { ConsentGatedVercelAnalytics } from "@/components/consent-gated-vercel-analytics";
+import { AgentationToolbar } from "@/components/agentation-toolbar";
 import { ScrollLockFix } from "@/components/scroll-lock-fix";
 import { getSiteOrigin, siteUrl } from "@/lib/site-url";
 import { getSiteMetadataCopy } from "@/lib/og/site-metadata";
@@ -370,6 +371,7 @@ export default function RootLayout({
         </Suspense>
         <ConsentGatedVercelAnalytics />
         {children}
+        <AgentationToolbar />
       </body>
     </html>
   );
