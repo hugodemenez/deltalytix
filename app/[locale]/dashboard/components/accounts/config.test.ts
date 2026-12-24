@@ -189,3 +189,39 @@ describe('Funded Futures Family presets', () => {
     expect(sizes.map(([key]) => key)).toEqual(Object.keys(firm.accountSizes))
   })
 })
+
+describe('Take Profit Trader presets', () => {
+  const sizes = propFirms.takeProfitTrader.accountSizes
+
+  it('lists the Intraday, Classic and EOD plans before the legacy accounts', () => {
+    expect(Object.keys(sizes)).toEqual([
+      'INTRADAY_25K',
+      'INTRADAY_50K',
+      'INTRADAY_150K',
+      'CLASSIC_25K',
+      'CLASSIC_50K',
+      'CLASSIC_150K',
+      'EOD_25K',
+      'EOD_50K',
+      'EOD_150K',
+      '25K',
+      '50K',
+      '75K',
+      '100K',
+      '150K',
+    ])
+  })
+
+  it('uses the $1,000 max loss on new 25K accounts and keeps $1,500 on legacy ones', () => {
+    for (const key of ['INTRADAY_25K', 'CLASSIC_25K', 'EOD_25K']) {
+      expect(sizes[key]).toMatchObject({ target: 1500, drawdown: 1000, minDays: 3, consistency: 50 })
+    }
+    expect(sizes['25K'].drawdown).toBe(1500)
+  })
+
+  it('sets the drawdown type and daily loss limit of each plan', () => {
+    expect(sizes.INTRADAY_50K).toMatchObject({ trailing: 'Intraday', dailyLoss: null, rulesDailyLoss: 'No' })
+    expect(sizes.CLASSIC_50K).toMatchObject({ trailing: 'EOD', dailyLoss: null, rulesDailyLoss: 'No' })
+    expect(sizes.EOD_50K).toMatchObject({ trailing: 'EOD', dailyLoss: 1000, rulesDailyLoss: 'Violation' })
+  })
+})
