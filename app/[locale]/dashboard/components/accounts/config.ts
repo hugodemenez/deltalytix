@@ -93,7 +93,47 @@ function fffAccount(input: FffAccountInput): AccountSize {
   };
 }
 
+type TptAccountInput = Pick<
+  AccountSize,
+  'name' | 'balance' | 'price' | 'priceWithPromo' | 'target' | 'drawdown' | 'trailing' | 'maxContracts'
+> & { dailyLoss?: number };
+
+/**
+ * Rules shared by the Take Profit Trader plans sold since Nov 23, 2026.
+ * Read Dec 24, 2026: takeprofittrader.com/blog/plans and the plan pages in its help center.
+ * The EOD daily loss limit ends the account below the starting balance and only pauses the day above it.
+ */
+function tptAccount({ dailyLoss, ...input }: TptAccountInput): AccountSize {
+  return {
+    ...input,
+    evaluation: true,
+    minDays: 3,
+    dailyLoss: dailyLoss ?? null,
+    rulesDailyLoss: dailyLoss ? 'Violation' : 'No',
+    consistency: 50,
+    ratioTargetDailyLoss: dailyLoss ? roundRatio(input.target / dailyLoss) : null,
+    ratioTargetDrawdown: roundRatio(input.target / input.drawdown),
+    ratioDrawdownPrice: roundRatio(input.drawdown / input.price),
+    tradingNewsAllowed: false,
+    activationFees: 130,
+    isRecursively: 'Monthly',
+    payoutBonus: 0,
+    profitSharing: 80,
+    payoutPolicy: 'Daily from day one in PRO, above the buffer',
+    balanceRequired: input.balance + input.drawdown,
+    minTradingDaysForPayout: 0,
+    minPayout: 0,
+    maxPayout: 'Unlimited',
+    maxFundedAccounts: 5,
+    tradingNewsRules: 'PRO: no open positions one minute before and after FOMC, NFP and CPI.',
+  };
+}
+
 export const propFirms: Record<string, PropFirm> = {
+  /**
+   * No separate minimum, but the 30% consistency rule needs at least 4 profitable days.
+   * help.earn2trade.com/en/articles/5941958-what-are-the-evaluation-rules (read Dec 24, 2026)
+   */
   earn2trade: {
     name: 'Earn2Trade',
     accountSizes: {
@@ -103,7 +143,7 @@ export const propFirms: Record<string, PropFirm> = {
         price: 150,
         priceWithPromo: 60,
         evaluation: true,
-        minDays: 10,
+        minDays: 4,
         target: 1750,
         dailyLoss: 550,
         drawdown: 1500,
@@ -131,7 +171,7 @@ export const propFirms: Record<string, PropFirm> = {
         price: 190,
         priceWithPromo: 76,
         evaluation: true,
-        minDays: 10,
+        minDays: 4,
         target: 3000,
         dailyLoss: 1100,
         drawdown: 2000,
@@ -159,7 +199,7 @@ export const propFirms: Record<string, PropFirm> = {
         price: 350,
         priceWithPromo: 140,
         evaluation: true,
-        minDays: 10,
+        minDays: 4,
         target: 6000,
         dailyLoss: 2200,
         drawdown: 3500,
@@ -331,6 +371,7 @@ export const propFirms: Record<string, PropFirm> = {
   topstep: {
     name: 'TopStep',
     accountSizes: {
+      // Consistency Target 55%: help.topstep.com/en/articles/8284208-consistency-at-topstep (read Dec 24, 2026)
       '50K': {
         name: '50K',
         balance: 50000,
@@ -343,7 +384,7 @@ export const propFirms: Record<string, PropFirm> = {
         drawdown: 2000,
         rulesDailyLoss: 'Lock',
         trailing: 'EOD',
-        consistency: 50,
+        consistency: 55,
         ratioTargetDailyLoss: 3.00,
         ratioTargetDrawdown: 1.50,
         ratioDrawdownPrice: 5.05,
@@ -371,7 +412,7 @@ export const propFirms: Record<string, PropFirm> = {
         drawdown: 3000,
         rulesDailyLoss: 'Lock',
         trailing: 'EOD',
-        consistency: 50,
+        consistency: 55,
         ratioTargetDailyLoss: 3.00,
         ratioTargetDrawdown: 2.00,
         ratioDrawdownPrice: 8.06,
@@ -399,7 +440,7 @@ export const propFirms: Record<string, PropFirm> = {
         drawdown: 4500,
         rulesDailyLoss: 'Lock',
         trailing: 'EOD',
-        consistency: 50,
+        consistency: 55,
         ratioTargetDailyLoss: 3.00,
         ratioTargetDrawdown: 2.00,
         ratioDrawdownPrice: 10.07,
@@ -764,6 +805,7 @@ export const propFirms: Record<string, PropFirm> = {
     name: 'Bulenox',
     accountSizes: {
       // Option 1 - Standard Accounts
+      // Drawdown follows open profit in real time: bulenox.com/help-center/qualification (read Dec 24, 2026)
       '25K_OPT1': {
         name: '25K Option 1',
         balance: 25000,
@@ -775,7 +817,7 @@ export const propFirms: Record<string, PropFirm> = {
         dailyLoss: null,
         drawdown: 1500,
         rulesDailyLoss: 'No',
-        trailing: 'EOD',
+        trailing: 'Intraday',
         consistency: 40,
         ratioTargetDailyLoss: null,
         ratioTargetDrawdown: 1.00,
@@ -804,7 +846,7 @@ export const propFirms: Record<string, PropFirm> = {
         dailyLoss: null,
         drawdown: 2500,
         rulesDailyLoss: 'No',
-        trailing: 'EOD',
+        trailing: 'Intraday',
         consistency: 40,
         ratioTargetDailyLoss: null,
         ratioTargetDrawdown: 1.20,
@@ -833,7 +875,7 @@ export const propFirms: Record<string, PropFirm> = {
         dailyLoss: null,
         drawdown: 3000,
         rulesDailyLoss: 'No',
-        trailing: 'EOD',
+        trailing: 'Intraday',
         consistency: 40,
         ratioTargetDailyLoss: null,
         ratioTargetDrawdown: 2.00,
@@ -862,7 +904,7 @@ export const propFirms: Record<string, PropFirm> = {
         dailyLoss: null,
         drawdown: 4500,
         rulesDailyLoss: 'No',
-        trailing: 'EOD',
+        trailing: 'Intraday',
         consistency: 40,
         ratioTargetDailyLoss: null,
         ratioTargetDrawdown: 2.00,
@@ -1206,8 +1248,103 @@ export const propFirms: Record<string, PropFirm> = {
   takeProfitTrader: {
     name: "Take Profit Trader",
     accountSizes: {
+      // Plans sold since Nov 23, 2026
+      INTRADAY_25K: tptAccount({
+        name: '$25K Intraday',
+        balance: 25000,
+        price: 110,
+        priceWithPromo: 66,
+        target: 1500,
+        drawdown: 1000,
+        trailing: 'Intraday',
+        maxContracts: 3,
+      }),
+      INTRADAY_50K: tptAccount({
+        name: '$50K Intraday',
+        balance: 50000,
+        price: 150,
+        priceWithPromo: 90,
+        target: 3000,
+        drawdown: 2000,
+        trailing: 'Intraday',
+        maxContracts: 6,
+      }),
+      INTRADAY_150K: tptAccount({
+        name: '$150K Intraday',
+        balance: 150000,
+        price: 360,
+        priceWithPromo: 216,
+        target: 9000,
+        drawdown: 4500,
+        trailing: 'Intraday',
+        maxContracts: 12,
+      }),
+      CLASSIC_25K: tptAccount({
+        name: '$25K Classic',
+        balance: 25000,
+        price: 150,
+        priceWithPromo: 90,
+        target: 1500,
+        drawdown: 1000,
+        trailing: 'EOD',
+        maxContracts: 3,
+      }),
+      CLASSIC_50K: tptAccount({
+        name: '$50K Classic',
+        balance: 50000,
+        price: 170,
+        priceWithPromo: 102,
+        target: 3000,
+        drawdown: 2000,
+        trailing: 'EOD',
+        maxContracts: 6,
+      }),
+      CLASSIC_150K: tptAccount({
+        name: '$150K Classic',
+        balance: 150000,
+        price: 465,
+        priceWithPromo: 279,
+        target: 9000,
+        drawdown: 4500,
+        trailing: 'EOD',
+        maxContracts: 12,
+      }),
+      EOD_25K: tptAccount({
+        name: '$25K EOD',
+        balance: 25000,
+        price: 160,
+        priceWithPromo: 96,
+        target: 1500,
+        dailyLoss: 500,
+        drawdown: 1000,
+        trailing: 'EOD',
+        maxContracts: 3,
+      }),
+      EOD_50K: tptAccount({
+        name: '$50K EOD',
+        balance: 50000,
+        price: 209,
+        priceWithPromo: 125.4,
+        target: 3000,
+        dailyLoss: 1000,
+        drawdown: 2000,
+        trailing: 'EOD',
+        maxContracts: 6,
+      }),
+      EOD_150K: tptAccount({
+        name: '$150K EOD',
+        balance: 150000,
+        price: 499,
+        priceWithPromo: 299.4,
+        target: 9000,
+        dailyLoss: 2500,
+        drawdown: 4500,
+        trailing: 'EOD',
+        maxContracts: 12,
+      }),
+      // Legacy accounts keep the rules they were bought with
       "25K": {
-        name: "$25K",
+        name: "$25K Legacy (before Nov 23, 2026)",
         balance: 25000,
         price: 150,
         priceWithPromo: 150,
@@ -1236,7 +1373,7 @@ export const propFirms: Record<string, PropFirm> = {
         tradingNewsRules: "No trading bots. Max profit day must be ≤ 50% of total profit."
       },
       "50K": {
-        name: "$50K",
+        name: "$50K Legacy (before Nov 23, 2026)",
         balance: 50000,
         price: 170,
         priceWithPromo: 170,
@@ -1265,7 +1402,7 @@ export const propFirms: Record<string, PropFirm> = {
         tradingNewsRules: "No trading bots. Max profit day must be ≤ 50% of total profit."
       },
       "75K": {
-        name: "$75K",
+        name: "$75K Legacy (before Nov 23, 2026)",
         balance: 75000,
         price: 245,
         priceWithPromo: 245,
@@ -1294,7 +1431,7 @@ export const propFirms: Record<string, PropFirm> = {
         tradingNewsRules: "No trading bots. Max profit day must be ≤ 50% of total profit."
       },
       "100K": {
-        name: "$100K",
+        name: "$100K Legacy (before Nov 23, 2026)",
         balance: 100000,
         price: 330,
         priceWithPromo: 330,
@@ -1323,7 +1460,7 @@ export const propFirms: Record<string, PropFirm> = {
         tradingNewsRules: "No trading bots. Max profit day must be ≤ 50% of total profit."
       },
       "150K": {
-        name: "$150K",
+        name: "$150K Legacy (before Nov 23, 2026)",
         balance: 150000,
         price: 360,
         priceWithPromo: 360,
@@ -1479,6 +1616,8 @@ export const propFirms: Record<string, PropFirm> = {
   lucidTrading: {
     name: "Lucid Trading",
     accountSizes: {
+      // No consistency rule (100 = off), can pass in one day:
+      // support.lucidtrading.com/en/articles/12890029-lucidpro-evaluation-account (read Dec 24, 2026)
       "25K_PRO": {
         name: "25K PRO EVAL",
         balance: 25000,
@@ -1491,7 +1630,7 @@ export const propFirms: Record<string, PropFirm> = {
         drawdown: 1000,
         rulesDailyLoss: "No",
         trailing: "EOD",
-        consistency: 0,
+        consistency: 100,
         ratioTargetDailyLoss: null,
         ratioTargetDrawdown: 1.25,
         ratioDrawdownPrice: 8.4,
@@ -1520,7 +1659,7 @@ export const propFirms: Record<string, PropFirm> = {
         drawdown: 2000,
         rulesDailyLoss: "No",
         trailing: "EOD",
-        consistency: 0,
+        consistency: 100,
         ratioTargetDailyLoss: 2.5,
         ratioTargetDrawdown: 1.5,
         ratioDrawdownPrice: 5.6,
@@ -1549,7 +1688,7 @@ export const propFirms: Record<string, PropFirm> = {
         drawdown: 3000,
         rulesDailyLoss: "No",
         trailing: "EOD",
-        consistency: 0,
+        consistency: 100,
         ratioTargetDailyLoss: 3.33,
         ratioTargetDrawdown: 2.0,
         ratioDrawdownPrice: 6.42,
@@ -1578,7 +1717,7 @@ export const propFirms: Record<string, PropFirm> = {
         drawdown: 4500,
         rulesDailyLoss: "No",
         trailing: "EOD",
-        consistency: 0,
+        consistency: 100,
         ratioTargetDailyLoss: 3.33,
         ratioTargetDrawdown: 2.0,
         ratioDrawdownPrice: 5.76,
@@ -1595,19 +1734,21 @@ export const propFirms: Record<string, PropFirm> = {
         maxFundedAccounts: 5,
         maxContracts: 10,
       },
+      // 40% consistency (50% is a paid add-on), at least 3 days:
+      // support.lucidtrading.com/en/articles/12945790-lucidflex-evaluation-account (read Dec 24, 2026)
       "25K_FLEX": {
         name: "25K FLEX EVAL",
         balance: 25000,
         price: 100,
         priceWithPromo: 60,
         evaluation: true,
-        minDays: 1,
+        minDays: 3,
         target: 1250,
         dailyLoss: null,
         drawdown: 1000,
         rulesDailyLoss: "No",
         trailing: "EOD",
-        consistency: 50,
+        consistency: 40,
         ratioTargetDailyLoss: null,
         ratioTargetDrawdown: 1.25,
         ratioDrawdownPrice: 16.67,
@@ -1630,13 +1771,13 @@ export const propFirms: Record<string, PropFirm> = {
         price: 130,
         priceWithPromo: 78,
         evaluation: true,
-        minDays: 1,
+        minDays: 3,
         target: 3000,
         dailyLoss: null,
         drawdown: 2000,
         rulesDailyLoss: "No",
         trailing: "EOD",
-        consistency: 50,
+        consistency: 40,
         ratioTargetDailyLoss: null,
         ratioTargetDrawdown: 1.5,
         ratioDrawdownPrice: 25.64,
@@ -1659,13 +1800,13 @@ export const propFirms: Record<string, PropFirm> = {
         price: 225,
         priceWithPromo: 135,
         evaluation: true,
-        minDays: 1,
+        minDays: 3,
         target: 6000,
         dailyLoss: null,
         drawdown: 3000,
         rulesDailyLoss: "No",
         trailing: "EOD",
-        consistency: 50,
+        consistency: 40,
         ratioTargetDailyLoss: null,
         ratioTargetDrawdown: 2.0,
         ratioDrawdownPrice: 22.22,
@@ -1688,13 +1829,13 @@ export const propFirms: Record<string, PropFirm> = {
         price: 315,
         priceWithPromo: 189,
         evaluation: true,
-        minDays: 1,
+        minDays: 3,
         target: 9000,
         dailyLoss: null,
         drawdown: 4500,
         rulesDailyLoss: "No",
         trailing: "EOD",
-        consistency: 50,
+        consistency: 40,
         ratioTargetDailyLoss: null,
         ratioTargetDrawdown: 2.0,
         ratioDrawdownPrice: 23.81,
