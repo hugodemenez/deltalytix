@@ -13,6 +13,107 @@ import {
   attributionToPostHogProperties,
   resolveCheckoutRevenueMajor,
 } from "@/lib/attribution";
+import {
+  contractLocale,
+  promotionSchedule,
+  sendCheckoutConfirmationEmail,
+  type PromotionSchedule,
+} from "@/lib/contract-emails";
+
+// Contract confirmation on a durable medium (Code de la consommation L221-13),
+// including the recorded request for immediate performance. Never throws.
+async function sendContractConfirmation(
+  data: Stripe.Checkout.Session,
+  planLabel: string,
+  completedAtSeconds: number,
+  recurring?: {
+    amount: number | null;
+    interval: 'month' | 'quarter' | 'year';
+    promotion?: PromotionSchedule | null;
+  },
+) {
+  await sendCheckoutConfirmationEmail(data.customer_details?.email, {
+    locale: contractLocale(data.metadata?.consent_locale ?? data.locale),
+    sessionId: data.id,
+    mode: data.mode === 'payment' ? 'payment' : 'subscription',
+    planLabel,
+    amountTotal: data.amount_total,
+    currency: data.currency,
+    completedAt: new Date(completedAtSeconds * 1000).toISOString(),
+    consentAcceptedAt: data.metadata?.consent_accepted_at ?? null,
+    termsVersion: data.metadata?.terms_version ?? null,
+    websiteOrigin: process.env.NEXT_PUBLIC_APP_URL || 'https://www.deltalytix.app',
+    recurringAmount: recurring?.amount ?? null,
+    recurringInterval: recurring?.interval ?? null,
+    promotion: recurring?.promotion ?? null,
+  });
+}
+
+/** Recurring price in the currency the buyer paid in, or null if unknown. */
+function recurringUnitAmount(price: Stripe.Price, currency: string | null): number | null {
+  if (!currency) return null
+  if (price.currency === currency) return price.unit_amount ?? null
+  return price.currency_options?.[currency]?.unit_amount ?? null
+}
+
+/**
+ * The price the buyer actually ordered, from the Checkout Session's own line
+ * item, so a plan switch before this webhook runs cannot change the plan or
+ * cadence stated in the confirmation. Falls back to the live price.
+ */
+async function orderedPrice(data: Stripe.Checkout.Session, fallback: Stripe.Price): Promise<Stripe.Price> {
+  try {
+    const items = await stripe.checkout.sessions.listLineItems(data.id, { limit: 1 })
+    const id = items.data[0]?.price?.id
+    if (!id || id === fallback.id) return fallback
+    return await stripe.prices.retrieve(id, { expand: ['product', 'currency_options'] })
+  } catch (error) {
+    console.error('[webhook] could not read ordered price', error)
+    return fallback
+  }
+}
+
+/**
+ * Billing terms of the original checkout, read from the invoice the Checkout
+ * Session created (not the live subscription, which a later plan switch or an
+ * already-consumed single-use coupon would change). Unknown parts are null so
+ * the email falls back to a description instead of stating a wrong figure.
+ */
+async function checkoutBillingTerms(
+  data: Stripe.Checkout.Session,
+  price: Stripe.Price,
+  interval: 'month' | 'quarter' | 'year',
+): Promise<{ amount: number | null; promotion: PromotionSchedule | null }> {
+  const regular = recurringUnitAmount(price, data.currency)
+  const hasDiscount = (data.total_details?.amount_discount ?? 0) > 0
+  try {
+    const invoiceId = typeof data.invoice === 'string' ? data.invoice : data.invoice?.id
+    if (!invoiceId) return { amount: hasDiscount ? null : regular, promotion: null }
+    const invoice = await stripe.invoices.retrieve(invoiceId, {
+      expand: ['total_discount_amounts.discount'],
+    })
+    const invoicedPrice = invoice.lines?.data?.[0]?.pricing?.price_details?.price
+    if (invoicedPrice !== price.id) return { amount: null, promotion: null }
+    if (!hasDiscount) return { amount: regular, promotion: null }
+    const discounts = (invoice.total_discount_amounts ?? [])
+      .map((d) => d.discount)
+      .filter((d): d is Stripe.Discount => typeof d === 'object' && d !== null && !('deleted' in d && d.deleted))
+    if (discounts.length !== 1) return { amount: null, promotion: null }
+    const source = discounts[0].source?.coupon
+    if (!source) return { amount: null, promotion: null }
+    const coupon =
+      typeof source === 'string' && source
+        ? await stripe.coupons.retrieve(source, { expand: ['currency_options'] })
+        : typeof source === 'object' && source.currency_options
+          ? source
+          : await stripe.coupons.retrieve(typeof source === 'object' ? source.id : source, { expand: ['currency_options'] })
+    const promotion = promotionSchedule(coupon, regular, data.currency, interval)
+    return { amount: promotion ? regular : null, promotion }
+  } catch (error) {
+    console.error('[webhook] could not read checkout billing terms', error)
+    return { amount: hasDiscount ? null : regular, promotion: null }
+  }
+}
 
 // Helper function to get current period end from subscription items
 function getCurrentPeriodEnd(subscription: Stripe.Subscription): number {
@@ -96,7 +197,7 @@ export async function POST(req: Request) {
 
             const priceId = subscriptionItems.data[0]?.price.id;
             const price = await stripe.prices.retrieve(priceId, {
-              expand: ['product'],
+              expand: ['product', 'currency_options'],
             });
             console.log('SUBSCRIPTION PRICE', price)
             const productName = (price.product as Stripe.Product).name;
@@ -109,6 +210,19 @@ export async function POST(req: Request) {
             });
 
             const currentPeriodEnd = getCurrentPeriodEnd(subscription);
+
+            const ordered = await orderedPrice(data, price)
+            const orderedName = (ordered.product as Stripe.Product).name
+            const orderedInterval = ordered.recurring?.interval_count === 3 ? 'quarter' : ordered.recurring?.interval || 'month'
+            const contractInterval = orderedInterval === 'quarter' || orderedInterval === 'year' ? orderedInterval : 'month'
+            const terms = await checkoutBillingTerms(data, ordered, contractInterval)
+            await sendContractConfirmation(data, orderedName + ' · ' + orderedInterval, event.created, {
+              // A discount whose schedule we cannot state exactly falls back to
+              // a description instead of a figure.
+              amount: terms.amount,
+              interval: contractInterval,
+              promotion: terms.promotion,
+            })
 
             // We should register subscription as a business subscription if it is a business subscription
             // Otherwise it will interfer with the user subscription (! user can have both a business subscription and a user subscription)
@@ -213,6 +327,9 @@ export async function POST(req: Request) {
                 const user = await prisma.user.findUnique({
                   where: { email: data.customer_details?.email as string },
                 });
+
+                // Confirm the contract on a durable medium before access starts.
+                await sendContractConfirmation(data, `${productName} · lifetime`, event.created)
 
                 // For lifetime plans, set end date far in the future (100 years)
                 const lifetimeEndDate = new Date();

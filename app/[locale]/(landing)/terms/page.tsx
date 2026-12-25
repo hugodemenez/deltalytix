@@ -1,7 +1,9 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import { useI18n } from '@/locales/landing-client';
+import { TERMS_VERSION } from '@/lib/checkout-consent';
 
 export default function TermsOfService() {
   const t = useI18n();
@@ -46,6 +48,47 @@ export default function TermsOfService() {
       </section>
 
       <section className="mb-6">
+        <h2 className="text-2xl font-semibold mb-3">{t('terms.sections.renewalCancellation.title')}</h2>
+        <p>{t('terms.sections.renewalCancellation.renewal')}</p>
+        <p className="mt-2">{t('terms.sections.renewalCancellation.cancellation')}</p>
+        <p className="mt-2">{t('terms.sections.renewalCancellation.reminder')}</p>
+        <h3 className="text-lg font-semibold mt-4 mb-2">{t('terms.sections.renewalCancellation.statutoryTitle')}</h3>
+        <div lang="fr" className="space-y-2 rounded-sm border p-4 text-sm">
+          <p><strong>Article L215-1.</strong> {t('terms.sections.renewalCancellation.l2151')}</p>
+          <p><strong>Article L215-2.</strong> {t('terms.sections.renewalCancellation.l2152')}</p>
+          <p><strong>Article L215-3.</strong> {t('terms.sections.renewalCancellation.l2153')}</p>
+          <p><strong>Article L241-3.</strong> {t('terms.sections.renewalCancellation.l2413')}</p>
+        </div>
+      </section>
+
+      <section id="withdrawal" className="mb-6 scroll-mt-24">
+        <h2 className="text-2xl font-semibold mb-3">{t('terms.sections.withdrawal.title')}</h2>
+        <p>{t('terms.sections.withdrawal.intro')}</p>
+        <p className="mt-2">{t('terms.sections.withdrawal.immediateAccess')}</p>
+        <p className="mt-2">{t('terms.sections.withdrawal.services')}</p>
+        <p className="mt-2">{t('terms.sections.withdrawal.howTo')}</p>
+        <p className="mt-2">
+          <Link href="/withdrawal" className="font-medium underline underline-offset-2">
+            {t('terms.sections.withdrawal.onlineFunction')}
+          </Link>
+        </p>
+        <p className="mt-2">{t('terms.sections.withdrawal.refund')}</p>
+        <h3 className="text-lg font-semibold mt-4 mb-2">{t('terms.sections.withdrawal.modelForm.title')}</h3>
+        <blockquote className="border-l-2 pl-4 italic">{t('terms.sections.withdrawal.modelForm.content')}</blockquote>
+      </section>
+
+      <section className="mb-6">
+        <h2 className="text-2xl font-semibold mb-3">{t('terms.sections.conformity.title')}</h2>
+        <p>{t('terms.sections.conformity.content')}</p>
+        <div className="mt-3 rounded-sm border-2 p-4 text-sm">
+          <p>{t('terms.sections.conformity.notice')}</p>
+          {t('terms.sections.conformity.noticeOriginal') ? (
+            <p lang="fr" className="mt-3 border-t pt-3 text-xs">{t('terms.sections.conformity.noticeOriginal')}</p>
+          ) : null}
+        </div>
+      </section>
+
+      <section className="mb-6">
         <h2 className="text-2xl font-semibold mb-3">{t('terms.sections.intellectualProperty.title')}</h2>
         <p>{t('terms.sections.intellectualProperty.content')}</p>
       </section>
@@ -75,6 +118,12 @@ export default function TermsOfService() {
           <li>{t('terms.sections.serviceAvailability.condition3')}</li>
         </ul>
         <p className="mt-2">{t('terms.sections.serviceAvailability.notice')}</p>
+        <p className="mt-2">{t('terms.sections.serviceAvailability.consumerChanges')}</p>
+      </section>
+
+      <section className="mb-6">
+        <h2 className="text-2xl font-semibold mb-3">{t('terms.sections.disputes.title')}</h2>
+        <p>{t('terms.sections.disputes.content')}</p>
       </section>
 
       <section className="mb-6">
@@ -87,7 +136,7 @@ export default function TermsOfService() {
         <p>{t('terms.sections.changesTerms.content')}</p>
       </section>
 
-      <p className="mt-8 text-sm">{t('terms.lastUpdated')}2025-01-01</p>
+      <p className="mt-8 text-sm">{t('terms.lastUpdated')}{TERMS_VERSION}</p>
     </div>
   );
 }

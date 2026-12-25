@@ -1,3 +1,4 @@
+import Link from "next/link";
 import PricingPlans from "@/components/pricing-plans";
 import { getI18n } from "@/locales/server";
 import { getBackToWorkPricingDisplay } from "@/server/back-to-work-pricing";
@@ -37,6 +38,13 @@ export default async function PricingPage({
         </p>
       </div>
       <PricingPlans promo={promo} />
+      {/* Direct entry to online cancellation (Code de la consommation D215-1). */}
+      <p className="mt-10 text-center text-sm text-black/55 dark:text-white/55">
+        {t("terms.cancellationLink.prefix")}
+        <Link href="/dashboard/billing" className="underline underline-offset-4">
+          {t("terms.cancellationLink.label")}
+        </Link>
+      </p>
     </Container>
   );
 }
