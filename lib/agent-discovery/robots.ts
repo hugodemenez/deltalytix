@@ -77,7 +77,7 @@ export const ALLOWED_AGENT_USER_AGENTS = [
  * ignores `*` entirely, so a signal declared only there would not reach the
  * agents it is aimed at.
  */
-export const CONTENT_SIGNAL = "ai-train=no, search=yes, ai-input=no";
+export const CONTENT_SIGNAL = "ai-train=no, search=yes, ai-input=yes";
 
 function group(userAgent: string) {
   return [
