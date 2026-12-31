@@ -6,6 +6,13 @@ import { formatInTimeZone } from 'date-fns-tz'
 import { enUS, fr } from 'date-fns/locale'
 import { ChevronLeft, ChevronRight, ImageIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -120,6 +127,10 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
   const [page, setPage] = useState(0)
   const [isTitleHidden, setIsTitleHidden] = useState(false)
   const [selection, setSelection] = useState<{ tile: ScreenshotTile; thumbnails: Map<string, string> } | null>(null)
+  // Card of a trade with several screenshots whose grid is open.
+  const [gridTile, setGridTile] = useState<ScreenshotTile | null>(null)
+  const gridButtons = useRef(new Map<string, HTMLButtonElement>())
+  const gridOpenerRef = useRef<string | null>(null)
   const openerRef = useRef<ScreenshotTile | null>(null)
   const tileButtons = useRef(new Map<string, { tile: ScreenshotTile; button: HTMLButtonElement }>())
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -181,12 +192,29 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
   )
   const counts = useMemo(() => countScreenshotsByOutcome(entries), [entries])
   const tiles = useMemo(() => isTiny ? [] : buildScreenshotTiles(entries, filter), [entries, filter, isTiny])
+  const cards = useMemo(() => tiles.filter((tile) => tile.imageIndex === 0), [tiles])
   const openIndex = selection ? findScreenshotTileIndex(tiles, selection.tile) : -1
-  const pageCount = Math.ceil(tiles.length / PAGE_SIZE)
+  // The grid belongs to the trade, so it stays open when the card's first image is replaced.
+  const gridIndex = !gridTile ? -1 : (() => {
+    const index = findScreenshotTileIndex(tiles, gridTile)
+    if (index !== -1) return index
+    return tiles.findIndex((tile) =>
+      tile.entry.key === gridTile.entry.key ||
+      tile.entry.tradeIds.some((id) => gridTile.entry.tradeIds.includes(id))
+    )
+  })()
+  const gridEntry = gridIndex === -1 ? null : tiles[gridIndex].entry
+  const gridTiles = gridEntry ? tiles.filter((tile) => tile.entry.key === gridEntry.key) : []
+  // The viewer only browses the screenshots of the opened trade.
+  const openEntry = openIndex === -1 ? null : tiles[openIndex].entry
+  const viewerTiles = openEntry ? tiles.filter((tile) => tile.entry.key === openEntry.key) : []
+  const viewerIndex = openEntry ? viewerTiles.findIndex((tile) => tile.key === tiles[openIndex].key) : -1
+  const pageCount = Math.ceil(cards.length / PAGE_SIZE)
   const currentPage = Math.min(page, Math.max(0, pageCount - 1))
 
   // Drop a removed selection so it cannot reopen when its tile comes back later.
   if (selection && openIndex === -1) setSelection(null)
+  if (gridTile && gridIndex === -1) setGridTile(null)
   if (page !== currentPage) setPage(currentPage)
 
   const accountLabelByKey = useMemo(() => {
@@ -228,6 +256,7 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
     setFilter(value)
     setPage(0)
     setSelection(null)
+    setGridTile(null)
     scrollRef.current?.scrollTo({ top: 0 })
   }
 
@@ -237,11 +266,32 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
     scrollRef.current?.focus({ preventScroll: true })
   }
 
+  // Reuse loaded thumbnails (including blob URLs) without starting any new
+  // requests for offscreen tiles.
+  function collectThumbnails() {
+    const thumbnails = new Map<string, string>()
+    const add = (src: string | undefined, image: Element | undefined) => {
+      if (src && image instanceof HTMLImageElement && image.complete && image.naturalWidth && image.currentSrc) {
+        thumbnails.set(src, image.currentSrc)
+      }
+    }
+    for (const { tile, button } of tileButtons.current.values()) {
+      const images = button.querySelectorAll('img')
+      tile.entry.images.forEach((src, index) => add(src, images[index]))
+    }
+    for (const [key, button] of gridButtons.current) {
+      add(tiles.find((tile) => tile.key === key)?.src, button.querySelector('img') ?? undefined)
+    }
+    return thumbnails
+  }
+
   function restoreFocus() {
     const mounted = [...tileButtons.current.values()]
-    const opener = openerRef.current
-    const openerIndex = opener ? findScreenshotTileIndex(mounted.map(({ tile }) => tile), opener) : -1
-    for (const target of [mounted[openerIndex]?.button, filterRefs.current[FILTERS.indexOf(filter)], scrollRef.current]) {
+    const opener = openerRef.current?.entry
+    const openerButton = mounted.find(({ tile }) =>
+      tile.entry.key === opener?.key || tile.entry.tradeIds.some((id) => opener?.tradeIds.includes(id))
+    )?.button
+    for (const target of [openerButton, filterRefs.current[FILTERS.indexOf(filter)], scrollRef.current]) {
       if (!target?.isConnected) continue
       target.focus()
       if (document.activeElement === target) return true
@@ -423,14 +473,14 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
           </EmptyState>
         ) : (
           <>
-            {tiles.length === 0 ? (
+            {cards.length === 0 ? (
               <EmptyState
                 title={t('dashboard.screenshots.emptyFiltered.title')}
                 description={t('dashboard.screenshots.emptyFiltered.description')}
               />
             ) : (
               <ul className={GRID_CLASS}>
-                {tiles.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map((tile, index) => {
+                {cards.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map((tile, index) => {
                   const { entry } = tile
                   const pnl = formatNetPnl(entry.netPnl, locale)
                   const outcome = t(outcomeLabelKey(entry.outcome))
@@ -439,7 +489,7 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
                   const accountId = `${metadataId}-account`
 
                   return (
-                    <li key={tile.key} className="min-w-0">
+                    <li key={entry.key} className="relative min-w-0">
                       <button
                         ref={(button) => {
                           if (button) tileButtons.current.set(tile.key, { tile, button })
@@ -448,16 +498,11 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
                         type="button"
                         onClick={() => {
                           openerRef.current = tile
-                          // Reuse loaded thumbnails (including blob URLs) without
-                          // starting any new requests for offscreen tiles.
-                          const thumbnails = new Map<string, string>()
-                          for (const { tile: mounted, button } of tileButtons.current.values()) {
-                            const image = button.querySelector('img')
-                            if (image?.complete && image.naturalWidth && image.currentSrc) {
-                              thumbnails.set(mounted.src, image.currentSrc)
-                            }
+                          if (entry.images.length > 1) {
+                            setGridTile(tile)
+                            return
                           }
-                          setSelection({ tile, thumbnails })
+                          setSelection({ tile, thumbnails: collectThumbnails() })
                         }}
                         aria-label={t('dashboard.screenshots.tile.open', {
                           instrument: entry.instrument,
@@ -465,18 +510,17 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
                           pnl,
                         })}
                         aria-describedby={`${metadataId} ${accountId}`}
-                        className="group flex w-full flex-col overflow-hidden rounded-lg border bg-background text-left transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-ring"
+                        className="group relative flex w-full flex-col overflow-hidden rounded-lg border bg-background text-left transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-ring"
                       >
                         <div className="relative aspect-video w-full overflow-hidden bg-muted">
-                          <TileImage key={tile.src} src={tile.src} enqueueThumbnail={enqueueThumbnail} />
+                          {entry.images.length > 1 ? (
+                            <CardImageGrid images={entry.images} enqueueThumbnail={enqueueThumbnail} />
+                          ) : (
+                            <TileImage key={tile.src} src={tile.src} enqueueThumbnail={enqueueThumbnail} />
+                          )}
                           <Badge className={cn('absolute top-2 left-2 shadow-xs', OUTCOME_BADGE_CLASSES[entry.outcome])}>
                             {outcome}
                           </Badge>
-                          {entry.images.length > 1 && (
-                            <span aria-hidden className="absolute right-2 bottom-2 rounded bg-black/60 px-1.5 py-0.5 text-xs text-white tabular-nums">
-                              {tile.imageIndex + 1}/{entry.images.length}
-                            </span>
-                          )}
                         </div>
                         <div className="w-full space-y-0.5 p-2.5">
                           <div className="flex items-start justify-between gap-3">
@@ -537,19 +581,116 @@ function PrivateScreenshotsGallery({ size }: { size?: WidgetSize }) {
         )}
       </CardContent>
 
+      <Dialog open={gridEntry !== null && selection === null} onOpenChange={(open) => !open && setGridTile(null)}>
+        {gridEntry && (
+          <DialogContent
+            closeLabel={t('dashboard.screenshots.lightbox.close')}
+            className="flex max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-3xl flex-col gap-3 overflow-hidden rounded-lg p-4 sm:p-6"
+            onCloseAutoFocus={(event) => {
+              if (restoreFocus()) event.preventDefault()
+            }}
+          >
+            <DialogHeader className="shrink-0 pr-8 text-left">
+              <DialogTitle className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <span className="truncate">{gridEntry.instrument}</span>
+                {gridEntry.side && (
+                  <span className="text-sm font-semibold">{gridEntry.side.toUpperCase()}</span>
+                )}
+                <span className={cn('text-sm font-semibold tabular-nums', OUTCOME_PNL_CLASSES[gridEntry.outcome])}>
+                  {formatNetPnl(gridEntry.netPnl, locale)}
+                </span>
+              </DialogTitle>
+              <DialogDescription>
+                {describe(gridTiles[0]).date}
+                {' · '}
+                {t('dashboard.screenshots.grid.count', { count: gridTiles.length })}
+              </DialogDescription>
+            </DialogHeader>
+            <ul className="grid min-h-0 grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3">
+              {gridTiles.map((tile) => (
+                <li key={tile.key} className="min-w-0">
+                  <button
+                    ref={(button) => {
+                      if (button) gridButtons.current.set(tile.key, button)
+                      else gridButtons.current.delete(tile.key)
+                    }}
+                    type="button"
+                    onClick={() => {
+                      gridOpenerRef.current = tile.key
+                      setSelection({ tile, thumbnails: collectThumbnails() })
+                    }}
+                    aria-label={t('dashboard.screenshots.grid.open', {
+                      current: tile.imageIndex + 1,
+                      total: gridTiles.length,
+                    })}
+                    className="group relative block aspect-video w-full overflow-hidden rounded-lg border bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                  >
+                    <TileImage key={tile.src} src={tile.src} enqueueThumbnail={enqueueThumbnail} />
+                    <span aria-hidden className="absolute right-1.5 bottom-1.5 rounded bg-black/60 px-1.5 py-0.5 text-xs text-white tabular-nums">
+                      {tile.imageIndex + 1}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </DialogContent>
+        )}
+      </Dialog>
+
       <ScreenshotsLightbox
-        tiles={tiles}
-        index={openIndex === -1 ? null : openIndex}
+        tiles={viewerTiles}
+        index={viewerIndex === -1 ? null : viewerIndex}
         locale={locale}
         describe={describe}
         thumbnails={selection?.thumbnails}
         onIndexChange={(index) => {
-          const tile = index === null ? undefined : tiles[index]
+          const tile = index === null ? undefined : viewerTiles[index]
           setSelection(previous => tile && previous ? { ...previous, tile } : null)
         }}
-        onCloseFocus={restoreFocus}
+        onCloseFocus={() => {
+          const gridButton = gridEntry && gridOpenerRef.current
+            ? gridButtons.current.get(gridOpenerRef.current)
+            : undefined
+          if (gridButton?.isConnected) {
+            gridButton.focus()
+            if (document.activeElement === gridButton) return true
+          }
+          return restoreFocus()
+        }}
       />
     </Card>
+  )
+}
+
+/** Thumbnails of a trade with several screenshots, laid out inside its card. */
+function CardImageGrid({ images, enqueueThumbnail }: {
+  images: string[]
+  enqueueThumbnail: ReturnType<typeof createInlineThumbnailQueue>
+}) {
+  const shown = images.slice(0, 4)
+  const extra = images.length - shown.length
+  return (
+    <div
+      aria-hidden
+      className={cn(
+        'absolute inset-0 grid gap-0.5',
+        shown.length === 2 ? 'grid-cols-2' : 'grid-cols-2 grid-rows-2'
+      )}
+    >
+      {shown.map((src, index) => (
+        <div
+          key={src + index}
+          className={cn('relative overflow-hidden', shown.length === 3 && index === 0 && 'row-span-2')}
+        >
+          <TileImage src={src} enqueueThumbnail={enqueueThumbnail} />
+          {extra > 0 && index === shown.length - 1 && (
+            <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-sm font-semibold text-white tabular-nums">
+              +{extra}
+            </span>
+          )}
+        </div>
+      ))}
+    </div>
   )
 }
 

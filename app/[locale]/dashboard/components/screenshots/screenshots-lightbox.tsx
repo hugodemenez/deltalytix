@@ -62,21 +62,25 @@ export function ScreenshotsLightbox({
   )
   // Keep header, grid columns, and footer height identical across every tile
   // in the gallery so browsing never shifts the toolbar or image stage.
-  const { hasDuration, hasSecondRow, hasMultiImageEntry } = useMemo(() => {
+  const { hasDirection, hasDuration, hasSecondRow, hasFourthMobileRow, hasMultiImageEntry } = useMemo(() => {
+    let direction = false
     let duration = false
     let multiTrade = false
     let multiImage = false
     for (const { entry } of tiles) {
+      if (entry.side) direction = true
       if (Number.isFinite(entry.timeInPosition) && entry.timeInPosition >= 0) {
         duration = true
       }
       if (entry.tradeIds.length > 1) multiTrade = true
       if (entry.images.length > 1) multiImage = true
-      if (duration && multiTrade && multiImage) break
+      if (direction && duration && multiTrade && multiImage) break
     }
     return {
+      hasDirection: direction,
       hasDuration: duration,
-      hasSecondRow: duration || multiTrade,
+      hasSecondRow: direction || duration || multiTrade,
+      hasFourthMobileRow: direction && duration && multiTrade,
       hasMultiImageEntry: multiImage,
     }
   }, [tiles])
@@ -151,7 +155,11 @@ export function ScreenshotsLightbox({
         // Only override Radix's default when we actually moved focus.
         if (onCloseFocus?.()) event.preventDefault()
       }}
-      footerClassName={cn('flex flex-col overflow-hidden', footerHeightClass)}
+      footerClassName={cn(
+        'flex flex-col overflow-hidden',
+        footerHeightClass,
+        hasFourthMobileRow && (hasMultiImageEntry ? 'h-[min(12.75rem,32dvh)]' : 'h-[min(11.25rem,32dvh)]')
+      )}
       footer={
         <>
           <dl
@@ -162,6 +170,14 @@ export function ScreenshotsLightbox({
               label={t('dashboard.screenshots.details.instrument')}
               value={instrument}
             />
+            {entry.side ? (
+              <Detail
+                label={t('dashboard.screenshots.details.direction')}
+                value={entry.side.toUpperCase()}
+              />
+            ) : hasDirection ? (
+              <div aria-hidden="true" />
+            ) : null}
             <Detail
               label={t('dashboard.screenshots.details.date')}
               value={details.date}
