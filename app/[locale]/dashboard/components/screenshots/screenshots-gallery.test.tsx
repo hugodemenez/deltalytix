@@ -276,7 +276,8 @@ describe('Screenshots gallery widget', () => {
     const gallery = within(region)
     await gallery.findByText('Page 1 of 9')
     expect(gallery.getAllByRole('listitem')).toHaveLength(24)
-    expect(reveal).toHaveLength(24)
+    // Each card shows both of its trade's screenshots.
+    expect(reveal).toHaveLength(48)
     expect(gallery.getAllByText('Dec 8, 2026, 9:30 AM')).toHaveLength(24)
     expect(gallery.getAllByText('2m 5s')).toHaveLength(24)
     expect(gallery.getAllByRole('button', { name: /Open screenshot of MNQ/, description: /ACC-1/ })).toHaveLength(24)
@@ -312,13 +313,18 @@ describe('Screenshots gallery widget', () => {
     expect(document.activeElement).toBe(screen.getByRole('tabpanel'))
   })
 
-  it.each(['long', 'short'])('shows one card for three images and the %s direction in the viewer', async (side) => {
+  it.each(['long', 'short'])('shows one grid card for three images and the %s direction in the viewer', async (side) => {
     trades = [{ ...trade('trade-1', ['first', 'second', 'third']), side }]
     render(<ScreenshotsGallery />)
     const card = await screen.findByRole('button', { name: /Open screenshot of MNQ/ })
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
-    expect(within(card).getByText('1/3')).toBeTruthy()
+    expect(card.parentElement!.querySelectorAll(':scope > span[aria-hidden]')).toHaveLength(0)
+    expect(card.querySelectorAll('img, .animate-pulse')).toHaveLength(3)
     fireEvent.click(card)
+
+    const grid = within(screen.getByRole('dialog', { name: /^MNQ/ }))
+    expect(grid.getByText(side.toUpperCase())).toBeTruthy()
+    fireEvent.click(grid.getByRole('button', { name: 'Open image 1 of 3' }))
 
     const dialog = within(screen.getByRole('dialog'))
     expect(dialog.getByText('Direction').nextElementSibling?.textContent).toBe(side.toUpperCase())
@@ -327,14 +333,81 @@ describe('Screenshots gallery widget', () => {
       expect(dialog.getByRole('img', { name: 'Trade screenshot, MNQ' }).getAttribute('src')).toBe(src)
     }
     fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+    // Closing the viewer returns to the trade's grid.
+    await screen.findByRole('button', { name: 'Open image 3 of 3' })
+    fireEvent.click(within(screen.getByRole('dialog', { name: /^MNQ/ })).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(document.activeElement).toBe(card))
+  })
+
+  it('shows a thumbnail grid on multi-screenshot cards, with +N beyond four images', async () => {
+    trades = [
+      trade('trade-1', ['a']),
+      trade('trade-2', ['b1', 'b2']),
+      trade('trade-3', ['c1', 'c2', 'c3', 'c4', 'c5', 'c6']),
+    ].map((item, index) => ({ ...item, entryDate: `2026-12-0${8 - index}T14:30:00.000Z` }))
+    render(<ScreenshotsGallery />)
+    const cards = await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
+    expect(cards).toHaveLength(3)
+    const images = (card: HTMLElement) => card.querySelectorAll('img, .animate-pulse').length
+    expect(images(cards[0])).toBe(1)
+    expect(images(cards[1])).toBe(2)
+    expect(images(cards[2])).toBe(4)
+    expect(within(cards[2]).getByText('+2')).toBeTruthy()
+    expect(screen.queryByText('1/2')).toBeNull()
+  })
+
+  it('opens a grid of only that trade screenshots and keeps viewer navigation inside the trade', async () => {
+    trades = [
+      { ...trade('trade-1', ['a1', 'a2', 'a3']), entryDate: '2026-12-10T14:30:00.000Z' },
+      { ...trade('trade-2', ['b1']), entryDate: '2026-12-09T14:30:00.000Z', side: 'short' },
+      { ...trade('trade-3', ['c1', 'c2']), entryDate: '2026-12-08T14:30:00.000Z' },
+    ]
+    render(<ScreenshotsGallery />)
+    const cards = await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
+    fireEvent.click(cards[0])
+
+    const grid = screen.getByRole('dialog', { name: /^MNQ/ })
+    const thumbnails = within(grid).getAllByRole('button', { name: /^Open image \d of 3$/ })
+    expect(thumbnails).toHaveLength(3)
+    expect(within(grid).getByText('LONG')).toBeTruthy()
+    expect(within(grid).getByText(/3 screenshots/)).toBeTruthy()
+    expect(grid.textContent).toContain('Dec 10, 2026')
+
+    fireEvent.click(thumbnails[2])
+    let viewer = screen.getByRole('dialog')
+    const imageSrc = () => within(viewer).getByRole('img', { name: 'Trade screenshot, MNQ' }).getAttribute('src')
+    expect(imageSrc()).toBe(trades[0].images[2])
+    expect(viewer.textContent).toContain('Screenshot 3 of 3')
+
+    // Past the last image, navigation wraps inside the trade instead of moving to the next trade.
+    fireEvent.keyDown(viewer, { key: 'ArrowRight' })
+    expect(imageSrc()).toBe(trades[0].images[0])
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Previous screenshot' }))
+    expect(imageSrc()).toBe(trades[0].images[2])
+    expect(within(viewer).getByText('Direction').nextElementSibling?.textContent).toBe('LONG')
+
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1))
+    viewer = screen.getByRole('dialog', { name: /^MNQ/ })
+    expect(within(viewer).getAllByRole('button', { name: /^Open image \d of 3$/ })).toHaveLength(3)
+    fireEvent.keyDown(viewer, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    // A single-screenshot trade opens straight in the viewer and cannot reach other trades.
+    fireEvent.click(cards[1])
+    viewer = screen.getByRole('dialog')
+    expect(within(viewer).queryByRole('button', { name: 'Next screenshot' })).toBeNull()
+    fireEvent.keyDown(viewer, { key: 'ArrowRight' })
+    fireEvent.keyDown(viewer, { key: 'ArrowLeft' })
+    expect(imageSrc()).toBe(trades[1].images[0])
+    expect(within(viewer).getByText('Direction').nextElementSibling?.textContent).toBe('SHORT')
   })
 
   it('keeps a surviving grouped image open and focuses the scroller when the gallery empties', async () => {
     trades = [trade('trade-1', ['first', 'selected'], 'group-1')]
     const { rerender } = render(<ScreenshotsGallery />)
     fireEvent.click(await screen.findByRole('button', { name: /Open screenshot of MNQ/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Next screenshot' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open image 2 of 2' }))
 
     const dialog = screen.getByRole('dialog')
     const imageSrc = () => within(dialog).getByRole('img', { name: 'Trade screenshot, MNQ' }).getAttribute('src')
@@ -360,13 +433,13 @@ describe('Screenshots gallery widget', () => {
     const { rerender } = render(<ScreenshotsGallery />)
     const opener = await screen.findByRole('button', { name: /Open screenshot of MNQ/ })
     fireEvent.click(opener)
-    fireEvent.click(screen.getByRole('button', { name: 'Next screenshot' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open image 2 of 2' }))
 
     trades = [trade('trade-1', ['selected', 'replacement'], 'group-1')]
     rerender(<ScreenshotsGallery />)
     await waitFor(() => expect(opener.isConnected).toBe(false))
-    const dialog = screen.getByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: /^MNQ/ })).getByRole('button', { name: 'Close' }))
 
     const [remountedOpener] = await screen.findAllByRole('button', { name: /Open screenshot of MNQ/ })
     await waitFor(() => expect(document.activeElement).toBe(remountedOpener))
@@ -401,7 +474,7 @@ describe('Screenshots gallery widget', () => {
   it.each([
     { language: 'en', tilePosition: 'Image 1 of 2', first: 'Screenshot 1 of 2', second: 'Screenshot 2 of 2', next: 'Next screenshot' },
     { language: 'fr', tilePosition: 'Image 1 sur 2', first: 'Capture 1 sur 2', second: 'Capture 2 sur 2', next: 'Capture suivante' },
-  ] as const)('describes tile positions and announces lightbox navigation in $language', async ({ language, tilePosition, first, second, next }) => {
+  ] as const)('describes tile positions and announces navigation within the trade grid in $language', async ({ language, tilePosition, first, second, next }) => {
     locale = language
     const instrument = 'LONGUNBROKENINSTRUMENT'.repeat(4)
     trades = [{ ...trade('trade-1', ['first', 'second']), instrument }]
@@ -409,6 +482,8 @@ describe('Screenshots gallery widget', () => {
 
     const tile = await screen.findByRole('button', { description: new RegExp(tilePosition) })
     fireEvent.click(tile)
+    const grid = within(screen.getByRole('dialog'))
+    fireEvent.click(grid.getByRole('button', { name: language === 'fr' ? "Ouvrir l'image 1 sur 2" : 'Open image 1 of 2' }))
 
     const dialog = within(screen.getByRole('dialog', { name: instrument, description: first }))
     const heading = dialog.getByRole('heading', { name: instrument })
@@ -432,23 +507,27 @@ describe('Screenshots gallery widget', () => {
     const dialog = within(screen.getByRole('dialog'))
     const details = dialog.getByText('Instrument').closest('dl')!
     const footer = details.parentElement!
-    const imagePosition = footer.querySelector('p')!
     const initialFooterClass = footer.className
 
-    // Single-screenshot trade reserves the multi-image line without announcing it.
-    expect(imagePosition.textContent).toBe('')
-    expect(imagePosition.getAttribute('aria-hidden')).toBe('true')
+    // A single-screenshot trade is viewed on its own, so it has no multi-image line.
+    expect(footer.querySelector('p')).toBeNull()
     expect(details.children).toHaveLength(6)
 
-    // Missing direction and duration keep their slots when browsing to the next trade.
-    fireEvent.click(dialog.getByRole('button', { name: 'Next screenshot' }))
-    expect(footer.className).toBe(initialFooterClass)
-    expect(imagePosition.textContent).toBe('Image 1 of 2 for this trade')
-    expect(imagePosition.getAttribute('aria-hidden')).toBeNull()
-    expect(details.children).toHaveLength(6)
-    expect(details.children[1].getAttribute('aria-hidden')).toBe('true')
-    expect(details.children[3].getAttribute('aria-hidden')).toBe('true')
     expect(details.children[4].textContent).toContain('Net P&L')
+    fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    // The multi-screenshot trade without direction or duration keeps the detail slots.
+    fireEvent.click(tiles[1])
+    fireEvent.click(screen.getByRole('button', { name: 'Open image 1 of 2' }))
+    const multiDialog = within(screen.getByRole('dialog'))
+    const multiDetails = multiDialog.getByText('Instrument').closest('dl')!
+    const multiFooter = multiDetails.parentElement!
+    expect(initialFooterClass).toContain('flex flex-col')
+    expect(multiFooter.querySelector('p')!.textContent).toBe('Image 1 of 2 for this trade')
+    // Missing direction and duration no longer reserve slots: the viewer only shows this trade.
+    expect(multiDetails.children).toHaveLength(4)
+    expect(multiDetails.children[2].textContent).toContain('Net P&L')
   })
 
   it('omits the multi-screenshot footer line when no trade has multiple screenshots', async () => {

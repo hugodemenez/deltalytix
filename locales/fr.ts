@@ -556,6 +556,8 @@ export default {
   "dashboard.screenshots.emptyFiltered.description": "Essayez un autre filtre de résultat, ou ajustez les filtres de compte, de date et les autres filtres du tableau de bord.",
   "dashboard.screenshots.tile.open": "Ouvrir la capture de {instrument}, {outcome}, {pnl}",
   "dashboard.screenshots.tile.alt": "Capture d'écran du trade, {instrument}",
+  "dashboard.screenshots.grid.count": "{count} captures",
+  "dashboard.screenshots.grid.open": "Ouvrir l'image {current} sur {total}",
   "dashboard.screenshots.tile.position": "Image {current} sur {total}",
   "dashboard.screenshots.pagination.previous": "Page précédente",
   "dashboard.screenshots.pagination.next": "Page suivante",
